@@ -1,5 +1,9 @@
 {{- $root := . }}
 {{- $kafka := .Values.kafka }}
+{{- $db := .Values.database }}
+{{- if eq $db.workerSecret $db.migrationSecret }}
+{{- fail "database.workerSecret must differ from database.migrationSecret" }}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -13,7 +17,6 @@ automountServiceAccountToken: false
 {{- $worker := index $root.Values.workers $name }}
 {{- if $worker.enabled }}
 {{- $relay := eq $name "relay-messages" }}
-{{- $db := $root.Values.database }}
 {{- $secret := $db.workerSecret }}
 {{- if $relay }}
 {{- $secret = required "database.relaySecret is required" $db.relaySecret }}
@@ -33,7 +36,8 @@ metadata:
   name: {{ $name }}
   labels: {{- include "aster.labels" $labels | nindent 4 }}
 spec:
-  replicas: {{ $worker.replicas }}
+  replicas: {{ ternary 0 $worker.replicas $root.Values.stopped }}
+  strategy: {type: Recreate}
   selector:
     matchLabels: {{- include "aster.selector" $labels | nindent 6 }}
   template:

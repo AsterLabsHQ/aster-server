@@ -92,6 +92,7 @@ func (e *ValidationError) Error() string {
 // DatabaseConfig holds PostgreSQL connection and pool settings for a process role.
 type DatabaseConfig struct {
 	URL             SecretString
+	MigrationSchema string
 	MaxOpenConns    int
 	MaxIdleConns    int
 	ConnMaxLifetime time.Duration
@@ -204,7 +205,7 @@ func (t TelemetryConfig) RedactedMetricsEndpoint() string {
 func DefaultTelemetryConfig(role Role) TelemetryConfig {
 	name := "ones"
 	database := "shared"
-	if !isLegacyRole(role) {
+	if !isOnesRole(role) {
 		name += "-" + string(role)
 		if !role.Backend() {
 			database = string(role)
@@ -276,7 +277,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	if !role.Backend() && !isLegacyRole(role) {
+	if !role.Backend() && !isOnesRole(role) {
 		return Config{}, &ValidationError{
 			Role:   role,
 			Issues: []Issue{{EnvVar: "ROLE", Message: fmt.Sprintf("unsupported process role %q", role)}},
@@ -634,6 +635,10 @@ func loadCIDRs(name string, getenv func(string) string, addIssue func(string, st
 }
 
 func loadMigrateConfig(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
+	cfg.Database.MigrationSchema = getenv("ONES_MIGRATION_SCHEMA")
+	if cfg.Database.MigrationSchema == "" {
+		cfg.Database.MigrationSchema = "public"
+	}
 	timeout, err := ParseMigrationTimeout(getenv("ONES_MIGRATION_TIMEOUT"))
 	if err != nil {
 		addIssue("ONES_MIGRATION_TIMEOUT", "ONES_MIGRATION_TIMEOUT must be a positive Go duration")
@@ -934,8 +939,8 @@ func validOTLPHeaders(raw string) bool {
 	return count > 0
 }
 
-// isLegacyRole identifies commands hosted by the original ones executable.
-func isLegacyRole(role Role) bool {
+// isOnesRole identifies commands hosted by the ones executable.
+func isOnesRole(role Role) bool {
 	switch role {
 	case RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleMediaJobs, RoleAutomation, RoleDeliverEvents,
 		RoleRelayMessages, RoleMigrate, RoleOperator:

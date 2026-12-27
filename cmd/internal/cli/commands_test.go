@@ -27,7 +27,7 @@ func TestWorkflowJobsCommandIgnoresServeMode(t *testing.T) {
 	}
 }
 
-func TestLegacyQueueHandoffRejectsUnknownNames(t *testing.T) {
+func TestQueueHandoverRejectsUnknownNames(t *testing.T) {
 	if err := validateDisabledQueues([]string{"file_verify", "record_import_expiry", "media_cleanup", "automation_dwell", "webhook_delivery"}); err != nil {
 		t.Fatal(err)
 	}
@@ -128,14 +128,14 @@ func TestRuntimeSchemaProcessLog(t *testing.T) {
 
 	logProcessFailure(processFailure{
 		operation: "check_runtime_schema",
-		cause:     fmt.Errorf("private connection detail: %w", schema.RuntimeSchemaBehind),
+		cause:     fmt.Errorf("private connection detail: %w", schema.RuntimeSchemaMismatch),
 	})
 	var event map[string]any
 	if err := json.Unmarshal(output.Bytes(), &event); err != nil {
 		t.Fatal(err)
 	}
 	if event["event"] != "process.failed" || event["operation"] != "check_runtime_schema" || event["error_code"] != "runtime_schema_not_ready" ||
-		event["reason"] != "behind" || event["hint"] != schema.RuntimeSchemaBehind.StartupHint() ||
+		event["reason"] != "baseline_mismatch" || event["hint"] != schema.RuntimeSchemaMismatch.StartupHint() ||
 		strings.Contains(output.String(), "private connection detail") {
 		t.Fatalf("incorrect or unsafe readiness log: %s", &output)
 	}
@@ -150,24 +150,12 @@ func TestRetiredRecordIdentityCommands(t *testing.T) {
 	}
 }
 
-func TestMigrationRecoveryArgument(t *testing.T) {
-	for _, arg := range []string{"--recover=0", "--recover=-1", "--recover=10000", "--recover", "--recover=abc", "2", "--confirm-index-oid=42"} {
-		if _, err := parseCommand([]string{"migrate", arg}); err == nil {
-			t.Errorf("accepted %q", arg)
-		}
+func TestMigrateTakesNoArguments(t *testing.T) {
+	if _, err := parseCommand([]string{"migrate"}); err != nil {
+		t.Fatal(err)
 	}
-	cmd, err := parseCommand([]string{"migrate", "--recover=0003"})
-	if err != nil || cmd.recovery != 3 {
-		t.Fatalf("recovery=%d err=%v", cmd.recovery, err)
-	}
-	for _, arg := range []string{"--confirm-index-oid=0", "--confirm-index-oid=-1", "--confirm-index-oid=4294967296", "--recover=3", "--confirm-index-oid"} {
-		if _, err := parseCommand([]string{"migrate", "--recover=3", arg}); err == nil {
-			t.Errorf("accepted %q", arg)
-		}
-	}
-	cmd, err = parseCommand([]string{"migrate", "--recover=0003", "--confirm-index-oid=4294967295"})
-	if err != nil || cmd.recovery != 3 || cmd.confirmedOID != 4294967295 {
-		t.Fatalf("recovery=%d oid=%d err=%v", cmd.recovery, cmd.confirmedOID, err)
+	if _, err := parseCommand([]string{"migrate", "extra"}); err == nil {
+		t.Fatal("accepted an argument to migrate")
 	}
 }
 

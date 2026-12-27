@@ -1,5 +1,5 @@
 -- Run with psql -X -v app_schema=SCHEMA -v runtime_role=ROLE -f provision-runtime.sql
--- after migrations, as the effective migration owner. Rerun after schema changes.
+-- after migration, as the effective migration owner. One transaction per login.
 -- Use a dedicated schema containing only objects owned by the Ones migration role.
 \set ON_ERROR_STOP on
 BEGIN;
@@ -29,7 +29,7 @@ BEGIN
     IF current_setting('server_version_num')::integer / 10000 <> 17 THEN
         RAISE EXCEPTION 'Ones runtime provisioning requires PostgreSQL 17';
     END IF;
-    -- Serialize with the migration runner's session lock.
+    -- Serialize with the migration transaction.
     PERFORM pg_advisory_xact_lock(49464612282);
 
     SELECT * INTO runtime FROM pg_roles WHERE rolname::text = target_role;
@@ -71,9 +71,9 @@ BEGIN
         RAISE EXCEPTION 'use the effective migration owner and the migrated Ones schema';
     END IF;
     SELECT oid INTO installed FROM pg_class
-    WHERE relnamespace = namespace.oid AND relname = 'runtime_active_grants' AND relkind = 'r' AND relowner = migrator;
+    WHERE relnamespace = namespace.oid AND relname = 'runtime_grant_checksums' AND relkind = 'r' AND relowner = migrator;
     IF NOT FOUND OR (SELECT count(*) FROM pg_class WHERE relnamespace = namespace.oid AND relkind = 'v' AND relowner = migrator
-        AND relname IN ('runtime_table_write_policy', 'runtime_service_grants_desired', 'runtime_grant_projection',
+        AND relname IN ('runtime_table_write_policy', 'runtime_service_grants', 'runtime_grant_projection',
                         'runtime_object_privileges', 'runtime_schema_status')) <> 5 THEN
         RAISE EXCEPTION 'run Ones migrations as the owner before provisioning the runtime role';
     END IF;
@@ -83,56 +83,31 @@ BEGIN
             OR has_any_column_privilege(runtime.oid, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
         )
     ) THEN
-        RAISE EXCEPTION 'runtime_role can access schema_migrations or runtime_active_grants (check existing grants, column grants and PUBLIC)';
+        RAISE EXCEPTION 'runtime_role can access schema_migrations or runtime_grant_checksums (check existing grants, column grants and PUBLIC)';
     END IF;
 
-    -- The first provision has no installed rows. Resolve the entire desired
-    -- version before changing ACLs, including a readable startup view.
+    -- Hash the actual, ordered rows before changing any ACL. Match the
+    -- generator's NUL-delimited UTF-8 object, permission and optional lock.
     EXECUTE format($manifest$
-        SELECT max(grants_version) AS version, max(min_compatible_grants_version) AS minimum,
-               max(role_grants_checksum) AS checksum
-        FROM %I.runtime_service_grants_desired WHERE role_name = $1
+        SELECT max(role_grants_checksum) AS checksum
+        FROM %I.runtime_service_grants WHERE role_name = $1
         HAVING bool_or(object_name = 'runtime_schema_status' AND permissions = 's')
-           AND count(DISTINCT (grants_version, min_compatible_grants_version, role_grants_checksum)) = 1
-           AND count(DISTINCT object_name) = count(*)
+           AND bool_and(object_name NOT IN ('schema_migrations', 'runtime_grant_checksums'))
+           AND count(DISTINCT object_name) = count(*) AND count(permissions) = count(*)
+           AND count(role_grants_checksum) = count(*) AND count(DISTINCT role_grants_checksum) = 1
+           AND max(role_grants_checksum) = encode(sha256(string_agg(
+               convert_to(object_name, 'UTF8') || '\x00'::bytea ||
+               convert_to(permissions, 'UTF8') || '\x00'::bytea ||
+               coalesce(convert_to(lock_column, 'UTF8') || '\x00'::bytea, ''::bytea),
+               ''::bytea ORDER BY object_name COLLATE "C")), 'hex')
     $manifest$, target_schema) INTO manifest USING target_role;
-    IF manifest.version IS NULL OR manifest.minimum IS NULL OR manifest.checksum IS NULL THEN
-        RAISE EXCEPTION 'missing migration or unknown service runtime role: %', target_role;
-    END IF;
-    EXECUTE format($previous$
-        SELECT object_name FROM %I.runtime_active_grants
-        WHERE role_name = $1 AND (grants_version > $2 OR min_compatible_grants_version > $3
-            OR grants_version = $2 AND (min_compatible_grants_version <> $3 OR role_grants_checksum <> $4))
-        LIMIT 1
-    $previous$, target_schema) INTO mismatch USING target_role, manifest.version, manifest.minimum, manifest.checksum;
-    IF mismatch IS NOT NULL THEN
-        RAISE EXCEPTION 'stale or conflicting desired grants for %', target_role;
+    IF manifest.checksum IS NULL THEN
+        RAISE EXCEPTION 'invalid manifest or unknown service runtime role: %', target_role;
     END IF;
 
-    -- A locking read needs one UPDATE privilege. Recheck the installed
-    -- columns and keys before changing any ACL, even on retained databases.
-    EXECUTE format($locks$
-        SELECT g.object_name FROM %I.runtime_service_grants_desired g
-        LEFT JOIN pg_class c ON c.relnamespace = $1 AND c.relname::text = g.object_name AND c.relkind IN ('r', 'p')
-        LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname::text = g.lock_column
-            AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = '' AND a.attidentity = ''
-        WHERE g.role_name = $2 AND (
-           (g.permissions ~ 'l' AND g.permissions !~ 'u') <> (g.lock_column IS NOT NULL)
-           OR g.lock_column IS NOT NULL AND (
-               a.attnum IS NULL
-               OR g.lock_column <> 'runtime_lock' OR a.atttypid <> 'boolean'::regtype
-               OR a.attnotnull OR a.atthasdef
-               OR NOT EXISTS (
-                   SELECT FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'c'
-                       AND k.convalidated AND pg_get_expr(k.conbin, k.conrelid) = '(runtime_lock IS NULL)'
-               )
-               OR EXISTS (SELECT FROM pg_constraint k WHERE k.conrelid = c.oid
-                          AND k.contype IN ('p','u','f') AND a.attnum = ANY(k.conkey))
-               OR EXISTS (SELECT FROM pg_index i WHERE i.indrelid = c.oid
-                          AND i.indisunique AND a.attnum = ANY(i.indkey))
-           ))
-        LIMIT 1
-    $locks$, target_schema) INTO mismatch USING namespace.oid, target_role;
+    EXECUTE format('SELECT object_name FROM %I.runtime_grant_projection
+                    WHERE role_name = $1 AND lock_valid IS NOT TRUE LIMIT 1', target_schema)
+        INTO mismatch USING target_role;
     IF mismatch IS NOT NULL THEN
         RAISE EXCEPTION 'unsafe or missing runtime lock column: %', mismatch;
     END IF;
@@ -142,7 +117,7 @@ BEGIN
         SELECT object_oid AS oid, object_name AS name, kind, owner_oid AS owner,
                can_select, can_insert, can_update, can_delete, can_use, append_only, update_column
         FROM %I.runtime_grant_projection
-        WHERE NOT active AND role_name = $1 AND kind <> 'routine' AND object_oid NOT IN ($2, $3)
+        WHERE role_name = $1 AND kind <> 'routine' AND object_oid NOT IN ($2, $3)
         ORDER BY object_name
     $relations$, target_schema) USING target_role, ledger, installed
     LOOP
@@ -194,7 +169,7 @@ BEGIN
     FOR routine IN EXECUTE format($routines$
         SELECT p.oid, p.proname AS name, p.proowner AS owner, p.prosecdef AS security_definer, expected.can_execute
         FROM pg_proc p JOIN %I.runtime_grant_projection expected ON expected.object_oid = p.oid
-        WHERE p.pronamespace = $1 AND NOT expected.active AND expected.role_name = $2 AND expected.kind = 'routine'
+        WHERE p.pronamespace = $1 AND expected.role_name = $2 AND expected.kind = 'routine'
         ORDER BY p.oid
     $routines$, target_schema) USING namespace.oid, target_role
     LOOP
@@ -211,20 +186,16 @@ BEGIN
         END IF;
     END LOOP;
 
-    -- Switch only this login. Other services continue to compare their
-    -- existing ACLs with their own last committed manifest.
-    EXECUTE format('DELETE FROM %I.runtime_active_grants WHERE role_name = $1', target_schema) USING target_role;
-    EXECUTE format($install$
-        INSERT INTO %1$I.runtime_active_grants
-            (role_name, object_name, owner_service, permissions, task, role_grants_checksum, lock_column,
-             grants_version, min_compatible_grants_version)
-        SELECT role_name, object_name, owner_service, permissions, task, role_grants_checksum, lock_column,
-               grants_version, min_compatible_grants_version
-        FROM %1$I.runtime_service_grants_desired WHERE role_name = $1
-    $install$, target_schema) USING target_role;
+    EXECUTE format('INSERT INTO %I.runtime_grant_checksums (role_name, checksum) VALUES ($1, $2)
+                    ON CONFLICT (role_name) DO UPDATE SET checksum = excluded.checksum
+                    RETURNING checksum', target_schema)
+        INTO mismatch USING target_role, manifest.checksum;
+    IF mismatch IS DISTINCT FROM manifest.checksum THEN
+        RAISE EXCEPTION 'failed to record runtime grant checksum';
+    END IF;
 
-    -- The startup projection now sees the new active rows. Missing objects,
-    -- unexpected owners and extra grants all roll back the entire switch.
+    -- A missing object, an unexpected owner or an extra right rolls back
+    -- this login's entire transaction, including its checksum.
     EXECUTE format('SELECT object_name FROM %I.runtime_object_privileges
                     WHERE role_name = $1 AND (privileges_match IS NOT TRUE OR owner_oid IS DISTINCT FROM $2)
                     LIMIT 1', target_schema)

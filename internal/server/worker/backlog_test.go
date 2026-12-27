@@ -107,11 +107,11 @@ func backlogReader(t *testing.T) (*telemetry.Provider, *sdkmetric.ManualReader) 
 	return tel, reader
 }
 
-func TestBacklogHandoffLifecycle(t *testing.T) {
-	synctest.Test(t, testBacklogHandoffLifecycle)
+func TestBacklogHandoverLifecycle(t *testing.T) {
+	synctest.Test(t, testBacklogHandoverLifecycle)
 }
 
-func testBacklogHandoffLifecycle(t *testing.T) {
+func testBacklogHandoverLifecycle(t *testing.T) {
 	const queue = "workflow_upgrade"
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -180,7 +180,7 @@ func testBacklogHandoffLifecycle(t *testing.T) {
 			pause = srv.PauseAdmission
 			stop = func() error { return srv.Stop(ctx) }
 		} else {
-			if err := RegisterLegacyBacklog(cfg, tel, query); err != nil {
+			if err := RegisterOnesBacklog(cfg, tel, query); err != nil {
 				t.Fatal(err)
 			}
 			admission, stopClaims := context.WithCancel(ctx)
@@ -227,9 +227,9 @@ func testBacklogHandoffLifecycle(t *testing.T) {
 	}
 }
 
-func TestBacklogHandoff(t *testing.T) {
+func TestBacklogHandover(t *testing.T) {
 	ctx := t.Context()
-	old, oldReader := backlogReader(t)
+	ones, onesReader := backlogReader(t)
 	next, nextReader := backlogReader(t)
 	cfg := conf.Config{Role: conf.RoleWorkflowJobs}
 	cfg.Worker.MetricTenants = conf.NewSecretString("first,second")
@@ -242,7 +242,7 @@ func TestBacklogHandoff(t *testing.T) {
 		calls = append(calls, slices.Clone(names))
 		return nil, nil
 	}
-	if err := RegisterLegacyBacklog(cfg, old, query); err != nil {
+	if err := RegisterOnesBacklog(cfg, ones, query); err != nil {
 		t.Fatal(err)
 	}
 	collect := func(reader *sdkmetric.ManualReader) {
@@ -251,9 +251,9 @@ func TestBacklogHandoff(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	collect(oldReader)
+	collect(onesReader)
 	if len(calls) != 1 || slices.Contains(calls[0], "workflow_upgrade") || !slices.Contains(calls[0], "record_import") {
-		t.Fatalf("old probe after disable: %v", calls)
+		t.Fatalf("ones probe after disable: %v", calls)
 	}
 	cfg.Role = conf.RoleProject
 	cfg.Worker.Queues = []string{"workflow_upgrade"}
@@ -284,7 +284,7 @@ func TestBacklogHandoff(t *testing.T) {
 	cfg.Worker.DisabledQueues = nil
 	cfg.Worker.Queues = nil
 	inline, inlineReader := backlogReader(t)
-	if err := RegisterLegacyBacklog(cfg, inline, query); err != nil {
+	if err := RegisterOnesBacklog(cfg, inline, query); err != nil {
 		t.Fatal(err)
 	}
 	collect(inlineReader)
@@ -292,7 +292,7 @@ func TestBacklogHandoff(t *testing.T) {
 		t.Fatalf("incorrect inline queues after rollback: %v", calls)
 	}
 	cfg.Worker.DisabledQueues = calls[2]
-	if err := RegisterLegacyBacklog(cfg, inline, nil); err != nil {
+	if err := RegisterOnesBacklog(cfg, inline, nil); err != nil {
 		t.Fatalf("disabled workload still requires a probe: %v", err)
 	}
 }

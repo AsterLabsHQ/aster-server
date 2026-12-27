@@ -39,6 +39,8 @@ docker compose config --format json --no-path-resolution | jq -e '
       (.value.ports | length==1 and all(.host_ip=="127.0.0.1"))
     else (.value.ports // [] | length==0) end
   )) and
+  (.services.migrate.environment.ONES_MIGRATION_SCHEMA == "public" and
+   .services.provision.environment.ONES_MIGRATION_SCHEMA == .services.migrate.environment.ONES_MIGRATION_SCHEMA) and
   (.services | to_entries | map(select(.value.environment.ONES_DISCOVERY_MODE=="dynamic")) |
     length==7 and all(.value.environment.ONES_DISCOVERY_ADDR=="nacos:8848" and
       (.value.environment|keys|all(test("^ONES_(IDENTITY|PROJECT|WORKITEM|PLANNING|INSIGHTS)_URL$")|not)) and

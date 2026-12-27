@@ -14,14 +14,14 @@ import (
 	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 )
 
-// Observe combines all readers for the legacy ones process only. Independent
+// Observe combines all readers for the ones process only. Independent
 // services pass only their own reader to queues.Observe.
 func Observe(ctx context.Context, db *sql.DB, names, tenants []string) ([]telemetry.WorkerBacklogSample, error) {
 	return queues.Observe(ctx, db, names, tenants, queues.Project, queues.WorkItem, queues.Planning, Insights,
 		queues.Asset, queues.Notification, queues.OpenPlatform, Automation)
 }
 
-// Insights stays in the legacy collector while status spans depend on projects.
+// Insights stays in the ones collector while status spans depend on projects.
 func Insights(ctx context.Context, s *queues.Snapshot) error {
 	if names := s.Take("work_item_status_spans"); len(names) > 0 {
 		if err := s.Collect(s.Tx.QueryContext(ctx, queues.JobInputsSQL+`
@@ -44,7 +44,7 @@ func Insights(ctx context.Context, s *queues.Snapshot) error {
 	return nil
 }
 
-// Automation is restricted to the legacy ones entry point while scheduled
+// Automation is restricted to the ones entry point while scheduled
 // candidates still require tables outside the project service.
 func Automation(ctx context.Context, s *queues.Snapshot) error {
 	if names := s.Take("automation_event"); len(names) > 0 {

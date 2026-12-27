@@ -36,10 +36,9 @@ func sqlProcedureBody(file string, tokens []sqlToken) ([]sqlToken, error) {
 				break
 			}
 			if sqlIs(tokens, i, "begin", "atomic") || tokens[i].is("return") {
-				// Only the unchanged automation_extract_node_plan_dates
-				// in the two baseline inventories uses SQL-standard syntax.
+				// Only automation_extract_node_plan_dates uses this SQL-standard body.
 				const baselineDefinition = "b2b39fdf2687fd2385ce8ad8419601203093fdcc9c01b6dd466f9bc2ac8acaea"
-				if (file == ActiveBaselineSQL || file == FrozenBaselineSQL) && sqlDefinitionHash(tokens) == baselineDefinition {
+				if file == ActiveBaselineSQL && sqlDefinitionHash(tokens) == baselineDefinition {
 					return tokens[i:], nil
 				}
 				break
@@ -55,7 +54,7 @@ func sqlProcedureBody(file string, tokens []sqlToken) ([]sqlToken, error) {
 	return tokenizeSQL(tokens[i].value, tokens[i].line)
 }
 
-func inspectSQLFunction(definition sqlDefinition, owner string, relations, routines map[string]bool, reads sqlReadScanner) (SQLFunction, error) {
+func inspectSQLFunction(definition sqlDefinition, owner string, relations, routines map[string]bool) (SQLFunction, error) {
 	tokens := definition.tokens
 	bodyStart := sqlGroupEnd(tokens, definition.start)
 	source := definition.location(tokens[0].line)
@@ -64,15 +63,14 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 	}
 	routine := SQLFunction{
 		Name: definition.name, Owner: owner, Source: source,
-		Signature:        definition.name + "(" + sqlDisplay(tokens[definition.start+1:bodyStart]) + ")",
-		DefinitionSHA256: sqlDefinitionHash(tokens),
+		Signature: definition.name + "(" + sqlDisplay(tokens[definition.start+1:bodyStart]) + ")",
 	}
 	body, err := sqlProcedureBody(definition.file, tokens)
 	if err != nil {
 		return SQLFunction{}, fmt.Errorf("%s in %s: %w", source, definition.name, err)
 	}
 	for index := bodyStart + 1; index < len(tokens); index++ {
-		if definition.service && sqlIs(tokens, index, "security", "definer") {
+		if sqlIs(tokens, index, "security", "definer") {
 			return SQLFunction{}, fmt.Errorf("%s: service grants forbid SECURITY DEFINER function %s", source, definition.name)
 		}
 		if sqlIs(tokens, index, "language") {
@@ -86,33 +84,19 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 		return SQLFunction{}, fmt.Errorf("%s: unresolved body or language of %s", source, definition.name)
 	}
 	routine.Writes = sqlWrites(body)
-	routine.Reads = reads(body, relations)
+	routine.Reads = serviceSQLReads(body)
 	routine.Calls = sqlRoutineCalls(body, routines)
-	var privileges *RuntimeSQL
-	if definition.service {
-		privileges = &routine.privileges
-		if err := privileges.inspectPrivileges(body); err != nil {
-			return SQLFunction{}, fmt.Errorf("%s: %w", definition.name, err)
-		}
+	if err := routine.privileges.inspectPrivileges(body); err != nil {
+		return SQLFunction{}, fmt.Errorf("%s: %w", definition.name, err)
 	}
 	for index := range body {
 		if sqlIs(body, index, "new", ".") && sqlIs(body, index+3, ":", "=") || sqlIs(body, index, "into", "new", ".") {
 			routine.MutatesNew = true
 		}
-		if !dynamicExecuteAt(body, index) {
-			continue
+		if dynamicExecuteAt(body, index) {
+			return SQLFunction{}, fmt.Errorf("%s: dynamic SQL in function %s", definition.location(body[index].line), definition.name)
 		}
-		dynamic, writes, err := inspectDynamicSQL(definition.file, body, index, relations, routines, reads, privileges)
-		if err != nil {
-			return SQLFunction{}, fmt.Errorf("%s: %w", definition.name, err)
-		}
-		routine.Reads = append(routine.Reads, dynamic.Reads...)
-		routine.Calls = append(routine.Calls, dynamic.Calls...)
-		routine.Writes = append(routine.Writes, writes...)
-		routine.Dynamic = append(routine.Dynamic, dynamic)
 	}
-	routine.Reads = sortedUnique(routine.Reads)
-	routine.Calls = sortedUnique(routine.Calls)
 	for _, write := range routine.Writes {
 		if !relations[SQLReadName(write.Table)] {
 			return SQLFunction{}, fmt.Errorf("%s: function %s has unresolved write target %q", definition.location(write.Line), definition.name, write.Table)
@@ -145,58 +129,6 @@ func dynamicExecuteAt(tokens []sqlToken, i int) bool {
 		}
 	}
 	return true
-}
-
-func inspectDynamicSQL(path string, body []sqlToken, index int, relations, routines map[string]bool, reads sqlReadScanner, privileges *RuntimeSQL) (SQLDynamic, []SQLWrite, error) {
-	templateIndex := index + 1
-	if sqlIs(body, templateIndex, "format", "(") {
-		templateIndex += 2
-	}
-	line := body[index].line
-	if templateIndex >= len(body) || body[templateIndex].kind != sqlLiteral {
-		return SQLDynamic{}, nil, fmt.Errorf("%s: EXECUTE has no statically inspectable template", sqlFileAt(path, line))
-	}
-	template := body[templateIndex]
-	tokens, err := tokenizeSQL(sqlFormatObject(template), template.line)
-	if err != nil {
-		return SQLDynamic{}, nil, err
-	}
-	if privileges != nil {
-		if err := privileges.inspectPrivileges(tokens); err != nil {
-			return SQLDynamic{}, nil, err
-		}
-	}
-	entry := SQLDynamic{
-		Line: line, Template: strings.Join(strings.Fields(template.value), " "),
-		Reads: reads(tokens, relations), Calls: sqlRoutineCalls(tokens, routines),
-	}
-	writes := sqlWrites(tokens)
-	for writeIndex := range writes {
-		write := &writes[writeIndex]
-		if write.Table == "" && (sqlIs(body, templateIndex+1, "|", "|", "projection") ||
-			sqlIs(body, templateIndex+1, ",", "projection")) {
-			write.Table = dynamicProjectionName(body, index)
-		}
-		if !relations[SQLReadName(write.Table)] {
-			return SQLDynamic{}, nil, fmt.Errorf("%s: unresolved dynamic write in %s", sqlFileAt(path, line), entry.Template)
-		}
-		entry.Writes = append(entry.Writes, write.Table)
-	}
-	entry.Writes = sortedUnique(entry.Writes)
-	return entry, writes, nil
-}
-
-// The baseline computes the two mutable projection names from a constant
-// relation and TG_TABLE_SCHEMA. Fail on a new unresolved form instead of
-// silently reporting a write without an owner.
-func dynamicProjectionName(tokens []sqlToken, before int) string {
-	for index := 0; index+7 < before; index++ {
-		if sqlIs(tokens, index, "projection", "text", ":", "=", "format", "(") &&
-			tokens[index+6].kind == sqlLiteral && sqlIs(tokens, index+7, ",", "tg_table_schema", ")") {
-			return sqlFormatObject(tokens[index+6])
-		}
-	}
-	return ""
 }
 
 func collectSQLRoutineWrites(functions []SQLFunction) map[string][]string {
@@ -232,7 +164,7 @@ func inspectSQLTrigger(definition sqlDefinition, tables, routines, tiers map[str
 	tokens := definition.tokens
 	trigger := SQLTrigger{
 		Name: definition.name, Tier: tiers[definition.name], Source: definition.location(tokens[0].line),
-		DefinitionSHA256: sqlDefinitionHash(tokens), Scope: "statement",
+		Scope: "statement",
 	}
 	for index := definition.start; index < len(tokens); index++ {
 		switch {
@@ -298,7 +230,17 @@ func inspectSQLForeignKeyPart(definition sqlDefinition, tokens []sqlToken, owner
 			columns, _ = sqlColumnList(tokens, index+2)
 		case sqlIs(tokens, index, "references"):
 			if len(columns) == 0 {
-				column, _ := sqlNameAt(tokens, 0)
+				start := 0
+				if sqlIs(tokens, start, "add") {
+					start++
+					if sqlIs(tokens, start, "column") {
+						start++
+					}
+					if sqlIs(tokens, start, "if", "not", "exists") {
+						start += 3
+					}
+				}
+				column, _ := sqlNameAt(tokens, start)
 				columns = []string{column}
 			}
 			key, err := inspectSQLForeignKeyReference(definition, constraint, columns, tokens[index:], owners)
@@ -332,10 +274,11 @@ func inspectSQLForeignKeyReference(definition sqlDefinition, constraint string, 
 		case sqlIs(tokens, index, "on", "update"):
 			key.OnUpdate, _ = sqlReferentialAction(tokens, index+2)
 		case sqlIs(tokens, index, "deferrable") && !sqlIs(tokens, index-1, "not"):
-			key.Deferrability = "initially immediate"
-			if sqlIs(tokens, index+1, "initially", "deferred") {
-				key.Deferrability = "initially deferred"
+			if key.Deferrability == "" {
+				key.Deferrability = "initially immediate"
 			}
+		case sqlIs(tokens, index, "initially", "deferred"):
+			key.Deferrability = "initially deferred"
 		}
 	}
 	return key, nil

@@ -75,7 +75,7 @@ func TestExpandRuntimeSQL(t *testing.T) {
 }
 
 func TestImplicitRuntimeCallsFromBaseline(t *testing.T) {
-	inventory, err := InspectServiceSQLInventory("../..")
+	inventory, err := InspectSQLInventory("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,14 +103,14 @@ func TestFunctionPrivileges(t *testing.T) {
 		sql := `CREATE FUNCTION guarded() RETURNS void LANGUAGE plpgsql ` + security + ` AS $$
 		BEGIN
 			PERFORM 1 FROM projects p FOR SHARE OF p;
-			EXECUTE 'SELECT * FROM users FOR UPDATE';
+			PERFORM 1 FROM users FOR UPDATE;
 		END $$`
 		tokens, err := tokenizeSQL(sql, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return inspectSQLFunction(sqlDefinition{name: "guarded", tokens: tokens, start: 3, service: true},
-			"workitem", map[string]bool{"projects": true, "users": true}, nil, serviceSQLReads)
+		return inspectSQLFunction(sqlDefinition{name: "guarded", tokens: tokens, start: 3},
+			"workitem", map[string]bool{"projects": true, "users": true}, nil)
 	}
 	if _, err := parse("SECURITY DEFINER"); err == nil {
 		t.Fatal("accepted SECURITY DEFINER in service inventory")

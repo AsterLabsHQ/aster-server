@@ -4,106 +4,72 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 )
 
-var ErrPending = errors.New("pending index migration")
-var ErrHistory = errors.New("incompatible migration history")
+var ErrRebuild = errors.New("schema does not match the baseline, the database must be rebuilt")
 
-const (
-	sharedBaseline = "0001_baseline.sql"
-	grantState     = "0002_runtime_grant_state.sql"
-)
-
-const ledger = `CREATE TABLE IF NOT EXISTS schema_migrations (
-    version bigint PRIMARY KEY CHECK (version > 0),
-    name text NOT NULL UNIQUE CHECK (name ~ '^[0-9]{4}_[a-z0-9_]+\.sql$'),
+const ledger = `CREATE TABLE schema_migrations (
+    name text PRIMARY KEY,
     checksum text NOT NULL,
-    min_compatible_version bigint NOT NULL DEFAULT 0 CHECK (min_compatible_version >= 0 AND min_compatible_version <= version),
-    state text NOT NULL DEFAULT 'applied' CHECK (state IN ('applying', 'applied')),
-    target_oid oid,
     applied_at timestamptz NOT NULL DEFAULT now()
 )`
 
-func (p Plan) inspect(ctx context.Context, tx *sql.Tx, recovery int64) (int, error) {
-	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-        SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = current_schema() AND c.relname = 'schema_migrations' AND c.relkind = 'r'
-    )`).Scan(&exists); err != nil {
-		return 0, err
+// A missing ledger is sufficient for installation only in an empty schema.
+// Check the relation and its shape before referring to any of its columns.
+func inspect(ctx context.Context, tx *sql.Tx, checksum string) (bool, error) {
+	var empty, valid bool
+	err := tx.QueryRowContext(ctx, `WITH app AS (
+    SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = current_schema()
+ )
+ SELECT NOT EXISTS (
+     SELECT FROM pg_catalog.pg_depend d WHERE d.refclassid = 'pg_namespace'::regclass
+         AND d.refobjid = app.oid AND d.classid <> 'pg_default_acl'::regclass
+ ) AND NOT EXISTS (SELECT FROM pg_catalog.pg_class WHERE relnamespace = app.oid)
+   AND NOT EXISTS (SELECT FROM pg_catalog.pg_proc WHERE pronamespace = app.oid)
+   AND NOT EXISTS (SELECT FROM pg_catalog.pg_type WHERE typnamespace = app.oid), EXISTS (
+     SELECT FROM pg_catalog.pg_class c
+     WHERE c.relnamespace = app.oid AND c.relname = 'schema_migrations' AND c.relkind = 'r'
+       AND c.relpersistence = 'p' AND NOT c.relrowsecurity
+       AND (SELECT count(*) = 3 AND bool_and(a.attnotnull AND
+            a.attgenerated = '' AND a.attidentity = '' AND a.atttypmod = -1 AND
+            CASE a.attname WHEN 'name' THEN a.atttypid = 'text'::regtype AND NOT a.atthasdef
+                 WHEN 'checksum' THEN a.atttypid = 'text'::regtype AND NOT a.atthasdef
+                 WHEN 'applied_at' THEN a.atttypid = 'timestamptz'::regtype AND EXISTS (
+                     SELECT FROM pg_catalog.pg_attrdef d WHERE d.adrelid = c.oid AND d.adnum = a.attnum
+                       AND pg_catalog.pg_get_expr(d.adbin, d.adrelid) = 'now()')
+                 ELSE false END)
+            FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)
+       AND EXISTS (SELECT FROM pg_catalog.pg_constraint k
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attname = 'name'
+            WHERE k.conrelid = c.oid AND k.contype = 'p' AND k.conkey = ARRAY[a.attnum])
+ ) FROM app`).Scan(&empty, &valid)
+	if err == sql.ErrNoRows {
+		return false, ErrRebuild
 	}
-	if !exists {
-		if recovery != 0 {
-			return 0, ErrHistory
-		}
-		_, err := tx.ExecContext(ctx, ledger)
-		return 0, err
+	if err != nil || empty {
+		return empty, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT version, name, checksum, min_compatible_version, state FROM schema_migrations ORDER BY version`)
-	if err != nil {
-		return 0, err
+	if !valid {
+		return false, ErrRebuild
 	}
-	defer rows.Close()
-	count := 0
-	for rows.Next() {
-		var installed Entry
-		var state string
-		if err := rows.Scan(&installed.Version, &installed.Name, &installed.Checksum, &installed.Minimum, &state); err != nil {
-			return 0, err
-		}
-		if count >= len(p.steps) || p.steps[count].Entry != installed {
-			return 0, fmt.Errorf("%w at version %d", ErrHistory, installed.Version)
-		}
-		if state == "applying" && recovery == 0 {
-			if p.steps[count].index == nil {
-				return 0, ErrHistory
-			}
-			return 0, fmt.Errorf("%w: %s is applying, explicit recovery required", ErrPending, installed.Name)
-		}
-		if installed.Version == recovery {
-			if state != "applying" || p.steps[count].index == nil {
-				return 0, ErrHistory
-			}
-		} else if state != "applied" {
-			return 0, ErrHistory
-		}
-		count++
+	var matches bool
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) = 1 AND count(*) FILTER (
+     WHERE name = $1 AND checksum = $2) = 1 FROM schema_migrations`, Name, checksum).Scan(&matches); err != nil {
+		return false, err
 	}
-	if err := rows.Err(); err != nil {
-		return 0, err
+	if !matches {
+		return false, ErrRebuild
 	}
-	if count == 0 || (p.steps[0].Name == sharedBaseline && count < 2) || (recovery != 0 && int64(count) != recovery) {
-		return 0, ErrHistory
-	}
-	if p.Check != nil {
-		if err := p.Check(ctx, tx); err != nil {
-			return 0, err
-		}
-	}
-	return count, nil
+	return false, nil
 }
 
-func record(ctx context.Context, db *sql.Tx, s step, state string, target uint32) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO schema_migrations (version, name, checksum, min_compatible_version, state, target_oid)
-        VALUES ($1, $2, $3, $4, $5, nullif($6::bigint, 0)::oid)`, s.Version, s.Name, s.Checksum, s.Minimum, state, int64(target))
+func install(ctx context.Context, tx *sql.Tx, p Plan) error {
+	if _, err := tx.ExecContext(ctx, ledger); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, p.sql); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (name, checksum) VALUES ($1, $2)`, Name, p.checksum)
 	return err
-}
-
-func (p Plan) complete(ctx context.Context, conn *sql.Conn, s step, target, confirmed uint32) error {
-	if err := s.index.finish(ctx, conn, target, confirmed); err != nil {
-		return fmt.Errorf("%w: %s remains applying: %w", ErrPending, s.Name, err)
-	}
-	return p.transaction(ctx, conn, func(ctx context.Context, tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `UPDATE schema_migrations SET state = 'applied', applied_at = now()
-			WHERE version = $1 AND name = $2 AND checksum = $3 AND min_compatible_version = $4 AND state = 'applying'
-			  AND target_oid IS NOT DISTINCT FROM nullif($5::bigint, 0)::oid`, s.Version, s.Name, s.Checksum, s.Minimum, int64(target))
-		if err != nil {
-			return err
-		}
-		if n, err := result.RowsAffected(); err != nil || n != 1 {
-			return ErrHistory
-		}
-		return nil
-	})
 }

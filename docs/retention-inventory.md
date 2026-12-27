@@ -1,4 +1,4 @@
-# D6 数据保留只读盘点
+# 数据保留只读盘点
 
 [盘点脚本](../scripts/retention-inventory.sql) 在一个 PostgreSQL 17 可重复读、只读事务里统计现存数据。它不创建表、不写入任务、不归档、不重放、不清理。每次运行生成一份 JSON Lines 文件，调度和历史文件保管由调用方负责。
 
@@ -16,7 +16,7 @@ psql -X -v ON_ERROR_STOP=1 -f scripts/retention-inventory.sql > inventory.jsonl.
 psql -X -v ON_ERROR_STOP=1 -v inventory_schema=public -v as_of=2026-12-12T00:00:00Z -f scripts/retention-inventory.sql > inventory-20261212.jsonl.part
 ```
 
-- 只选择可信、独立的 Aster 应用模式。脚本读取其中除 `schema_migrations` 外的普通表，包括新加入的表。当前基线使用普通表。若以后引入分区或新的间接租户关联，应先补充归属规则和测试。
+- 只选择可信、独立的 Aster 应用模式。脚本读取其中除 `schema_migrations` 和 `runtime_grant_checksums` 外的普通表，包括新加入的表。当前基线使用普通表。若以后引入分区或新的间接租户关联，应先补充归属规则和测试。
 - 每次使用新的输出路径，限制文件读取权限。输出含租户 ID 和规模信息，不含业务正文、密钥、收件人或回调地址。仅在进程以 0 结束、首行是 `snapshot`、末行是同一 `as_of` 的 `complete` 时接纳该文件。权限不足、超时、中断或缺表产生的残缺结果应丢弃。
 - `observed_at` 是取样时间，`as_of` 只控制年龄和窗口计算。改动时钟无法回到过去，当前状态和物理文件大小不会随之倒退。用每天保管的成功快照比较存量，不能据此推断两次采集之间已消失的行。
 - [逐表统计](../scripts/retention/tables.sql) 需要全表扫描、外键核对和聚合。大库先在副本评估耗时、临时空间和复制延迟，沿用现场的查询超时与资源限制。长事务会延长旧版本保留时间，避免并发重复盘点。
@@ -63,4 +63,6 @@ psql -X -v ON_ERROR_STOP=1 -v inventory_schema=public -v as_of=2026-12-12T00:00:
 
 ## 回归验证
 
-仅在一次性 PostgreSQL 17 测试集群，从仓库根运行 `sh scripts/retention/test/run.sh`。测试初始化需要创建测试库的权限并能切换测试角色。它创建独立数据库、加载基线和消息迁移、插入双租户合成数据，以 `pg_read_all_data` 身份执行两轮只读统计，随后在测试库启用行级策略验证部分可见时会失败。测试库跟随测试集群销毁。日常盘点只运行上方的 SQL 入口。
+测试环境需要 Perl 和 `sha256sum`。脚本仅将 CRLF 转为 LF，使用同一份 SQL 文件计算摘要并执行基线。
+
+仅在一次性 PostgreSQL 17 测试集群，从仓库根运行 `sh scripts/retention/test/run.sh`。测试初始化需要创建测试库的权限并能切换测试角色。它创建独立数据库、在同一事务中安装基线并写入账本、插入双租户合成数据，以 `pg_read_all_data` 身份执行两轮只读统计，随后在测试库启用行级策略验证部分可见时会失败。测试库跟随测试集群销毁。日常盘点只运行上方的 SQL 入口。

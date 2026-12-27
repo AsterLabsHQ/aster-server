@@ -11,7 +11,7 @@ import (
 var sequenceFunctions = map[string]bool{"nextval": true, "setval": true, "currval": true, "lastval": true}
 
 // ExpandRuntimeSQL follows the application objects invoked by a service.
-// Use the live InspectServiceSQLInventory, which includes implicit DML calls.
+// InspectSQLInventory includes implicit DML calls.
 // A row lock requires UPDATE privilege but does not run UPDATE triggers.
 func ExpandRuntimeSQL(inventory SQLInventory, direct RuntimeSQL) (RuntimeSQL, error) {
 	deps := indexSQLDependencies(inventory)

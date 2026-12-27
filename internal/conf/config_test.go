@@ -49,7 +49,7 @@ func TestServiceWorkerPool(t *testing.T) {
 	}
 }
 
-func TestLegacyWorkerDisabledQueues(t *testing.T) {
+func TestOnesWorkerDisabledQueues(t *testing.T) {
 	env := map[string]string{
 		"ONES_DATABASE_URL":        "postgres://localhost/ones_test",
 		"ONES_WORKFLOW_JOBS":       "external",
@@ -179,6 +179,24 @@ func TestRoleDefaultsAndOverridesAcrossAllProcessRoles(t *testing.T) {
 				t.Fatalf("migrate timeout = %v, want %v", cfg.Migrate.Timeout, tc.wantMigrate)
 			}
 		})
+	}
+}
+
+func TestMigrationSchema(t *testing.T) {
+	for _, tc := range []struct {
+		role         Role
+		schema, want string
+	}{
+		{RoleMigrate, "", "public"},
+		{RoleMigrate, "app", "app"},
+		{RoleOperator, "app", ""},
+	} {
+		cfg, err := Load(tc.role, envFromMap(map[string]string{
+			"ONES_DATABASE_URL": "dbname=test", "ONES_MIGRATION_SCHEMA": tc.schema,
+		}))
+		if err != nil || cfg.Database.MigrationSchema != tc.want {
+			t.Errorf("role %s: schema=%q, want %q: %v", tc.role, cfg.Database.MigrationSchema, tc.want, err)
+		}
 	}
 }
 

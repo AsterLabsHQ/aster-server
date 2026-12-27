@@ -5,7 +5,7 @@ SELECT jsonb_build_object(
     'total_bytes', pg_total_relation_size(c.oid)
 )
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE n.nspname = :'inventory_schema' AND c.relkind = 'r' AND c.relname <> 'schema_migrations'
+WHERE n.nspname = :'inventory_schema' AND c.relkind = 'r' AND c.relname NOT IN ('schema_migrations', 'runtime_grant_checksums')
 ORDER BY c.relname;
 
 -- Build one SELECT per base table. No functions, temporary tables or files are
@@ -16,7 +16,7 @@ WITH relations AS (
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-    WHERE n.nspname = :'inventory_schema' AND c.relkind = 'r' AND c.relname <> 'schema_migrations'
+    WHERE n.nspname = :'inventory_schema' AND c.relkind = 'r' AND c.relname NOT IN ('schema_migrations', 'runtime_grant_checksums')
     GROUP BY c.oid, c.relname
 ), fk_edges AS (
     -- A separate semi-join per complete FK lets the planner batch each scan

@@ -20,7 +20,7 @@ endif
 TASK_SCRIPT := scripts/task.ps1
 COMMON_ARGS := -NoProfile -ExecutionPolicy Bypass -File $(TASK_SCRIPT) -BackendDir "$(BACKEND_DIR)"
 
-.PHONY: help build-services check-proto openapi check-openapi wire check-wire fmt fmt-check vet lint lint-all docs-check check-contracts check-schema check-arch test-unit test-pkg test-all bench-fast docker-build
+.PHONY: help build-services check-proto openapi check-openapi wire check-wire fmt fmt-check vet lint lint-all docs-check check-contracts check-schema archmap check-arch test-unit test-pkg test-all bench-fast docker-build
 
 help:
 	@echo "Ones unified engineering targets:"
@@ -40,7 +40,8 @@ help:
 	@echo "  make docs-check       Verify docs hygiene and relative links"
 	@echo "  make check-contracts  Verify OpenAPI, routes, permission catalog, and process catalog"
 	@echo "  make check-schema     Verify template0 double empty-DB baseline load, structural fingerprint, 62 function bodies, audit SQL, and provision-runtime.sql"
-	@echo "  make check-arch       Run strict architecture dependency and table-ownership guard tests (STRICT_ARCH=1 default)"
+	@echo "  make archmap          Generate ownership, lock, coupling, and database grant reports"
+	@echo "  make check-arch       Verify generated reports, package dependencies, and SQL ownership"
 	@echo "  make test-unit        Run fast non-DB Go unit tests"
 	@echo "  make test-pkg         Run package tests against Postgres (PKG=./internal/... RUN=Regex)"
 	@echo "  make test-all         Run full isolated Postgres regression + skip guard + vet + lint + contracts + arch"
@@ -88,7 +89,11 @@ check-contracts:
 	$(PS) $(COMMON_ARGS) -Task check-contracts
 
 check-schema:
+	$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/task.test.ps1
 	$(PS) $(COMMON_ARGS) -Task check-schema $(if $(DATABASE_URL),-DatabaseUrl "$(DATABASE_URL)")
+
+archmap:
+	go -C "$(BACKEND_DIR)" run -mod=readonly ./cmd/archmap
 
 check-arch:
 	$(PS) $(COMMON_ARGS) -Task check-arch $(if $(filter 1,$(STRICT_ARCH)),-StrictArch)

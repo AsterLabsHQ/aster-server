@@ -50,8 +50,7 @@ func TestServiceQualifiedReadNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	known := map[string]bool{"users": true, "records": true, `"a.b"`: true, "projects": true}
-	if got := serviceSQLReads(tokens, known); !slices.Equal(got, []string{`"a.b"`, "projects", "records", "users"}) {
+	if got := serviceSQLReads(tokens); !slices.Equal(got, []string{`"a.b"`, "projects", "records", "users"}) {
 		t.Fatalf("qualified reads = %v", got)
 	}
 }

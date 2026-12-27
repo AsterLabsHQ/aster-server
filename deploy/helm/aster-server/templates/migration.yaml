@@ -1,7 +1,17 @@
-{{- if .Values.migration.enabled }}
+{{- if not .Values.stopped }}
+{{- $schema := required "migration.schema is required" .Values.migration.schema }}
 {{- $labels := dict "root" . "name" "migration" "component" "migration" }}
-# Migrates the database and then renews the rights of every runtime account.
-# The services refuse to start when either is behind.
+{{- /* Pre-upgrade hooks run before Deployment changes. Include terminating pods. */}}
+{{- range $kind, $version := dict "Deployment" "apps/v1" "Pod" "v1" }}
+  {{- range $item := (lookup $version $kind $.Release.Namespace "").items }}
+    {{- $tags := $item.metadata.labels | default dict }}
+    {{- if and (eq (index $tags "app.kubernetes.io/part-of") "aster") (has (index $tags "app.kubernetes.io/component") (list "api" "worker")) }}
+      {{- if or (eq $kind "Pod") (ne (int $item.spec.replicas) 0) }}
+        {{- fail (printf "Set stopped=true and wait for API and worker pods to terminate before migrating (%s)" $item.metadata.name) }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -23,6 +33,7 @@ metadata:
   labels: {{- include "aster.labels" $labels | nindent 4 }}
   annotations:
     helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 spec:
   # A failed migration needs a person, so it is not repeated.
@@ -45,10 +56,12 @@ spec:
           env:
             - name: ONES_MIGRATION_TIMEOUT
               value: {{ .Values.migration.timeoutSeconds }}s
+            - name: ONES_MIGRATION_SCHEMA
+              value: {{ $schema | quote }}
             {{- include "aster.secretEnv" (dict "env" "ONES_DATABASE_URL" "secret" .Values.database.migrationSecret "key" "url") | nindent 12 }}
           resources: {{- toYaml .Values.workers.resources | nindent 12 }}
       containers:
-        - name: grants
+        - name: provision
           image: {{ .Values.migration.psqlImage }}
           command:
             - /bin/sh
@@ -60,7 +73,7 @@ spec:
           {{- include "aster.containerSecurity" . | nindent 10 }}
           env:
             - name: APP_SCHEMA
-              value: {{ .Values.migration.schema }}
+              value: {{ $schema | quote }}
             {{- include "aster.secretEnv" (dict "env" "DATABASE_URL" "secret" .Values.database.migrationSecret "key" "url") | nindent 12 }}
           resources: {{- toYaml .Values.workers.resources | nindent 12 }}
           volumeMounts:

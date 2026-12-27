@@ -17,8 +17,8 @@ curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
 Wait for both gateways to become healthy. The [default stack](compose.yaml)
 runs 16 services and five setup jobs. Follow the [first login guide](docs/compose.md#首次登录)
 to set the local administrator password. Use `docker compose down` to keep all
-volumes. See the [migration and media guide](docs/compose.md) before switching
-from an existing deployment. The host commands below are for separate development.
+volumes. See the [migration and media guide](docs/compose.md) for the deployment
+order. The host commands below are for separate development.
 
 ## 服务分层架构
 
@@ -99,7 +99,7 @@ Check `curl -fsS http://127.0.0.1:8080/healthz` in a second terminal.
 The OpenAPI document is served at `/open/v1/openapi.yaml`. The account center is
 at `/open/v1/account`. The full web client lives in `aster-web`.
 Build the existing CLI with `go build -mod=readonly -o bin/ones ./cmd/server`.
-The binary still accepts `ones serve`, `ones migrate` and the worker commands.
+The binary accepts `ones serve`, `ones migrate` and the worker commands.
 
 ## Run separate HTTP services
 
@@ -136,63 +136,79 @@ make vet              # Run go vet
 make lint             # Run pinned staticcheck (U1000 via tools.mod)
 make docs-check       # Verify docs hygiene & live relative links
 make check-contracts  # Verify OpenAPI routes, permissions & CLI catalogs
-make check-arch       # Verify layered imports & table write ownership
+make archmap          # Generate architecture reports from the working tree
+make check-arch       # Verify reports, layered imports and table write ownership
 make check-schema     # Verify template0 double empty-DB baseline, 62 function bodies & runtime role
 make test-unit        # Fast non-DB unit tests
 make test-all         # Full isolated PostgreSQL 17 regression + skip guard + all gates
 make docker-build     # Build pinned-digest multi-stage runtime image (uid=10001)
 ```
 
+### Search benchmarks
+
+Use a disposable PostgreSQL 17 cluster. Set `PGHOST`, `PGPORT` and `PGUSER` for
+the same cluster, with local authentication configured for both `createdb`
+and the Go driver. From the repository root, run this in Bash. Create the
+database once, then reuse it for runs with isolated schemas.
+
+```bash
+set -eo pipefail
+createdb -T template0 ones_search_bench
+export ONES_SEARCH_BENCH_DATABASE_URL='dbname=ones_search_bench'
+go test -mod=readonly -count=1 -timeout=2h -v ./internal/server \
+  -run '^Test(GlobalSearchRoughPerformance|GlobalSearchUnauthorizedIsolationAndPinyin|SearchWriteCost|SearchUpdateWriteCost)OnPostgres$' |
+  awk '{ print } /^--- PASS:/ { passed++ } /^--- SKIP:/ { skipped++ }
+       END { if (skipped || passed != 4) exit 1 }'
+```
+
+The verbose output includes `search_benchmark_read`, `search_benchmark_isolation`,
+`search_write_cost` and `search_update_write_cost`. The command fails if any
+requested test skips or the four tests do not all pass.
+
 ## Architecture Single Source of Truth
 
-The frozen inventory check reads a historical commit from this repository.
-Use a full Git checkout for that check. The backend build and local Compose
-stack also work from a source archive.
+[Ownership rules](tools/archmap/sql_ownership.go) assign every application table to one domain.
+Run `make archmap` to generate the [SQL inventory](docs/arch/table-ownership.yaml) and related reports from the working tree.
+`make check-arch` runs `go run -mod=readonly ./cmd/archmap -check` and the [architecture guards](tools/archguard).
+See [SQL ownership](docs/arch/architecture-guard.md#sql-所有权) for the independent checks on database effects.
 
-- Current table ownership and SQL inventory: `docs/arch/table-ownership.yaml` (verified via `go run -mod=readonly ./cmd/archmap -check`)
-- Architecture guard: `tools/archguard` (enforced via `make check-arch`)
-- [Contract imports and checks](docs/arch/proto-contracts.md) describe how to pin the public aster-proto module. The server imports its messages and Kratos bindings directly. Run `make check-proto check-contracts` and keep [the embedded HTTP reference](api/openapi.yaml) in source control. The optional document environment supports `make check-openapi` for byte-level comparison and `make openapi` to rebuild the YAML from the verified module.
+[Contract imports and checks](docs/arch/proto-contracts.md) describe how to pin the public aster-proto module. The server imports its messages and Kratos bindings directly. Run `make check-proto check-contracts` and keep [the embedded HTTP reference](api/openapi.yaml) in source control. The optional document environment supports `make check-openapi` for byte-level comparison and `make openapi` to rebuild the YAML from the verified module.
 
 ## Database Initialization
 
-Run `ones migrate` as the schema owner against an empty PostgreSQL 17 database.
-It applies the migration chain starting at `0001_baseline.sql` and installs the
-service grants and startup checks. Rerun it on a database with the same
-baseline before deploying changed grants. A baseline checksum mismatch
-causes `RuntimeSchemaBehind` and requires rebuilding from an empty database.
-For [Compose](docs/compose.md), run `docker compose down -v` followed by
-`docker compose up -d --build` only after confirming that all project volumes,
-including data and credentials, can be discarded.
+**Stop all API and worker processes, migrate, provision every login, then start.**
+Use the same release for all four steps. See the [Compose procedure](docs/compose.md#停机保留卷和迁移)
+or [Helm procedure](docs/kubernetes.md#停机与发布) for managed deployments.
 
-Create unprivileged LOGIN roles with separate credentials, CONNECT and no
-memberships. As the migration owner, provision the shared account, the
-five HTTP accounts and the message relay account in the same schema.
-The script reconciles existing grants
-and revokes default PUBLIC EXECUTE on application routines.
-`aster_runtime` and `ones_rt_*` test roles use the shared grant list.
-The five HTTP entry points reject test roles and accept only their
-own service account or `aster_runtime` for rollback. All other logins must
-appear in the generated service manifest.
+Run `ones migrate` as the schema owner on PostgreSQL 17. Set
+`ONES_MIGRATION_SCHEMA` to the existing target schema (default `public`) and
+use the same name for `app_schema` below and the runtime search path. See the
+[installer and ledger contract](docs/arch/architecture-guard.md#迁移账本与运行授权)
+for the baseline, rerun checks and database rebuild conditions.
+
+Create unprivileged LOGIN roles with distinct credentials, CONNECT and no
+memberships. With `psql` connected as the migration owner to the same
+database, provision each login in its own transaction.
 
 ```bash
 for role in aster_runtime aster_{identity,project,workitem,planning,insights,relay}_runtime; do
-  psql -X -v app_schema=public -v runtime_role="$role" -f deploy/postgres/provision-runtime.sql
+  psql -X -v ON_ERROR_STOP=1 -v app_schema=public -v runtime_role="$role" \
+    -f deploy/postgres/provision-runtime.sql || exit 1
 done
 ```
 
-Set `ONES_DATABASE_URL` separately for each [HTTP service](docs/services.md).
-Run `ones relay-messages` with `aster_relay_runtime` and the
-[Kafka connection settings](docs/services.md#kafka-连接).
-Use `aster_runtime` for `ones serve` and the remaining CLI workers.
-See the [grant inventory and exception process](docs/arch/architecture-guard.md#服务数据库授权)
-and [Compose upgrade and rollback](docs/compose.md#数据库账号与回滚).
+Use the [login assigned to each process](docs/services.md#本机启动) in
+`ONES_DATABASE_URL`. Configure [Kafka](docs/services.md#kafka-连接) for the relay.
+If provisioning fails, keep all processes stopped until it succeeds.
+See the [grant inventory](docs/arch/architecture-guard.md#服务数据库授权)
+and [Compose accounts](docs/compose.md#数据库账号与授权).
 
 ## File uploads
 
 Configure a private S3-compatible bucket for `ones serve` and run
 `ones run-file-jobs` separately against the same database and bucket. See the
 [file storage guide](docs/attachment-storage.md) for deployment settings,
-multipart uploads, project quotas, lifecycle rules and the fresh database cutover.
+multipart uploads, project quotas and lifecycle rules.
 
 ## Public Authentication Limits
 

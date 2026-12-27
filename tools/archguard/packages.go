@@ -56,7 +56,6 @@ type packagePolicy struct {
 }
 
 const (
-	retiredStorePath   = "internal/store"
 	testSupportPath    = "test/testworld"
 	sampleEntry        = "cmd/sample"
 	sampleFixture      = "test/svctemplate"
@@ -414,10 +413,6 @@ func checkPackageDependencies(module string, packages []listedPackage) ([]Manage
 	for _, pkg := range packages {
 		path := strings.TrimPrefix(pkg.ImportPath, modulePrefix)
 		byPath[path] = pkg
-		if packageBelow(path, retiredStorePath) {
-			violations = append(violations, fmt.Sprintf("%s: retired Store package must remain absent", path))
-			continue
-		}
 		policy, ok := classifyPackage(path)
 		if !ok {
 			violations = append(violations, fmt.Sprintf("%s: unclassified local package", path))
@@ -439,19 +434,12 @@ func checkPackageDependencies(module string, packages []listedPackage) ([]Manage
 			}
 			destination, classified := policyByPath[target]
 			reason := "dependency has no architecture classification"
-			if packageBelow(target, retiredStorePath) {
-				reason = "direct legacy Store import is forbidden"
-			} else if classified {
+			if classified {
 				reason = dependencyViolation(source, target, edge.kind, policy, destination)
 			}
 			if reason != "" {
 				violations = append(violations, fmt.Sprintf("%s (%s) -> %s: %s", source, edge.kind, target, reason))
 			}
-		}
-		if path := dependencyPathFrom(source, modulePrefix, byPath, func(target string) bool {
-			return packageBelow(target, retiredStorePath)
-		}); len(path) > 2 {
-			violations = append(violations, "transitive legacy Store dependency: "+strings.Join(path, " -> "))
 		}
 		if owner, scoped := migrationConsumer(source, policy); scoped {
 			if path := dependencyPathFrom(source, modulePrefix, byPath, func(target string) bool {
@@ -617,10 +605,6 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 	case "server":
 		allowed = []string{"service", "biz", "api", "conf", "pkg", "discovery"}
 	case "tool":
-		// The migration gate and executor share the directive parser.
-		if source == "tools/archmap" && target == "internal/data/schema/migrate" {
-			return ""
-		}
 		if source == "cmd/contractpack" && (target == "internal/biz/authz" || target == "internal/biz/event") {
 			return ""
 		}

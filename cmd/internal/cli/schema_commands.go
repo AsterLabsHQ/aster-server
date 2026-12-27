@@ -28,10 +28,7 @@ func NewSchemaCommands(db *sql.DB, documents searchtx.Writer) *SchemaCommands {
 	return &SchemaCommands{db: db, documents: documents}
 }
 
-func (c *SchemaCommands) Migrate(ctx context.Context, recovery int64, confirmedOID uint32) error {
-	if recovery != 0 {
-		return schema.RecoverIndex(ctx, c.db, recovery, confirmedOID)
-	}
+func (c *SchemaCommands) Migrate(ctx context.Context) error {
 	return schema.Migrate(ctx, c.db, planning.SeedBuiltinHolidayCalendars)
 }
 

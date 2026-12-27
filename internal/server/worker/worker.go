@@ -19,7 +19,7 @@ func workerRunnerConfig(cfg conf.WorkerConfig) jobrunner.RunnerConfig {
 	}
 }
 
-// startQueues applies the legacy handoff switch before any polling begins.
+// startQueues applies the queue handover switch before any polling begins.
 func startQueues(ctx context.Context, cfg conf.WorkerConfig, queues ...jobrunner.Queue) func() error {
 	if len(cfg.DisabledQueues) != 0 {
 		queues = slices.DeleteFunc(slices.Clone(queues), func(q jobrunner.Queue) bool {
@@ -28,7 +28,7 @@ func startQueues(ctx context.Context, cfg conf.WorkerConfig, queues ...jobrunner
 	}
 	config := workerRunnerConfig(cfg)
 	if config.ShutdownTimeout == 0 {
-		// Legacy ones budgets by role. In particular file_verify caps a
+		// ones budgets by role. In particular file_verify caps a
 		// persisted upload's TTL at seven days, not the process grace period.
 		config.ShutdownTimeout = jobrunner.ShutdownTimeout(config)
 	}

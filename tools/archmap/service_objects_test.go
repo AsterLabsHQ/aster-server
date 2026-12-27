@@ -25,23 +25,20 @@ CREATE VIEW joined AS SELECT r.id FROM ((records r JOIN projects p ON true)
   JOIN users u ON true), ONLY tenants t;
 CREATE VIEW scoped AS SELECT id FROM records WHERE project_scope_is_active(tenant_id, project_id);
 CREATE VIEW "a.b" AS SELECT id FROM records;
-CREATE VIEW public.dotted AS SELECT id FROM projects;
-CREATE OR REPLACE VIEW public.dotted AS SELECT id FROM "a.b";
-CREATE VIEW nested_dotted AS SELECT id FROM public.dotted;
-CREATE SEQUENCE IF NOT EXISTS public.counter;
-CREATE VIEW explicit_counter AS SELECT last_value FROM public.counter;
+CREATE VIEW dotted AS SELECT id FROM "a.b";
+CREATE VIEW nested_dotted AS SELECT id FROM dotted;
 CREATE VIEW named_counter AS SELECT last_value FROM event_outbox_position_seq;
 CREATE VIEW implicit_counter AS SELECT last_value FROM account_credential_audit_events_id_seq;
 `
 	if err := os.WriteFile(path, append(ddl, extra...), 0644); err != nil {
 		t.Fatal(err)
 	}
-	inventory, err := InspectServiceSQLInventory(root)
+	inventory, err := InspectSQLInventory(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	views := ViewTables(inventory)
-	for _, view := range []string{"explicit_counter", "named_counter", "implicit_counter"} {
+	for _, view := range []string{"named_counter", "implicit_counter"} {
 		_, _, err := serviceGrants(inventory, nil, "app", RuntimeSQL{Reads: []string{view}})
 		if err == nil || !strings.Contains(err.Error(), "unregistered runtime read") {
 			t.Errorf("sequence read through %s: %v", view, err)
@@ -94,7 +91,7 @@ func TestServiceFunctionReadSources(t *testing.T) {
 	const sql = `CREATE FUNCTION lookup() RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM 1 FROM (records JOIN projects ON true), ONLY users;
-  EXECUTE 'SELECT 1 FROM spaces, LATERAL (TABLE tenants) t';
+  PERFORM 1 FROM spaces, LATERAL (TABLE tenants) t;
 END
 $$`
 	tokens, err := tokenizeSQL(sql, 1)
@@ -102,7 +99,7 @@ $$`
 		t.Fatal(err)
 	}
 	fn, err := inspectSQLFunction(sqlDefinition{name: "lookup", file: "fixture.sql", tokens: tokens, start: 3},
-		"workitem", map[string]bool{"records": true, "projects": true, "users": true, "spaces": true, "tenants": true}, nil, serviceSQLReads)
+		"workitem", map[string]bool{"records": true, "projects": true, "users": true, "spaces": true, "tenants": true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +159,7 @@ func TestNewTransactionAndFunctionCoupling(t *testing.T) {
 		t.Fatal(err)
 	}
 	fn, err := inspectSQLFunction(sqlDefinition{name: "lookup", file: "fixture.sql", tokens: tokens, start: 3},
-		"workitem", map[string]bool{"users": true, "records": true}, nil, serviceSQLReads)
+		"workitem", map[string]bool{"users": true, "records": true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,8 +1,8 @@
 # 完整后端一键启动
 
-> **数据库从空库创建。** 需要重建时，确认项目名和 Docker 上下文无误、所有本地数据均可丢弃后，先执行 `docker compose down -v`，再按下方命令启动并重新设置管理员口令。该命令会删除本项目的全部命名卷，包括数据库、对象和凭据。基线校验和不匹配会触发 `RuntimeSchemaBehind`。
+> **数据库从空库创建。** 需要重建时，确认项目名和 Docker 上下文无误、所有本地数据均可丢弃后，先执行 `docker compose down -v`，再按下方命令启动并重新设置管理员口令。该命令会删除本项目的全部命名卷，包括数据库、对象和凭据。基线校验和不匹配会触发 `RuntimeSchemaMismatch`。
 
-只需本仓的完整源码。在 `aster-server` 根目录执行以下命令。使用支持健康和一次性任务依赖的 Docker Compose v2 与 BuildKit，首次构建需要访问镜像仓库、Go 模块代理和 GitHub codeload。两个网关按[锁定版本](../deploy/docker/gateway.lock)下载公开模块并验证归档和路由摘要，详见[更新与回滚](services.md#网关版本更新)。不需要相邻检出或私仓凭据。构建器会并行编译多个 Go 入口，请预留充足的内存和磁盘空间。确保回环端口 18080、18081、19000 空闲，内网段 `172.28.145.0/24` 可用。精简发现环境也使用两个网关端口，切换前先停机。无需本机 Go、预制镜像、手配 IP、创建环境文件或预先执行初始化脚本。
+只需本仓的完整源码。在 `aster-server` 根目录执行以下命令。使用支持健康和一次性任务依赖的 Docker Compose v2 与 BuildKit，首次构建需要访问镜像仓库、Go 模块代理和 GitHub codeload。两个网关按[锁定版本](../deploy/docker/gateway.lock)下载公开模块并验证归档和路由摘要，详见[网关版本更新](services.md#网关版本更新)。不需要相邻检出或私仓凭据。构建器会并行编译多个 Go 入口，请预留充足的内存和磁盘空间。确保回环端口 18080、18081、19000 空闲，内网段 `172.28.145.0/24` 可用。精简发现环境也使用两个网关端口，切换前先停机。无需本机 Go、预制镜像、手配 IP、创建环境文件或预先执行初始化脚本。
 
 ```bash
 docker compose up -d --build
@@ -23,7 +23,7 @@ curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
 
 `kafka-init` 为五个领域服务各建一个 `aster.<服务名>.v1` 主题，另建项目流主题 `aster.project-stream.v1`。每个主题有三个分区，单副本。Kafka 关闭自动建主题，使用其他目的地前须先建好对应主题。`relay-messages` 只发布经 `AppendMessageTx` 写入的消息。当前业务命令只写[业务事件日志](../api/events.md)，中继队列通常为空。
 
-仅两个网关与 S3 签名请求端口发布到回环。对象服务采用 pgsty 的 MinIO 兼容发行版，关闭管理界面。对象桶沿用应用生成的待确认标签回收规则，未完成的分片由 MinIO 的 48 小时超时策略清理。应用在内网访问 `http://minio:9000`，宿主浏览器和工具直接使用签名 URL 中的 `http://127.0.0.1:19000`。不启动旧单体、前端、可观测性采集器或外部通知接收端。
+仅两个网关与 S3 签名请求端口发布到回环。对象服务采用 pgsty 的 MinIO 兼容发行版，关闭管理界面。对象桶沿用应用生成的待确认标签回收规则，未完成的分片由 MinIO 的 48 小时超时策略清理。应用在内网访问 `http://minio:9000`，宿主浏览器和工具直接使用签名 URL 中的 `http://127.0.0.1:19000`。不启动 `ones serve`、前端、可观测性采集器或外部通知接收端。
 
 ## 首次登录
 
@@ -48,29 +48,23 @@ curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
 
 ## 停机、保留卷和迁移
 
-命名卷分别保存数据库、注册信息、对象、事件、随机密钥与内部证书。重复运行启动命令可重试失败的初始化，`docker compose down` 保留卷。只在明确丢弃整套本机数据时使用 `down -v`。不要单独重置密钥卷、改变已初始化的网段或把凭据交给不受信任的容器。服务镜像以非 root 用户读取对应的只读凭据。开发证书有效期 14 天。到期后先执行 `docker compose down`，再运行启动命令，让初始化任务更换内部证书并让服务重新加载。原账号、口令与业务数据均保留。
+同一发布使用同一组镜像。先停止指向本库的外部入口和工作进程，再在仓库根目录执行以下命令。若启用了媒体服务，停机时也要指定 `--profile media`。
 
-## 数据库账号与回滚
+```bash
+docker compose down
+docker compose up -d --build
+docker compose ps -a
+```
+
+`down` 保留数据库、注册信息、对象、事件、密钥和证书卷。开发证书有效期 14 天，到期后按上述步骤重启，由初始化任务更换证书。不要单独重置密钥卷或更改已初始化的网段。仅在确认可丢弃全部卷时使用 `down -v`。
+
+PostgreSQL 就绪后，`migrate` 在 `public` 执行[基线安装和就绪检查](arch/architecture-guard.md#迁移账本与运行授权)。该 schema 必须存在。基线不匹配时须重建数据库。`provision` 在迁移成功后创建所需账号并在同一 schema 依次授权，成功后 `tenant` 初始化租户。初始化成功后才启动应用，消息中继还须等待 `kafka-init` 成功。失败时保持停机，核对任务日志、修正原因后重跑上述步骤。
+
+## 数据库账号与授权
 
 五个领域服务与消息中继共用 PostgreSQL 的 `ones` 数据库和 `public` schema。各自只读挂载 `<服务名>_db` 卷，从 `/secrets/db/env` 读取 `ONES_DATABASE_URL`，账号为 `aster_<服务名>_runtime`。其中 `relay-messages` 挂载 `relay_db`，只用 `aster_relay_runtime`。网关不挂载数据库凭据。其余独立工作进程和单体模式 `ones serve` 使用 `database` 卷中的共享运行账号 `aster_runtime`（新增对象默认无权）。
 
-首次启动时，`credentials` 在 `state` 卷中为每个账号分别生成并保存随机口令，后续启动复用。`migrate` 安装[按服务生成的授权清单](arch/architecture-guard.md)，`provision` 创建缺少的账号并逐个重新授权。在基线相同的数据库上更新授权时，重新构建并运行这两个任务即可。已创建的账号不会自动更改口令。
-
-迁移按版本顺序执行并核对已应用文件的校验和。授权按角色分别提交，失败可重跑。若并发索引留下 `applying` 行，按[迁移恢复说明](arch/architecture-guard.md#非事务索引与恢复)核实并处理，再继续发布。
-
-如果需要临时回滚到单账号，先确认 `provision` 已正常退出。在本地保存以下内容为 `single-role.yaml`，只覆盖这五个进程的数据库挂载。
-
-```yaml
-services:
-  identity: &shared
-    volumes: [database:/secrets/db:ro]
-  project: *shared
-  workitem: *shared
-  planning: *shared
-  insights: *shared
-```
-
-执行 `docker compose -f compose.yaml -f single-role.yaml up -d`，再检查 `docker compose ps -a`。这会取消五个进程之间的表级隔离，保留原服务账号、凭据和数据。修复授权后执行 `docker compose -f compose.yaml up -d --build` 恢复隔离。
+`credentials` 为每个账号生成独立口令，保存在 `state` 卷中。重启时沿用这些口令。服务以非 root 用户只读挂载自己的凭据。账号授权和启动失败的处理见[数据库就绪检查](services.md#数据库就绪检查)。
 
 ## 可选媒体
 

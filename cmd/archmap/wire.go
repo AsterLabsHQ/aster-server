@@ -8,6 +8,6 @@ import (
 	"github.com/google/wire"
 )
 
-func wireReports(ctx context.Context, repo string) ([]report, func(), error) {
-	panic(wire.Build(extractBaseline, newReports))
+func wireReports(ctx context.Context) []report {
+	panic(wire.Build(newReports))
 }

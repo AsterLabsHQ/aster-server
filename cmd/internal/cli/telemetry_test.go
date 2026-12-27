@@ -64,7 +64,7 @@ func TestBacklogObserversByRoleOnPostgres(t *testing.T) {
 			}
 			for _, stmt := range statements {
 				if len(tc.queues) == 0 || strings.Contains(stmt.SQL, "project_workflow_upgrade_jobs") {
-					t.Fatalf("unexpected query after handoff: %s", stmt.SQL)
+					t.Fatalf("unexpected query after handover: %s", stmt.SQL)
 				}
 			}
 			seen := map[string]bool{}

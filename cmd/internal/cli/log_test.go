@@ -55,7 +55,7 @@ func TestLogProcessFailureRedactsCause(t *testing.T) {
 		{context.DeadlineExceeded, "timeout"},
 		{context.Canceled, "cancelled"},
 		{worker.ErrDrainTimeout, "worker_drain_timeout"},
-		{schema.RuntimeSchemaBehind, "runtime_schema_not_ready"},
+		{schema.RuntimeSchemaMismatch, "runtime_schema_not_ready"},
 		{kerr.UnknownTopicOrPartition, "kafka"},
 	} {
 		output.Reset()
@@ -72,7 +72,7 @@ func TestLogProcessFailureRedactsCause(t *testing.T) {
 			strings.Count(output.String(), `"sqlstate"`) != 1) {
 			t.Fatalf("expected table and one SQLSTATE: %s", &output)
 		}
-		if trial.code == "runtime_schema_not_ready" && entry["reason"] != "behind" ||
+		if trial.code == "runtime_schema_not_ready" && entry["reason"] != "baseline_mismatch" ||
 			trial.code == "kafka" && entry["kafka_error_code"] != float64(kerr.UnknownTopicOrPartition.Code) {
 			t.Fatalf("classified failure lost its own fields: %s", &output)
 		}

@@ -8,8 +8,8 @@
 
 ## Architecture & Contract Guardrails
 
-- **Table ownership**: All table write ownership is registered in [`docs/arch/table-ownership.yaml`](docs/arch/table-ownership.yaml) and enforced automatically by `make check-arch`.
-- **Frozen inventory**: Verify frozen baseline reproducibility via `go run -mod=readonly ./cmd/archmap -check`.
+- Assign each application table to exactly one domain in [the ownership rules](tools/archmap/sql_ownership.go). Run `make archmap` to generate the [table inventory](docs/arch/table-ownership.yaml) and related reports.
+- Run `make check-arch` to verify the reports with `go run -mod=readonly ./cmd/archmap -check` and enforce [SQL ownership](docs/arch/architecture-guard.md#sql-所有权) and package boundaries.
 - **HTTP & CLI contracts** use the [contract import workflow](docs/arch/proto-contracts.md) and `make check-contracts`. The server imports generated Go packages directly and embeds `api/openapi.yaml`.
 - **No silent test skips**: `make test-all` parses `go test -json` and fails on any unexpected top-level or subtest skip.
 - **No personal emails or secrets**: Configure git with your GitHub noreply email and never commit credentials.

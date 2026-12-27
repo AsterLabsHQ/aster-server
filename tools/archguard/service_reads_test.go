@@ -171,7 +171,7 @@ func TestAuthzProductionTemplates(t *testing.T) {
 	}
 	// Check real operands (including ActionPolicy's JSON key), materialized
 	// CTEs and lateral function calls against the full production schema.
-	inventory, err := archmap.InspectServiceSQLInventory(root)
+	inventory, err := archmap.InspectSQLInventory(root)
 	if err != nil {
 		t.Fatal(err)
 	}

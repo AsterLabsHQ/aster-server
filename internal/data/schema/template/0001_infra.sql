@@ -1,4 +1,3 @@
--- aster:template-version=1
 -- Infrastructure shared by independent service databases.
 
 CREATE FUNCTION set_core_entity_updated_at() RETURNS trigger
@@ -213,19 +212,8 @@ CREATE INDEX idempotency_keys_expiry ON idempotency_keys (expires_at)
 CREATE VIEW runtime_table_write_policy (relation_name, update_column) AS
     VALUES ('audit_events'::name, NULL::name), ('message_outbox'::name, NULL::name);
 
-CREATE TABLE runtime_active_grants (
-    role_name text NOT NULL,
-    object_name text NOT NULL,
-    owner_service text NOT NULL,
-    permissions text NOT NULL CHECK (permissions <> ''),
-    task text NOT NULL,
-    role_grants_checksum text NOT NULL CHECK (role_grants_checksum <> ''),
-    lock_column text,
-    grants_version bigint NOT NULL CHECK (grants_version > 0),
-    min_compatible_grants_version bigint NOT NULL CHECK (
-        min_compatible_grants_version BETWEEN 0 AND grants_version
-    ),
-    PRIMARY KEY (role_name, object_name),
-    CHECK (object_name NOT IN ('schema_migrations', 'runtime_active_grants'))
+CREATE TABLE runtime_grant_checksums (
+    role_name text PRIMARY KEY,
+    checksum text NOT NULL CHECK (checksum ~ '^[0-9a-f]{64}$')
 );
-REVOKE ALL ON runtime_active_grants FROM PUBLIC;
+REVOKE ALL ON runtime_grant_checksums FROM PUBLIC;

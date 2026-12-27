@@ -64,10 +64,11 @@ workers:
   # Needs kafka.brokers and the destination topics.
   relay-messages: {enabled: false, replicas: 1, env: {}}
 
-# Runs "ones migrate" and renews the rights of the runtime accounts before an
-# installation and before every upgrade. The accounts must exist.
+# Stop all API and worker pods before running the migration and provisioning hook.
+stopped: false
+
+# The runtime accounts must exist before provisioning.
 migration:
-  enabled: true
   schema: public
   psqlImage: postgres:17-alpine
   timeoutSeconds: 600

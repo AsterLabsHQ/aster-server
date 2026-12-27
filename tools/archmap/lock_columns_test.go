@@ -20,7 +20,7 @@ func lockDefinition(t *testing.T, ddl string) sqlDefinition {
 }
 
 func TestLockColumnPolicy(t *testing.T) {
-	inventory, err := InspectServiceSQLInventory("../..")
+	inventory, err := InspectSQLInventory("../..")
 	if err != nil {
 		t.Fatal(err)
 	}

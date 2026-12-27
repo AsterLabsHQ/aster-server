@@ -134,6 +134,6 @@ VALUES ('alpha', 'rel', 'src', 'dst', 's', 'p', 'type', 'peer-space', 'peer', 't
        ('alpha', 'rel2', 'other', 'reverse', 's', 'p', 'type', 'peer-space', 'peer', 'type', 'active', 1);
 INSERT INTO project_cross_space_field_binding_revisions (tenant_id, project_id, revision)
 VALUES ('alpha', 'p', 1);
-INSERT INTO project_cross_space_field_bindings (tenant_id, project_id, type_id, field_id, relation_id, peer_config_revision)
-VALUES ('alpha', 'p', 'type', 'a', 'rel', 1), ('alpha', 'p', 'type', 'b', 'rel2', 1);
+INSERT INTO project_cross_space_field_bindings (tenant_id, project_id, type_id, field_id, relation_id, candidate_scope, peer_config_revision)
+VALUES ('alpha', 'p', 'type', 'a', 'rel', '{}', 1), ('alpha', 'p', 'type', 'b', 'rel2', '{}', 1);
 COMMIT;
