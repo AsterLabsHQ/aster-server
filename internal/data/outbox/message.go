@@ -37,6 +37,8 @@ func AppendMessageTx(tx *sql.Tx, message eventbusbiz.Message) error {
 	return messageCommitBatch.Add(tx, message)
 }
 
+const traceParentSize = len("traceparent") + len("00-00000000000000000000000000000000-0000000000000000-00")
+
 var messageCommitBatch = platformdb.NewCommitBatch(flushMessages)
 
 type messageStream struct {
@@ -81,6 +83,8 @@ func enqueueMessages(ctx context.Context, tx *sql.Tx, messages []eventbusbiz.Mes
 	for name, value := range carrier {
 		traceSize += len(name) + len(value)
 	}
+	// The relay adds a trace header also when this transaction has no trace.
+	traceSize = max(traceSize, traceParentSize)
 	var tenants, sources, ids, destinations, keys, projects, headers []string
 	var payloads, digests [][]byte
 	for _, message := range messages {
