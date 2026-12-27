@@ -71,20 +71,19 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	defer cancel()
 	db := openEmptyHolidayTestDB(t, ctx)
 
-	// M3 rollback check: a failing seed hook leaves no rows. The migrations before
-	// it are already committed, so the next run only repeats the seed.
+	// The baseline and the seed share one transaction, so a failed seed leaves nothing.
 	sentinel := errors.New("injected holiday seed failure")
 	if err := schema.Migrate(ctx, db, func(ctx context.Context, tx *sql.Tx) error {
 		return errors.Join(planning.SeedBuiltinHolidayCalendars(ctx, tx), sentinel)
 	}); !errors.Is(err, sentinel) {
 		t.Fatalf("expected injected seed failure, got %v", err)
 	}
-	var seeded int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM platform_holiday_calendars`).Scan(&seeded); err != nil {
+	var exists bool
+	if err := db.QueryRowContext(ctx, "SELECT to_regclass('platform_holiday_calendars') IS NOT NULL").Scan(&exists); err != nil {
 		t.Fatal(err)
 	}
-	if seeded != 0 {
-		t.Fatalf("the failed seed left %d holiday calendars", seeded)
+	if exists {
+		t.Fatal("the failed seed left a part of the schema")
 	}
 
 	// The next migration with the built-in holiday seed succeeds.
