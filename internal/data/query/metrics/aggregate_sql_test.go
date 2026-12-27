@@ -8,6 +8,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	metricsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/metrics"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 )
 
@@ -40,7 +41,7 @@ func TestRecordDimensionSetsOnPostgres(t *testing.T) {
 		t.Helper()
 		plan, err := prepareMetricBoardChartPlan(ctx, tx, queryCaller{Caller: world.member}, metricBoardRow{ProjectID: world.projectA},
 			MetricBoardChartSource{Kind: metricBoardSourceProject, ProjectID: world.projectA}, nil, true,
-			metricsquery.PanoramaMetricQueryInput{Dimensions: dims, Measures: []metricsquery.PanoramaMetricMeasure{{ID: "items", Operation: "count"}}}, true)
+			metricsquery.PanoramaMetricQueryInput{Dimensions: dims, Measures: []viewsmodel.PanoramaMetricMeasure{{ID: "items", Operation: "count"}}}, true)
 		if err != nil {
 			t.Fatal(err)
 		}

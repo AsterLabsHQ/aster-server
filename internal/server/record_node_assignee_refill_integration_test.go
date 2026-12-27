@@ -334,7 +334,7 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 		preview.Items[0].Allowed || preview.Items[0].Code != "node_assignee_default_limit" {
 		t.Fatalf("the preview did not reject the 52-member union: %+v", preview)
 	}
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, item.ID, workitemtx.UpdateRecordTxInput{Revision: item.Revision, Values: batch.Values})
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, item.ID, workitemtx.UpdateRecordTxInput{Revision: item.Revision, Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)}})
 	requireDomainError(t, err, http.StatusBadRequest, "node_assignee_default_limit")
 	current, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID)
 	must(t, err)
