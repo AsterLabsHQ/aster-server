@@ -22,6 +22,7 @@ import (
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
 const (
@@ -107,7 +108,7 @@ func (s *Service) MyWorkTime(ctx context.Context, subject authz.Subject, input p
 		}
 		visibleFrom := myWorkTimeVisibleEntriesPrefix +
 			authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("m.member_id"), authzsql.Ref("m.role='admin'"), authzsql.NotDeleted)
-		pageSQL := `SELECT ` + workTimeEntryColumns + `,r.id,p.name,r.title` +
+		pageSQL := `SELECT ` + workTimeEntryColumns + `,r.id,p.space_id,p.name,r.title,` + workitemtx.RecordDisplayCodeSQL +
 			visibleFrom + ` AND (NULLIF($5,'') IS NULL OR (e.work_date,e.id)<(NULLIF($5,'')::date,NULLIF($6,'')::uuid))
 			ORDER BY e.work_date DESC,e.id DESC LIMIT $7`
 		rows, err := tx.QueryContext(ctx, pageSQL, append(args, position.Date, position.ID, input.Limit+1)...)
@@ -665,7 +666,7 @@ func scanWorkTimeEntry(row platformdb.RowScanner, recordID string) (planningbiz.
 
 func scanMyWorkTimeEntry(row platformdb.RowScanner) (planningbiz.MyWorkTimeEntry, error) {
 	var item planningbiz.MyWorkTimeEntry
-	err := scanWorkTimeEntryFields(row, &item.WorkTimeEntry, &item.RecordID, &item.ProjectName, &item.RecordTitle)
+	err := scanWorkTimeEntryFields(row, &item.WorkTimeEntry, &item.RecordID, &item.SpaceID, &item.ProjectName, &item.RecordTitle, &item.DisplayCode)
 	return item, err
 }
 

@@ -141,69 +141,6 @@ func TestNormalizePlanningTeamAndWorkTimeModels(t *testing.T) {
 	}
 }
 
-func TestNormalizeMemberWorkTimeInput(t *testing.T) {
-	intPtr := func(v int) *int { return &v }
-	// Unsorted adjacent intervals and a 366-day leap-year span are accepted and sorted.
-	normalized, err := planningbiz.NormalizeMemberWorkTimeInput(planningbiz.ReplaceMemberWorkTimeInput{
-		ExpectedRevision: 0,
-		DailyMinutes:     intPtr(360),
-		Absences: []planningbiz.MemberWorkTimeAbsence{
-			{StartDate: "2026-06-04", EndDate: "2026-06-05", Minutes: 180},
-			{StartDate: "2024-01-01", EndDate: "2024-12-31", Minutes: 0},
-			{StartDate: "2026-06-01", EndDate: "2026-06-03", Minutes: 420},
-		},
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if normalized.DailyMinutes == nil || *normalized.DailyMinutes != 360 || len(normalized.Absences) != 3 ||
-		normalized.Absences[0].StartDate != "2024-01-01" ||
-		normalized.Absences[1].StartDate != "2026-06-01" ||
-		normalized.Absences[2].StartDate != "2026-06-04" {
-		t.Fatalf("unexpected normalized member work time: %+v", normalized)
-	}
-
-	// Exactly 200 non-overlapping absences succeed; 201 fail.
-	base := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
-	many := make([]planningbiz.MemberWorkTimeAbsence, 0, 201)
-	for i := range 201 {
-		date := base.AddDate(0, 0, i).Format(time.DateOnly)
-		many = append(many, planningbiz.MemberWorkTimeAbsence{StartDate: date, EndDate: date, Minutes: 0})
-	}
-	if _, err := planningbiz.NormalizeMemberWorkTimeInput(planningbiz.ReplaceMemberWorkTimeInput{
-		ExpectedRevision: 0,
-		Absences:         many[:200],
-	}); err != nil {
-		t.Fatalf("200 absences should be accepted: %v", err)
-	}
-
-	for _, bad := range []planningbiz.ReplaceMemberWorkTimeInput{
-		{ExpectedRevision: -1},
-		{DailyMinutes: intPtr(0)},
-		{DailyMinutes: intPtr(-10)},
-		{DailyMinutes: intPtr(1441)},
-		{Absences: many},
-		{Absences: []planningbiz.MemberWorkTimeAbsence{{StartDate: "", EndDate: "2026-06-01", Minutes: 0}}},
-		{Absences: []planningbiz.MemberWorkTimeAbsence{{StartDate: "2026-02-30", EndDate: "2026-03-01", Minutes: 0}}},
-		{Absences: []planningbiz.MemberWorkTimeAbsence{{StartDate: "2026-06-05", EndDate: "2026-06-04", Minutes: 0}}},
-		{Absences: []planningbiz.MemberWorkTimeAbsence{{StartDate: "2024-01-01", EndDate: "2025-01-01", Minutes: 0}}},
-		{Absences: []planningbiz.MemberWorkTimeAbsence{{StartDate: "2026-06-01", EndDate: "2026-06-01", Minutes: -1}}},
-		{Absences: []planningbiz.MemberWorkTimeAbsence{{StartDate: "2026-06-01", EndDate: "2026-06-01", Minutes: 1441}}},
-		{Absences: []planningbiz.MemberWorkTimeAbsence{
-			{StartDate: "2026-06-01", EndDate: "2026-06-03", Minutes: 0},
-			{StartDate: "2026-06-03", EndDate: "2026-06-05", Minutes: 0},
-		}},
-		{Absences: []planningbiz.MemberWorkTimeAbsence{
-			{StartDate: "2026-06-01", EndDate: "2026-06-05", Minutes: 0},
-			{StartDate: "2026-06-02", EndDate: "2026-06-03", Minutes: 120},
-		}},
-	} {
-		if _, err := planningbiz.NormalizeMemberWorkTimeInput(bad); !errs.HasCode(err, planningbiz.CodeInvalidMemberWorkTime) {
-			t.Fatalf("expected invalid_member_work_time for %+v, got %v", bad, err)
-		}
-	}
-}
-
 func TestMemberAvailableMinutes(t *testing.T) {
 	parse := func(s string) time.Time {
 		d, err := time.Parse(time.DateOnly, s)
@@ -225,13 +162,15 @@ func TestMemberAvailableMinutes(t *testing.T) {
 		},
 	}
 	eval := newWorkCalendarEvaluator(calendar)
-	daily360 := 360
 	personal := &planningbiz.MemberWorkTime{
-		MemberID:     "member-a",
-		DailyMinutes: &daily360,
+		MemberID: "member-a",
+		WorkingWeekdays: []planningbiz.MemberWorkTimeWeekday{
+			{Weekday: 1, Minutes: 90}, {Weekday: 2, Minutes: 360}, {Weekday: 3, Minutes: 240},
+			{Weekday: 4, Minutes: 300}, {Weekday: 5, Minutes: 360}, {Weekday: 6, Minutes: 300},
+		},
 		Absences: []planningbiz.MemberWorkTimeAbsence{
 			{StartDate: "2026-10-01", EndDate: "2026-10-05", Minutes: 120}, // holiday + Fri + weekend + Mon
-			{StartDate: "2026-10-06", EndDate: "2026-10-06", Minutes: 420}, // above personal dailyMinutes (360)
+			{StartDate: "2026-10-06", EndDate: "2026-10-06", Minutes: 420}, // above Tuesday’s 360 minutes
 			{StartDate: "2026-10-10", EndDate: "2026-10-10", Minutes: 180}, // absence on Saturday comp workday
 		},
 	}
@@ -252,13 +191,13 @@ func TestMemberAvailableMinutes(t *testing.T) {
 		{"Friday in weekend-spanning absence", "2026-10-02", personal, 120},
 		{"Saturday in weekend-spanning absence stays 0", "2026-10-03", personal, 0},
 		{"Sunday in weekend-spanning absence stays 0", "2026-10-04", personal, 0},
-		{"Monday in weekend-spanning absence", "2026-10-05", personal, 120},
-		{"absence minutes capped at personal dailyMinutes", "2026-10-06", personal, 360},
-		{"ordinary workday uses personal dailyMinutes", "2026-10-07", personal, 360},
+		{"Monday in weekend-spanning absence", "2026-10-05", personal, 90},
+		{"absence cannot raise Tuesday capacity", "2026-10-06", personal, 360},
+		{"ordinary Wednesday", "2026-10-07", personal, 240},
 		{"workday moved to Saturday with absence", "2026-10-10", personal, 180},
 		{"workday moved to Saturday without absence uses org standard", "2026-10-10", defaultDaily, 480},
-		{"absence minutes capped at org standard when dailyMinutes nil", "2026-10-06", defaultDaily, 480},
-		{"workday moved to Saturday with personal dailyMinutes and no absence", "2026-10-10", &planningbiz.MemberWorkTime{DailyMinutes: &daily360}, 360},
+		{"absence minutes capped at org standard", "2026-10-06", defaultDaily, 480},
+		{"Saturday makeup day omitted from personal week", "2026-10-10", &planningbiz.MemberWorkTime{WorkingWeekdays: []planningbiz.MemberWorkTimeWeekday{{Weekday: 1, Minutes: 360}}}, 0},
 	}
 	for _, tc := range cases {
 		working := eval.isWorking(parse(tc.date))

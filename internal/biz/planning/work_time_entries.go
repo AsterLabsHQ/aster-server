@@ -83,11 +83,13 @@ type MyWorkTimeDay struct {
 	AvailableSaturationPercent *string `json:"availableSaturationPercent,omitempty"`
 }
 
-// MyWorkTimeEntry augments a WorkTimeEntry with readable project and work-item names.
+// MyWorkTimeEntry identifies the project and work item of a visible personal entry.
 type MyWorkTimeEntry struct {
 	WorkTimeEntry
+	SpaceID     string `json:"spaceId"`
 	ProjectName string `json:"projectName"`
 	RecordTitle string `json:"recordTitle"`
+	DisplayCode string `json:"displayCode,omitempty"`
 }
 
 // WorkTimeSummaryInput configures team work-time aggregation on a work item or node.
