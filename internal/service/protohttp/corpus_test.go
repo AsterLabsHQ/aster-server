@@ -84,11 +84,8 @@ func (s schemas) probe(spec map[string]any, depth, variant int, choices *int) an
 	return fields
 }
 
-func TestComponentProjections(t *testing.T) {
-	var doc struct{ Components struct{ Schemas schemas } }
-	if err := yaml.Unmarshal(contract.OpenAPI(), &doc); err != nil {
-		t.Fatal(err)
-	}
+// componentTypes lists the message type of each named document schema.
+func componentTypes() map[string]pb.MessageType {
 	types := map[string]pb.MessageType{}
 	protoregistry.GlobalTypes.RangeMessages(func(m pb.MessageType) bool {
 		d := m.Descriptor()
@@ -97,11 +94,21 @@ func TestComponentProjections(t *testing.T) {
 		}
 		return true
 	})
+	return types
+}
+
+func TestComponentProjections(t *testing.T) {
+	var doc struct{ Components struct{ Schemas schemas } }
+	if err := yaml.Unmarshal(contract.OpenAPI(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	types := componentTypes()
 	// JSON Schema predicates only constrain other objects and carry no data.
 	for _, name := range []string{
 		"AutomationMetricDigestRuleShape", "AutomationNodeNotificationTrigger",
 		"AutomationNotificationTriggerAllowed", "AutomationCollectionConditionsRequired",
 		"MemberWorkItemNotificationActions", "CompoundFieldMetadataRule", "FormulaFieldMetadataRule",
+		"AutomationStoredConditions", "StoredDefinitionDefaults", "StoredProjectNodeFlow",
 	} {
 		if doc.Components.Schemas[name] == nil {
 			t.Fatalf("missing constraint %s", name)

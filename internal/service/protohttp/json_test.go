@@ -12,8 +12,6 @@ import (
 	"gopkg.in/yaml.v3"
 
 	business "github.com/AsterLabsHQ/aster-proto/business/common/v1"
-	identity "github.com/AsterLabsHQ/aster-proto/business/identity/v1"
-	insights "github.com/AsterLabsHQ/aster-proto/business/insights/v1"
 	workitem "github.com/AsterLabsHQ/aster-proto/business/workitem/v1"
 	common "github.com/AsterLabsHQ/aster-proto/common/v1"
 	contract "github.com/AsterLabsHQ/aster-server/api"
@@ -72,11 +70,7 @@ func TestDocumentExamplesBindToMessages(t *testing.T) {
 	if err := yaml.Unmarshal(contract.OpenAPI(), &doc); err != nil {
 		t.Fatal(err)
 	}
-	messages := map[string]proto.Message{
-		"TenantProfile":                &identity.TenantProfile{},
-		"GlobalSearchInput":            &insights.GlobalSearchInput{},
-		"CrossProjectRecordQueryInput": &workitem.CrossProjectRecordQueryInput{},
-	}
+	types := componentTypes()
 	checked := 0
 	var walk func(any)
 	walk = func(value any) {
@@ -88,16 +82,23 @@ func TestDocumentExamplesBindToMessages(t *testing.T) {
 		case map[string]any:
 			if example, ok := v["example"].(map[string]any); ok {
 				schema := v["schema"].(map[string]any)
-				name := strings.TrimPrefix(schema["$ref"].(string), "#/components/schemas/")
-				m := messages[name]
-				if m == nil {
+				if all, ok := schema["allOf"].([]any); ok {
+					schema = all[0].(map[string]any)
+				}
+				ref, ok := schema["$ref"].(string)
+				if !ok {
+					return // An inline body has no message of its own.
+				}
+				name := strings.TrimPrefix(ref, "#/components/schemas/")
+				kind := types[name]
+				if kind == nil {
 					t.Fatalf("missing example type %s", name)
 				}
 				raw, err := json.Marshal(example)
 				if err != nil {
 					t.Fatal(err)
 				}
-				p, err := bindJSON(m.ProtoReflect(), raw)
+				p, err := bindJSON(kind.New(), raw)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -116,8 +117,8 @@ func TestDocumentExamplesBindToMessages(t *testing.T) {
 	for _, methods := range doc.Paths {
 		walk(methods)
 	}
-	if checked != len(messages) {
-		t.Fatalf("checked %d examples", checked)
+	if checked == 0 {
+		t.Fatal("the document has no examples")
 	}
 }
 
