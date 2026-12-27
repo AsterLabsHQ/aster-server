@@ -84,7 +84,10 @@ func (s *workCalendarHTTPStore) ReplaceMemberWorkTime(_ context.Context, _ authz
 }
 
 func TestMemberWorkTimeCredentials(t *testing.T) {
-	server := testServer(t, &workCalendarHTTPStore{})
+	server := testServer(t, &struct {
+		workCalendarHTTPStore
+		applicationHTTPTestStore
+	}{})
 	const path = "/open/v1/tenant/members/member/work-time"
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
 		body := ""
