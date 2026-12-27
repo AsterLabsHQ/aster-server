@@ -116,7 +116,7 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 项目、工作项、计划、洞察服务先解析租户 Host，再携带选中的会话或 Bearer 调用身份服务。每次请求重新认证，身份服务不可用时拒绝执行。安装令牌摘要由原凭据重建，资源域仍校验实时授权。账号对节假日的写权限在计划事务内验证。涉及[同步跨域写入](arch/command-consistency.md)的用例继续在本地事务内调用领域协作者，保留审计和发件箱原子性。
 
-- 静态模式通过 `ONES_<角色>_ADDR` 和 `ONES_<角色>_URL` 分别设置监听地址和目标源站。角色大写，连字符换成下划线。业务网关未单独配置时继承 `ONES_HTTP_ADDR`。内网 URL 只允许 HTTP 或 HTTPS 的协议与主机端口，跨机器传输凭据时使用受保护的网络和 TLS。网关默认超时为 `ONES_HTTP_TIMEOUT` 加 5 秒，可用 `ONES_GATEWAY_TIMEOUT` 指定。
+- 静态模式通过 `ONES_<角色>_ADDR` 和 `ONES_<角色>_URL` 分别设置监听地址和目标源站。角色大写，连字符换成下划线。内网 URL 只允许 HTTP 或 HTTPS 的协议与主机端口，跨机器传输凭据时使用受保护的网络和 TLS。网关默认超时为 `ONES_HTTP_TIMEOUT` 加 5 秒，可用 `ONES_GATEWAY_TIMEOUT` 指定。
 - 外层入口须保留浏览器或应用原始 Host。单租户模式对两侧使用相同的 `ONES_PRIMARY_DOMAIN`，包含已配置的端口。子域模式使用同一组织或账号域名。生产环境按调用方入口区分网关并保留该 Host。只在网关上用 `ONES_GATEWAY_TRUSTED_PROXY_CIDRS` 信任实际 TLS 终止节点，要求它覆盖转发头。在后端用 `ONES_AUTH_TRUSTED_PROXY_CIDRS` 指定网关及可信代理链的来源，确保限流使用正确客户端 IP。可信服务间调用可沿用网关生成的请求 ID。两处默认均不信任任何来源。
 - 所有拆分入口都不启动内嵌作业。部署一份独立的 `ones run-workflow-jobs`，按需保留 `run-automation`、`deliver-events`、文件、媒体、Kafka 等[现有工作进程](arch/background-jobs.md)。如迁移期间仍运行旧 HTTP 入口，将旧入口设为 `ONES_WORKFLOW_JOBS=external`。
 
