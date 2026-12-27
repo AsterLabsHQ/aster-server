@@ -7,12 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
 
 const recordBatchLifecycleOperation = "batch_record_lifecycle"
@@ -232,6 +234,17 @@ func (s *Service) planRecordBatchLifecycle(ctx context.Context, access recordAcc
 	}
 	archived := input.Action == "archive"
 	recycle := isRecordRecycleAction(input.Action)
+	var err error
+	if archived || input.Action == recordDeleteAction {
+		ids := make([]string, 0, len(input.Items))
+		for _, item := range input.Items {
+			ids = append(ids, item.ID)
+		}
+		access, err = access.loadRecordFacts(ctx, ids, authzsql.NotDeleted, factRequest{lifecycleOnly: true})
+		if err != nil {
+			return recordBatchLifecyclePlan{}, err
+		}
+	}
 	for index, item := range input.Items {
 		plan.preview.Items[index] = RecordBatchLifecyclePreviewItem{ID: item.ID, Allowed: true}
 		record, err := access.loadRecordRecycleTarget(ctx, item.ID, input.Action == recordRecoverAction)
@@ -255,7 +268,15 @@ func (s *Service) planRecordBatchLifecycle(ctx context.Context, access recordAcc
 			plan.changes[record.ID] = record
 		}
 	}
-	var err error
+	if access.facts != nil && len(plan.changes) > 0 {
+		// Only changing records can cease to be blockers in execution order.
+		ids := slices.Collect(maps.Keys(plan.changes))
+		access.facts.removals, err = loadRemovalReferences(ctx, access.tx, access.actor.TenantID(), access.projectID, ids, ids, recycle)
+		if err != nil {
+			return recordBatchLifecyclePlan{}, err
+		}
+		indexRemovalOrder(access.facts.removals, plan.changes)
+	}
 	if recycle {
 		err = planRecordBatchOrder(&plan, input.Action == recordDeleteAction, true, func(record workitembiz.Record, earlier []string) error {
 			return s.checkRecordRecycleChange(ctx, access, record, input.Action, earlier, plan.changes)
@@ -291,6 +312,16 @@ func (access recordAccess) replayRecordBatchLifecycle(ctx context.Context, scope
 		return false, err
 	}
 	*result = receipt.RecordBatchLifecycleResult
+	if !isRecordRecycleAction(result.Action) {
+		ids := make([]string, 0, len(result.Items))
+		for _, row := range result.Items {
+			ids = append(ids, row.ID)
+		}
+		access, err = access.loadRecordFacts(ctx, ids, authzsql.NotDeleted, factRequest{lifecycleOnly: true})
+		if err != nil {
+			return false, err
+		}
+	}
 	for _, row := range result.Items {
 		if isRecordRecycleAction(result.Action) {
 			if err := access.authorizeRecordRecycleReplay(ctx, row.ID, result.Action); err != nil {

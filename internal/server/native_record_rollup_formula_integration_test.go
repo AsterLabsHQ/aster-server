@@ -142,6 +142,20 @@ func TestRecordRollupFormulasOnPostgres(t *testing.T) {
 	if len(page.Items) != 2 {
 		t.Fatalf("query did not return both formula roots: %+v", page)
 	}
+	board, err := repo.WorkItemQuery.GroupRecords(ctx, viewFixtureWorkItemCaller(t, member), project.ID, workitemquery.RecordGroupInput{
+		Query:   &workitemquery.RecordQueryInput{TypeIDs: []string{"portfolio"}},
+		GroupBy: workitemquery.RecordGroupBy{Property: "status"}, FieldIDs: &wanted,
+		Windows: []workitemquery.RecordGroupWindow{{StatusID: root.Status, Limit: 2}},
+	})
+	must(t, err)
+	if len(board.Windows) != 1 || len(board.Windows[0].Items) != 2 {
+		t.Fatal("expected both formula roots in the window")
+	}
+	for i, card := range board.Windows[0].Items {
+		if !reflect.DeepEqual(card.Record, page.Items[i]) {
+			t.Errorf("board rollup projection differs from query for %s", card.Record.ID)
+		}
+	}
 	for _, item := range page.Items {
 		switch item.ID {
 		case root.ID:

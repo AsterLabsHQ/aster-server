@@ -173,16 +173,14 @@ func editableRecordSchedulePlanRoot(ctx context.Context, access recordAccess, re
 	return rootID, nil
 }
 
-func readFullRecordDetailFormID(ctx context.Context, tx *sql.Tx, tenantID, projectID string, kind configmodel.ProjectWorkItemType, memberID string, record workitembiz.Record) (string, error) {
+func (facts *recordFacts) detailFormID(ctx context.Context, tx *sql.Tx, tenantID, projectID string, kind configmodel.ProjectWorkItemType, memberID string, record workitembiz.Record) (string, error) {
 	var routingKey string
 	if record.BusinessLineID != "" && slices.ContainsFunc(kind.DetailFormVariants, func(variant configmodel.ProjectDetailFormVariant) bool {
 		return variant.BusinessLineKey != ""
 	}) {
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(line.routing_key, '')
-			FROM records r
-			JOIN space_business_lines line ON (line.tenant_id, line.space_id, line.id) =
-				(r.tenant_id, r.business_line_space_id, r.business_line_id)
-			WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)`, tenantID, projectID, record.ID).Scan(&routingKey); err != nil {
+		var err error
+		routingKey, err = facts.routingKey(ctx, tx, tenantID, projectID, record.ID)
+		if err != nil {
 			return "", err
 		}
 	}
@@ -256,7 +254,7 @@ func projectRecordForm(ctx context.Context, access recordAccess, record workitem
 		}
 		roles = createRoleDefinitions
 	} else {
-		formID, err = readFullRecordDetailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), record)
+		formID, err = access.facts.detailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), record)
 		if err != nil {
 			return workitembiz.RecordForm{}, err
 		}

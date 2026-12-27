@@ -230,15 +230,23 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 		t.Fatalf("delegated completion changed the original voting ledger: %+v", final.Attempts)
 	}
 
-	for _, reader := range []testworld.Actor{owner, superAdmin, viewer} {
-		history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(reader), project.ID, first.ID, workitemmodel.RecordPageQuery{})
-		must(t, err)
-		payload, err := json.Marshal(history)
-		must(t, err)
-		if strings.Contains(string(payload), override.Reason) != (reader != viewer) {
-			t.Fatalf("override reason audience mismatch for %s: %s", reader.MemberID, payload)
+	checkReason := func() {
+		t.Helper()
+		for _, reader := range []testworld.Actor{owner, superAdmin, viewer} {
+			history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(reader), project.ID, first.ID, workitemmodel.RecordPageQuery{})
+			must(t, err)
+			payload, err := json.Marshal(history)
+			must(t, err)
+			if strings.Contains(string(payload), override.Reason) != (reader != viewer) {
+				t.Fatalf("override reason audience mismatch for %s: %s", reader.MemberID, payload)
+			}
 		}
 	}
+	checkReason()
+	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(owner), project.ID, first.ID,
+		lifecycleFixtureRevision(t, repo, owner, project.ID, first.ID), true)
+	must(t, err)
+	checkReason()
 	page, err := repo.OpenPlatform.EventSubscriptionEvents(ctx, openPlatformEventActor(app), subscription.ID, openplatformfixture.EventFeedQuery{})
 	must(t, err)
 	var completed, returned int

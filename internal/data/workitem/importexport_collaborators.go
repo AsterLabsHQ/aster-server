@@ -580,13 +580,12 @@ func (s *Service) loadImportUpdateBatch(ctx context.Context, access recordAccess
 		}
 		return batch, nil
 	}
-	access, err = access.forBatchCheck(ctx, ids)
+	access, err = access.loadRecordFacts(ctx, ids, authzsql.Active, factRequest{members: members})
 	if err != nil {
 		return importexportmodel.UpdateBatch{}, err
 	}
-	access.checking.importMembers = members
-	for id := range access.checking.revisions {
-		record, ok := access.checking.records[id]
+	for id := range access.facts.revisions {
+		record, ok := access.facts.records[id]
 		if !ok {
 			continue
 		}
@@ -602,21 +601,39 @@ func (s *Service) loadImportUpdateBatch(ctx context.Context, access recordAccess
 			batch.Codes[record.DisplayCode] = id
 		}
 	}
-	batch.PrepareUpdate = func(ctx context.Context, revision int64, input importexportmodel.UpdateRecordInput) (importexportmodel.UpdateRecordResult, error) {
-		return s.applyImportExportRecordUpdate(ctx, access, revision, "", input, true)
+	batch.PrepareUpdates = func(ctx context.Context, revision int64, inputs []importexportmodel.UpdateRecordInput) ([]importexportmodel.UpdateRecordResult, error) {
+		results := make([]importexportmodel.UpdateRecordResult, len(inputs))
+		proposed := make([]workitembiz.Record, len(inputs))
+		for i, input := range inputs {
+			result, err := s.applyImportExportRecordUpdate(ctx, access, revision, "", input, &proposed[i])
+			if _, _, fatal := rejectionReason(err); fatal != nil {
+				return nil, fatal
+			}
+			result.Rejected = err
+			results[i] = result
+		}
+		denied, err := access.deniedAudiences(ctx, proposed)
+		if err != nil {
+			return nil, err
+		}
+		for i := range denied {
+			results[i].Rejected = recordAudienceForbidden()
+		}
+		return results, nil
 	}
 	if access.writing {
 		batch.UpdateRecord = func(ctx context.Context, revision int64, importID string, input importexportmodel.UpdateRecordInput) (importexportmodel.UpdateRecordResult, error) {
-			return s.applyImportExportRecordUpdate(ctx, access, revision, importID, input, false)
+			return s.applyImportExportRecordUpdate(ctx, access, revision, importID, input, nil)
 		}
 	}
 	return batch, nil
 }
 
 func (s *Service) applyImportExportRecordUpdate(ctx context.Context, rowAccess recordAccess, revision int64, importID string,
-	input importexportmodel.UpdateRecordInput, dryRun bool,
+	input importexportmodel.UpdateRecordInput, proposed *workitembiz.Record,
 ) (importexportmodel.UpdateRecordResult, error) {
-	if _, visible := rowAccess.checking.revisions[input.RecordID]; !visible {
+	dryRun := proposed != nil
+	if _, visible := rowAccess.facts.revisions[input.RecordID]; !visible {
 		return importexportmodel.UpdateRecordResult{}, invisibleRecord()
 	}
 	before, err := rowAccess.fullRecord(ctx, input.RecordID)
@@ -645,7 +662,8 @@ func (s *Service) applyImportExportRecordUpdate(ctx context.Context, rowAccess r
 	}
 	var values map[string]json.RawMessage
 	if len(input.Values) > 0 {
-		values = mergeImportPartialDateRanges(projectTypeFields(definition, kind), before.Values, input.Values)
+		fields := rowAccess.facts.typeFields(definition, kind)
+		values = mergeImportPartialDateRanges(fields, before.Values, input.Values)
 	}
 	var schedule *Schedule
 	if input.Schedule != nil {
@@ -679,8 +697,9 @@ func (s *Service) applyImportExportRecordUpdate(ctx context.Context, rowAccess r
 		return importexportmodel.UpdateRecordResult{}, err
 	}
 	update.batch = true
-	update.activeMembers = rowAccess.checking.importMembers
-	update.recordType = &kind
+	// Preflight checks all proposed audiences together. Related participants
+	// are checked again inside the update under the project and group locks.
+	update.deferRecordAudienceCheck = true
 	after, err := s.updateRecordInTransaction(ctx, rowAccess, revision, before.ID, update, dryRun)
 	if err != nil {
 		if domain, ok := errs.As(err); ok && domain.Code == "field_write_forbidden" && len(values) > 0 {
@@ -693,6 +712,7 @@ func (s *Service) applyImportExportRecordUpdate(ctx context.Context, rowAccess r
 	if !dryRun {
 		return importexportmodel.UpdateRecordResult{RecordID: before.ID, Changed: after.Revision != before.Revision}, nil
 	}
+	*proposed = after
 	changed := after.Title != before.Title ||
 		!slices.Equal(before.AssigneeIDs, after.AssigneeIDs) ||
 		!schedulesEqual(before.Schedule, after.Schedule) ||

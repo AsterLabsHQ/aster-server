@@ -8,6 +8,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	viewsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/views"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
 const (
@@ -33,14 +34,12 @@ const (
 	MaxBusinessLines     = 2000
 	MaxBusinessLineDepth = 32
 
-	MaxFormulaQueryCandidates       = 2000
-	MaxFormulaQueryBytes            = 16 << 20
-	FormulaQueryBatchSize           = 50
-	FormulaRollupProjectionPageSize = 100
-	maxRollupHopRecords             = 10000
-	maxFormulaDecimals              = 24
-	maxFormulaNumberBits            = 4096
-	maxFormulaTextBytes             = 32768
+	MaxFormulaQueryCandidates = 2000
+	MaxFormulaQueryBytes      = 16 << 20
+	maxRollupHopRecords       = 10000
+	maxFormulaDecimals        = 24
+	maxFormulaNumberBits      = 4096
+	maxFormulaTextBytes       = 32768
 
 	MaxRecordExportRows  = 5000
 	MaxRecordExportBytes = 10 << 20
@@ -121,7 +120,30 @@ type RecordGroupInput struct {
 	// Search keeps the groups of a tags field whose tag contains this text.
 	Search string `json:"search,omitempty"`
 	// Limit returns the first groups only. Without it, too many groups are an error.
-	Limit int `json:"limit,omitempty"`
+	Limit    int                 `json:"limit,omitempty"`
+	Windows  []RecordGroupWindow `json:"windows,omitempty"`
+	FieldIDs *[]string           `json:"fieldIds,omitempty"`
+}
+
+type RecordGroupWindow struct {
+	StatusID string  `json:"statusId"`
+	LaneKey  *string `json:"laneKey,omitempty"`
+	Offset   int     `json:"offset,omitempty"`
+	Limit    int     `json:"limit"`
+}
+
+type RecordGroupPage struct {
+	StatusID string            `json:"statusId"`
+	LaneKey  *string           `json:"laneKey,omitempty"`
+	Offset   int               `json:"offset"`
+	Count    int64             `json:"count"`
+	Items    []RecordGroupCard `json:"items"`
+}
+
+type RecordGroupCard struct {
+	Record            RecordQueryItem                          `json:"record"`
+	Capabilities      workitemmodel.RecordCapabilityItem       `json:"capabilities"`
+	TransitionTargets workitemmodel.RecordTransitionTargetItem `json:"transitionTargets"`
 }
 
 // RecordGroup is the size of one group. The key is absent for records without a value.
@@ -158,6 +180,7 @@ type RecordGroupResult struct {
 	Swimlanes      []RecordGroup           `json:"swimlanes,omitempty"`
 	Cells          []RecordGroupCell       `json:"cells,omitempty"`
 	ColumnLimits   []RecordColumnLimit     `json:"columnLimits,omitempty"`
+	Windows        []RecordGroupPage       `json:"windows,omitempty"`
 }
 
 // RecordSelectionInput selects a range of the records of a query.

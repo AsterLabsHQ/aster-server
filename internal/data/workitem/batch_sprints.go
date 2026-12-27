@@ -88,7 +88,7 @@ func (s *Service) checkBatchSprints(ctx context.Context, access recordAccess, pl
 	definition := access.projectDefinitions[plan.configRevision]
 	cfg := configengine.BuildSprintConfig(definition)
 	relations := indexBy(definition.Relations, func(r configmodel.Relation) string { return r.ID })
-	proposed := maps.Clone(access.checking.records)
+	proposed := maps.Clone(access.facts.records)
 	for _, row := range plan.items {
 		if row.rejected == nil {
 			proposed[row.id] = row.proposed
@@ -155,7 +155,7 @@ func (s *Service) checkSprintMove(ctx context.Context, access recordAccess, revi
 		sprintType = rel.SourceTypeID
 	}
 	endpoint := func(id string, creating bool) linkRecord {
-		record := access.checking.records[id]
+		record := access.facts.records[id]
 		values := record.Values
 		if creating {
 			values = proposed[id].Values
@@ -163,10 +163,10 @@ func (s *Service) checkSprintMove(ctx context.Context, access recordAccess, revi
 		return linkRecord{ID: id, TypeID: record.TypeID, Revision: record.Revision, RoleAssignments: record.RoleAssignments, Values: values}
 	}
 	check := func(id string, creating bool) (workitemmodel.LinkEvent, error) {
-		if _, ok := access.checking.revisions[id]; !ok {
+		if _, ok := access.facts.revisions[id]; !ok {
 			return workitemmodel.LinkEvent{}, unavailableSprint()
 		}
-		if err := workitemmodel.CheckSprintEndpoint(access.checking.records[id], sprintType, creating); err != nil {
+		if err := workitemmodel.CheckSprintEndpoint(access.facts.records[id], sprintType, creating); err != nil {
 			return workitemmodel.LinkEvent{}, err
 		}
 		link := workitembiz.Link{RelationID: rel.ID, SourceID: row.id, TargetID: id}
@@ -177,14 +177,7 @@ func (s *Service) checkSprintMove(ctx context.Context, access recordAccess, revi
 		if err != nil {
 			return checked, err
 		}
-		// The planning publication guard applies to task owners and pinned node plans.
-		for _, recordID := range []string{row.id, id} {
-			record := access.checking.records[recordID]
-			if record.HasNodeFlow || record.OwnerID != "" {
-				return checked, s.requireDeliverableLinkPublication(ctx, access, revision, link)
-			}
-		}
-		return checked, nil
+		return checked, s.checkSprintPublication(ctx, access, revision, link)
 	}
 	if move.current != "" && move.current != move.next {
 		old, err := check(move.current, false)
@@ -244,6 +237,20 @@ func (m *batchSprintMove) receipt() []sprintReceipt {
 	return result
 }
 
+func (s *Service) checkSprintPublication(ctx context.Context, access recordAccess, revision int64, link workitembiz.Link) error {
+	for _, id := range []string{link.SourceID, link.TargetID} {
+		record := access.facts.records[id]
+		if record.HasNodeFlow || record.OwnerID != "" {
+			checks, err := s.publicationChecks(ctx, access, revision)
+			if err != nil || checks == nil {
+				return err
+			}
+			return checks.RequireLink(ctx, revision, link)
+		}
+	}
+	return nil
+}
+
 func (s *Service) checkSprintReplay(ctx context.Context, access recordAccess, revision int64, edges []sprintReceipt) error {
 	if len(edges) == 0 || access.admin {
 		return nil
@@ -260,7 +267,7 @@ func (s *Service) checkSprintReplay(ctx context.Context, access recordAccess, re
 			return unavailableSprint()
 		}
 		def := relations[edge.RelationID]
-		source, target := access.checking.records[edge.SourceID], access.checking.records[edge.TargetID]
+		source, target := access.facts.records[edge.SourceID], access.facts.records[edge.TargetID]
 		endpoint := func(r workitembiz.Record) linkRecord {
 			return linkRecord{ID: r.ID, TypeID: r.TypeID, RoleAssignments: r.RoleAssignments, Values: r.Values}
 		}
@@ -272,10 +279,8 @@ func (s *Service) checkSprintReplay(ctx context.Context, access recordAccess, re
 				return err
 			}
 		}
-		if source.HasNodeFlow || target.HasNodeFlow || source.OwnerID != "" || target.OwnerID != "" {
-			if err := s.requireDeliverableLinkPublication(ctx, access, revision, edge.Link); err != nil {
-				return err
-			}
+		if err := s.checkSprintPublication(ctx, access, revision, edge.Link); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -290,7 +295,7 @@ func (access recordAccess) checkSprintCapacity(ctx context.Context, plan recordB
 		if row.rejected != nil || move == nil || move.added == nil {
 			continue
 		}
-		sprint := access.checking.records[move.next]
+		sprint := access.facts.records[move.next]
 		capacities[sprint.ID] = &workitemmodel.SprintCapacity{Active: statusCategory(sprint.Workflow, sprint.Status) == "in_progress", Links: make(map[string]int)}
 	}
 	if len(capacities) == 0 {
@@ -439,7 +444,7 @@ func (s *Service) writeBatchSprints(ctx context.Context, access recordAccess, pl
 		}
 		entry := func(id string, e *workitemmodel.LinkEvent) sprintLinkWrite {
 			endpoints[id] = true
-			r := access.checking.records[id]
+			r := access.facts.records[id]
 			return sprintLinkWrite{e.Link, id, row.id, statusCategory(r.Workflow, r.Status) == "in_progress"}
 		}
 		if m.removed != nil {

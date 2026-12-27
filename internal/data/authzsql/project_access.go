@@ -47,13 +47,16 @@ const AccessibleProjectsAppCTE = `accessible_projects AS NOT MATERIALIZED (
 	FROM active_projects p JOIN application_project_grants g ON (g.tenant_id, g.project_id) = (p.tenant_id, p.id)
 	WHERE p.tenant_id = $1 AND g.installation_id = $2 AND p.current_config_revision IS NOT NULL)`
 
-// ActiveFieldPoliciesSQL selects current field read/write policies from field_defs without scanning history.
-const ActiveFieldPoliciesSQL = `SELECT id, to_jsonb(read_role_ids) AS read_roles, to_jsonb(write_role_ids) AS write_roles,
+const activeFieldPolicies = `SELECT id, to_jsonb(read_role_ids) AS read_roles, to_jsonb(write_role_ids) AS write_roles,
 	to_jsonb(read_group_ids) AS read_groups, to_jsonb(write_group_ids) AS write_groups
-	FROM field_defs WHERE tenant_id = $1 AND project_id = $2 AND type_id = $3`
+	`
 
-// RetiredFieldPoliciesForIDsSQL looks up the latest historical policies only for the requested retired field IDs ($4).
-const RetiredFieldPoliciesForIDsSQL = `SELECT DISTINCT ON (field->>'id') field->>'id' AS id,
+// ActiveFieldPoliciesSQL selects current field read/write policies from field_defs without scanning history.
+const ActiveFieldPoliciesSQL = activeFieldPolicies + `FROM field_defs WHERE tenant_id = $1 AND project_id = $2 AND type_id = $3`
+const BatchFieldPoliciesSQL = activeFieldPolicies + `, type_id FROM field_defs
+	WHERE tenant_id = $1 AND project_id = $2 AND type_id = ANY($3::text[])`
+
+const retiredFieldPolicies = `SELECT DISTINCT ON (field->>'id') field->>'id' AS id,
 	COALESCE(field->'readRoleIds', '[]'::jsonb) AS read_roles, COALESCE(field->'writeRoleIds', '[]'::jsonb) AS write_roles,
 	COALESCE(field->'readGroupIds', '[]'::jsonb) AS read_groups, COALESCE(field->'writeGroupIds', '[]'::jsonb) AS write_groups
 	FROM project_config_revisions config
@@ -61,9 +64,12 @@ const RetiredFieldPoliciesForIDsSQL = `SELECT DISTINCT ON (field->>'id') field->
 		THEN config.snapshot->'types' ELSE '[]'::jsonb END) kind
 	CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(kind.value->'fields') = 'array'
 		THEN kind.value->'fields' ELSE '[]'::jsonb END) field
-	WHERE config.tenant_id = $1 AND config.project_id = $2 AND kind.value->>'id' = $3
-		AND field->>'id' = ANY($4::text[])
-	ORDER BY field->>'id', config.revision DESC`
+	WHERE config.tenant_id = $1 AND config.project_id = $2 AND kind.value->>'id' = `
+
+const BatchRetiredFieldPoliciesSQL = `SELECT policy.*, wanted.type_id
+	FROM jsonb_each($3::jsonb) AS wanted(type_id, ids)
+	CROSS JOIN LATERAL (` + retiredFieldPolicies + `wanted.type_id AND wanted.ids ? (field->>'id')
+	ORDER BY field->>'id', config.revision DESC) policy`
 
 // AllEffectiveFieldPoliciesSQL loads active policies and all retired field policies for permission preview.
 const AllEffectiveFieldPoliciesSQL = `WITH active AS MATERIALIZED (

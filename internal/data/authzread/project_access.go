@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
@@ -209,6 +210,24 @@ func ActivePermissionGroupIDs(ctx context.Context, tx *sql.Tx, subject authz.Sub
 	})
 }
 
+// ProjectGroups holds a single subject's grants for one project transaction.
+// A nil slice is unread. A non-nil empty slice records a negative result.
+type ProjectGroups []string
+
+func (groups *ProjectGroups) Matches(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string, wanted []string) (bool, error) {
+	if len(wanted) == 0 || subject.Kind() != authz.Member {
+		return false, nil
+	}
+	if *groups == nil {
+		ids, err := ActivePermissionGroupIDs(ctx, tx, subject, projectID, "")
+		if err != nil {
+			return false, err
+		}
+		*groups = append(ProjectGroups{}, ids...)
+	}
+	return slices.ContainsFunc(wanted, func(id string) bool { return slices.Contains(*groups, id) }), nil
+}
+
 // MatchesPermissionGroup checks whether subject belongs to at least one active group in ids,
 // optionally acquiring FOR SHARE OF g before re-checking membership.
 func MatchesPermissionGroup(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID, spaceID string, ids []string, lock bool) (bool, error) {
@@ -247,108 +266,31 @@ func MatchesPermissionGroup(ctx context.Context, tx *sql.Tx, subject authz.Subje
 
 // ActiveFieldPolicies returns current field policies from field_defs (never scanning config history).
 func ActiveFieldPolicies(ctx context.Context, tx *sql.Tx, cache *FieldPolicyCache, tenantID, projectID, typeID string) (map[string]FieldPolicy, error) {
-	if cache != nil {
-		if cached, ok := cache.active[typeID]; ok {
-			return cached, nil
-		}
-	}
-	rows, err := tx.QueryContext(ctx, authzsql.ActiveFieldPoliciesSQL, tenantID, projectID, typeID)
-	if err != nil {
-		return nil, err
-	}
-	policies, err := scanFieldPolicies(rows)
-	if err != nil {
-		return nil, err
-	}
-	if cache != nil {
-		cache.active[typeID] = policies
-	}
-	return policies, nil
+	return EffectiveFieldPolicies(ctx, tx, cache, tenantID, projectID, typeID, nil)
 }
 
-// EffectiveFieldPolicies returns active policies plus on-demand retired policies ONLY for
-// field IDs present in candidateFieldIDs that are absent from active field_defs.
-// This avoids scanning historical project_config_revisions snapshots on the common path.
+// EffectiveFieldPolicies includes retired policies only for the requested IDs.
 func EffectiveFieldPolicies(ctx context.Context, tx *sql.Tx, cache *FieldPolicyCache, tenantID, projectID, typeID string, candidateFieldIDs []string) (map[string]FieldPolicy, error) {
-	active, err := ActiveFieldPolicies(ctx, tx, cache, tenantID, projectID, typeID)
-	if err != nil {
+	if cache == nil {
+		cache = NewFieldPolicyCache()
+	}
+	if err := cache.Preload(ctx, tx, tenantID, projectID, map[string][]string{typeID: candidateFieldIDs}); err != nil {
 		return nil, err
 	}
-	if len(candidateFieldIDs) == 0 {
-		return active, nil
-	}
-	var uncachedMissing []string
-	var hasRetired bool
-	var typeRetired map[string]*FieldPolicy
-	if cache != nil {
-		typeRetired = cache.retired[typeID]
-	}
+	active := cache.active[typeID]
+	var merged map[string]FieldPolicy
 	for _, id := range candidateFieldIDs {
-		if _, isActive := active[id]; isActive {
-			continue
-		}
-		if typeRetired != nil {
-			if cachedPolicy, known := typeRetired[id]; known {
-				if cachedPolicy != nil {
-					hasRetired = true
-				}
-				continue
+		if policy := cache.retired[typeID][id]; policy != nil {
+			if merged == nil {
+				merged = maps.Clone(active)
 			}
-		}
-		if !slices.Contains(uncachedMissing, id) {
-			uncachedMissing = append(uncachedMissing, id)
+			merged[id] = *policy
 		}
 	}
-	if len(uncachedMissing) > 0 {
-		rows, err := tx.QueryContext(ctx, authzsql.RetiredFieldPoliciesForIDsSQL, tenantID, projectID, typeID, uncachedMissing)
-		if err != nil {
-			return nil, err
-		}
-		fetched, err := scanFieldPolicies(rows)
-		if err != nil {
-			return nil, err
-		}
-		if cache != nil {
-			if typeRetired == nil {
-				typeRetired = make(map[string]*FieldPolicy, len(uncachedMissing))
-				cache.retired[typeID] = typeRetired
-			}
-			for _, id := range uncachedMissing {
-				if policy, found := fetched[id]; found {
-					p := policy
-					typeRetired[id] = &p
-					hasRetired = true
-				} else {
-					typeRetired[id] = nil
-				}
-			}
-		} else if len(fetched) > 0 {
-			merged := make(map[string]FieldPolicy, len(active)+len(fetched))
-			for id, policy := range active {
-				merged[id] = policy
-			}
-			for id, policy := range fetched {
-				merged[id] = policy
-			}
-			return merged, nil
-		}
+	if merged != nil {
+		return merged, nil
 	}
-	if !hasRetired {
-		return active, nil
-	}
-	merged := make(map[string]FieldPolicy, len(active)+len(typeRetired))
-	for id, policy := range active {
-		merged[id] = policy
-	}
-	for _, id := range candidateFieldIDs {
-		if _, isActive := merged[id]; isActive {
-			continue
-		}
-		if p := typeRetired[id]; p != nil {
-			merged[id] = *p
-		}
-	}
-	return merged, nil
+	return active, nil
 }
 
 // AllEffectiveFieldPolicies returns all active and historical retired policies for a type.
@@ -361,30 +303,106 @@ func AllEffectiveFieldPolicies(ctx context.Context, tx *sql.Tx, tenantID, projec
 	return scanFieldPolicies(rows)
 }
 
-func scanFieldPolicies(rows *sql.Rows) (map[string]FieldPolicy, error) {
-	type fieldPolicyRow struct {
-		id     string
-		policy FieldPolicy
+// Preload resolves all types in a single page, including the pinned fields that
+// are missing from the current definitions.
+func (cache *FieldPolicyCache) Preload(ctx context.Context, tx *sql.Tx, tenantID, projectID string, fields map[string][]string) error {
+	var types []string
+	for typeID := range fields {
+		if cache.active[typeID] == nil {
+			types = append(types, typeID)
+		}
 	}
+	if len(types) > 0 {
+		rows, err := tx.QueryContext(ctx, authzsql.BatchFieldPoliciesSQL, tenantID, projectID, types)
+		if err != nil {
+			return err
+		}
+		items, err := platformdb.ScanRows(rows, scanBatchFieldPolicy)
+		if err != nil {
+			return err
+		}
+		for _, id := range types {
+			cache.active[id] = make(map[string]FieldPolicy)
+			cache.retired[id] = make(map[string]*FieldPolicy)
+		}
+		for _, item := range items {
+			cache.active[item.typeID][item.id] = item.policy
+		}
+	}
+	missing := make(map[string][]string)
+	for typeID, ids := range fields {
+		for _, id := range ids {
+			if _, active := cache.active[typeID][id]; active {
+				continue
+			}
+			if _, known := cache.retired[typeID][id]; !known {
+				missing[typeID] = append(missing[typeID], id)
+			}
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(missing)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, authzsql.BatchRetiredFieldPoliciesSQL, tenantID, projectID, string(raw))
+	if err != nil {
+		return err
+	}
+	items, err := platformdb.ScanRows(rows, scanBatchFieldPolicy)
+	if err != nil {
+		return err
+	}
+	for typeID, ids := range missing {
+		for _, id := range ids {
+			cache.retired[typeID][id] = nil
+		}
+	}
+	for _, item := range items {
+		cache.retired[item.typeID][item.id] = &item.policy
+	}
+	return nil
+}
+
+type fieldPolicyRow struct {
+	id, typeID string
+	policy     FieldPolicy
+}
+
+func scanBatchFieldPolicy(row platformdb.RowScanner) (fieldPolicyRow, error) {
+	return scanFieldPolicy(row, true)
+}
+
+func scanFieldPolicy(row platformdb.RowScanner, withType bool) (fieldPolicyRow, error) {
+	var item fieldPolicyRow
+	var readRoles, writeRoles, readGroups, writeGroups []byte
+	targets := []any{&item.id, &readRoles, &writeRoles, &readGroups, &writeGroups}
+	if withType {
+		targets = append(targets, &item.typeID)
+	}
+	if err := row.Scan(targets...); err != nil {
+		return fieldPolicyRow{}, err
+	}
+	if err := json.Unmarshal(readRoles, &item.policy.ReadRoles); err != nil {
+		return fieldPolicyRow{}, err
+	}
+	if err := json.Unmarshal(writeRoles, &item.policy.WriteRoles); err != nil {
+		return fieldPolicyRow{}, err
+	}
+	if err := json.Unmarshal(readGroups, &item.policy.ReadGroups); err != nil {
+		return fieldPolicyRow{}, err
+	}
+	if err := json.Unmarshal(writeGroups, &item.policy.WriteGroups); err != nil {
+		return fieldPolicyRow{}, err
+	}
+	return item, nil
+}
+
+func scanFieldPolicies(rows *sql.Rows) (map[string]FieldPolicy, error) {
 	items, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (fieldPolicyRow, error) {
-		var item fieldPolicyRow
-		var readRoles, writeRoles, readGroups, writeGroups []byte
-		if err := row.Scan(&item.id, &readRoles, &writeRoles, &readGroups, &writeGroups); err != nil {
-			return fieldPolicyRow{}, err
-		}
-		if err := json.Unmarshal(readRoles, &item.policy.ReadRoles); err != nil {
-			return fieldPolicyRow{}, err
-		}
-		if err := json.Unmarshal(writeRoles, &item.policy.WriteRoles); err != nil {
-			return fieldPolicyRow{}, err
-		}
-		if err := json.Unmarshal(readGroups, &item.policy.ReadGroups); err != nil {
-			return fieldPolicyRow{}, err
-		}
-		if err := json.Unmarshal(writeGroups, &item.policy.WriteGroups); err != nil {
-			return fieldPolicyRow{}, err
-		}
-		return item, nil
+		return scanFieldPolicy(row, false)
 	})
 	if err != nil {
 		return nil, err

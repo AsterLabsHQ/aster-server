@@ -2,6 +2,7 @@ package workitem
 
 import (
 	"slices"
+	"strconv"
 	"testing"
 
 	viewsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/views"
@@ -31,6 +32,60 @@ func TestRecordGroupSwimlane(t *testing.T) {
 		if input.ValidSwimlane() != test.valid {
 			t.Errorf("column %+v, lane %+v: want valid=%v", test.column, test.lane, test.valid)
 		}
+	}
+}
+
+func TestRecordGroupWindows(t *testing.T) {
+	lane, empty := "member-1", ""
+	fields := make([]string, MaxRecordQueryFields+1)
+	for i := range fields {
+		fields[i] = "f" + strconv.Itoa(i)
+	}
+	windows := make([]RecordGroupWindow, MaxGroupWindows+1)
+	for i := range windows {
+		windows[i] = RecordGroupWindow{StatusID: "s" + strconv.Itoa(i), Limit: 1}
+	}
+	full := []RecordGroupWindow{
+		{StatusID: "open", Offset: 1_000_000, Limit: 50},
+		{StatusID: "open", LaneKey: &lane, Limit: 50},
+		{StatusID: "review", LaneKey: &lane, Limit: 50},
+		{StatusID: "done", Limit: 50},
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*RecordGroupInput)
+		valid  bool
+	}{
+		{"full", func(*RecordGroupInput) {}, true},
+		{"counts", func(in *RecordGroupInput) { in.Windows = nil }, true},
+		{"columns", func(in *RecordGroupInput) { in.SwimlaneBy = nil; in.Windows = windows[:25] }, true},
+		{"empty projection", func(in *RecordGroupInput) { in.FieldIDs = &[]string{} }, true},
+		{"max fields", func(in *RecordGroupInput) { ids := fields[:84]; in.FieldIDs = &ids }, true},
+		{"fields without windows", func(in *RecordGroupInput) { in.Windows = nil; in.FieldIDs = &[]string{} }, false},
+		{"invalid field", func(in *RecordGroupInput) { in.FieldIDs = &[]string{"bad id"} }, false},
+		{"too many fields", func(in *RecordGroupInput) { in.FieldIDs = &fields }, false},
+		{"search", func(in *RecordGroupInput) { in.Search = "a" }, false},
+		{"other group", func(in *RecordGroupInput) { in.GroupBy.Property = "type" }, false},
+		{"lane without axis", func(in *RecordGroupInput) { in.SwimlaneBy = nil }, false},
+		{"empty lane", func(in *RecordGroupInput) { in.Windows[1].LaneKey = &empty }, false},
+		{"duplicate lane", func(in *RecordGroupInput) { in.Windows[2].StatusID = "open" }, false},
+		{"duplicate at other offset", func(in *RecordGroupInput) { in.Windows[3].StatusID = "open" }, false},
+		{"missing status", func(in *RecordGroupInput) { in.Windows[0].StatusID = "" }, false},
+		{"empty list", func(in *RecordGroupInput) { in.Windows = []RecordGroupWindow{} }, false},
+		{"too many windows", func(in *RecordGroupInput) { in.Windows = windows }, false},
+		{"too many cards", func(in *RecordGroupInput) { in.Windows = append(in.Windows, windows[0]) }, false},
+		{"negative offset", func(in *RecordGroupInput) { in.Windows[0].Offset = -1 }, false},
+		{"large offset", func(in *RecordGroupInput) { in.Windows[0].Offset++ }, false},
+		{"zero limit", func(in *RecordGroupInput) { in.Windows[0].Limit = 0 }, false},
+		{"large limit", func(in *RecordGroupInput) { in.Windows[0].Limit++ }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := RecordGroupInput{GroupBy: RecordGroupBy{Property: "status"}, SwimlaneBy: &RecordGroupBy{Property: "assignee"}, Windows: slices.Clone(full)}
+			tc.change(&in)
+			if in.ValidWindows() != tc.valid {
+				t.Errorf("ValidWindows() should be %t", tc.valid)
+			}
+		})
 	}
 }
 

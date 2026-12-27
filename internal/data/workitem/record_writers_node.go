@@ -392,7 +392,7 @@ func (recordNodeReader) LoadProjectRoleDefaultBindingsTx(ctx context.Context, tx
 }
 
 func (recordNodeReader) ValidateNewFieldMembersTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, members map[string]struct{}) error {
-	return validateNewFieldMembers(ctx, tx, tenantID, projectID, members)
+	return (*recordFacts)(nil).validateNewFieldMembers(ctx, tx, tenantID, projectID, members)
 }
 
 func (recordNodeReader) ResolveBusinessLineNodeGrantTx(ctx context.Context, tx *sql.Tx, access workitemmodel.AccessContext, record workitemmodel.Record) (string, error) {

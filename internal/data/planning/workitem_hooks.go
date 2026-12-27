@@ -161,6 +161,8 @@ func (s *Service) WorkItemPlanningHooks() workitemtx.PlanningHooks {
 		return planningtx.WithWriter(ctx, s.Writer())
 	}
 	return workitemtx.PlanningHooks{
+		ReadTransitionGates: ReadTransitionGatesTx,
+		Publications:        s.publications,
 		InsertTaskOnCreate: workitemtx.TaskOnCreateHooks{
 			ValidateTaskOwnerNode: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, parent workitemmodel.Record, ownerNodeID string, requireExistingParent bool) error {
 				ctx = bindCtx(ctx)
@@ -226,21 +228,6 @@ func (s *Service) WorkItemPlanningHooks() workitemtx.PlanningHooks {
 				ctx = bindCtx(ctx)
 				cause, err := checkTaskPlanDeliverablesCompleted(ctx, tx, tenantID, projectID, before.ID, before.TypeID, nil, collectCause)
 				return workitemmodel.AutomationCause{ProjectID: cause.ProjectID, RunID: cause.RunID}, err
-			},
-			RequireDeliverableFieldPublication: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, configRevision int64, before workitemmodel.Record, changedIDs []string) error {
-				ctx = bindCtx(ctx)
-				return requireDeliverableFieldPublication(ctx, s.hookAccess(ctx, tx, actor, projectID, admin, writing), configRevision, before, changedIDs)
-			},
-			RequireRecordSchedulePublication: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, before workitemmodel.Record) error {
-				ctx = bindCtx(ctx)
-				return requireRecordSchedulePublication(ctx, s.hookAccess(ctx, tx, actor, projectID, admin, writing), before)
-			},
-			ValidateRecordMilestoneTaskDue: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, before workitemmodel.Record, due string) error {
-				ctx = bindCtx(ctx)
-				if before.OwnerID == "" || due == "" {
-					return nil
-				}
-				return validateRecordMilestoneTaskDue(ctx, s.hookAccess(ctx, tx, actor, projectID, admin, writing), before.ID, due)
 			},
 			CheckRecordTransitionPredecessors: func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before workitemmodel.Record, targetStatus string, collectCause bool) (workitemmodel.AutomationCause, error) {
 				ctx = bindCtx(ctx)

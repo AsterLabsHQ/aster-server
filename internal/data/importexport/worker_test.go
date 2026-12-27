@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/importexport"
@@ -101,6 +102,74 @@ func TestUpdateImportBindsRevisionAndResolvedLoginOnPostgres(t *testing.T) {
 		must(t, err)
 		if item.Title != want || len(item.AssigneeIDs) != 0 {
 			t.Fatalf("unexpected item after execution: %+v", item)
+		}
+	}
+}
+
+func TestUpdateImportRechecksRelatedAudienceOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	world := projectfixture.New(pgfixture.Open(t, ctx))
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	owner := definitionActorForTest(admin)
+	space, err := world.Definition.CreateSpace(ctx, owner, "导入关联可见性")
+	must(t, err)
+	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, owner,
+		configmodel.CreateProjectInput{Name: "导入关联可见性", SpaceID: space.ID}, configmodel.ProjectDefinition{
+			Revision: 1,
+			Types: []configmodel.ProjectWorkItemType{
+				{ID: "review", Key: "review", Name: "评审"},
+				{ID: "follow-up", Key: "follow-up", Name: "跟进", VisibilityRules: []configmodel.WorkItemVisibilityRule{{
+					ID: "peer", Name: "关联评审参与人", Match: "always",
+					RelatedParticipants: []configmodel.WorkItemRelatedParticipant{{RelationID: "review-follow-up", Direction: "reverse"}},
+				}}},
+			},
+			Relations: []configmodel.Relation{{ID: "review-follow-up", Name: "跟进", ReverseName: "来源评审", SourceTypeID: "review", TargetTypeID: "follow-up"}},
+		})
+	must(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	must(t, err)
+	create := func(title string) (string, string) {
+		t.Helper()
+		peer, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+			TypeID: "review", Title: title, AssigneeIDs: []string{editor.MemberID},
+		}, "")
+		must(t, err)
+		child, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+			TypeID: "follow-up", Title: title, InitialLinks: []workitemmodel.CreateRecordInitialLink{{RelationID: "review-follow-up", Direction: "reverse", RecordID: peer.ID}},
+		}, "")
+		must(t, err)
+		return peer.ID, child.ID
+	}
+	review, first := create("撤销")
+	_, second := create("保留")
+	actor := importExportActorForTest(t, editor)
+	imports := world.ImportExport
+	session, err := imports.CreateRecordImport(ctx, actor, project.ID, importexportbiz.CreateRecordImportInput{
+		TypeID: "follow-up", Mode: "update", FileName: "audience.csv", Content: strings.NewReader("__id,__title\n" + first + ",甲\n" + second + ",乙\n"),
+	})
+	must(t, err)
+	preview, err := imports.PreviewRecordImport(ctx, actor, project.ID, session.ID)
+	must(t, err)
+	if preview.UpdatableRows != 2 || preview.PreviewHash == "" {
+		t.Fatalf("unexpected import preview: %+v", preview)
+	}
+	_, err = imports.ApplyRecordImport(ctx, actor, project.ID, session.ID, importexportbiz.ApplyRecordImportInput{
+		PreviewHash: preview.PreviewHash, IdempotencyKey: "related-audience",
+	})
+	must(t, err)
+	current, err := world.WorkItems.Record(ctx, workItemActor(admin), project.ID, review)
+	must(t, err)
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, review, workitemtx.UpdateRecordTxInput{
+		Revision: current.Revision, AssigneeIDs: []string{admin.MemberID},
+	})
+	must(t, err)
+	drainRecordImports(t, ctx, imports, 6)
+	for id, title := range map[string]string{first: "撤销", second: "乙"} {
+		row, err := world.WorkItems.Record(ctx, workItemActor(admin), project.ID, id)
+		must(t, err)
+		if row.Title != title {
+			t.Fatalf("after related access changed, %s has title %q, want %q", id, row.Title, title)
 		}
 	}
 }

@@ -135,35 +135,78 @@ func (access recordAccess) checkAutomationRecordAudience(ctx context.Context, re
 	return err
 }
 
-// Check the proposed values and assignees against the current audience graph.
-// Apply subsequently checks every row against the graph after all writes.
-func (access recordAccess) checkProspectiveRecordAudience(ctx context.Context, record workitembiz.Record) error {
+// The caller supplies request.viewer and request.candidates. An import can
+// use the same predicate in its UPDATE after earlier savepoints have committed
+// their edits to the transaction's graph.
+const deniedCandidateSQL = ` CROSS JOIN LATERAL jsonb_to_recordset(request.candidates)
+		AS patch(idx int,id uuid,kind text,assigned boolean,attrs jsonb,assignees text[],roles jsonb)
+		LEFT JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,patch.id)
+		LEFT JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,patch.kind)
+		CROSS JOIN LATERAL (SELECT NULLIF(request.viewer,'') IS NOT NULL AND (COALESCE(r.created_by_member_id=request.viewer,false) OR patch.assigned) AS participant) candidate
+		WHERE kind.id IS NULL OR ((kind.visibility='project' OR candidate.participant)
+			AND project_record_audience_path_allows_with_candidate(r.tenant_id,r.project_id,r.id,
+				r.created_by_member_id,COALESCE(patch.attrs,'null'::jsonb),kind.visibility_rules,request.viewer,ARRAY[r.id],
+				candidate.participant,patch.assignees,COALESCE(patch.roles,'null'::jsonb))) IS NOT TRUE`
+
+func (access recordAccess) audienceCandidates(records []workitembiz.Record) (string, error) {
 	if access.admin {
-		return nil
+		return "", nil
 	}
-	value, err := json.Marshal(record.Values)
+	type candidate struct {
+		Index     int                        `json:"idx"`
+		ID        string                     `json:"id"`
+		Type      string                     `json:"kind"`
+		Assigned  bool                       `json:"assigned"`
+		Values    map[string]json.RawMessage `json:"attrs"`
+		Assignees []string                   `json:"assignees"`
+		Roles     map[string][]string        `json:"roles"`
+	}
+	var candidates []candidate
+	member := access.memberID()
+	for i, r := range records {
+		if r.ID == "" || access.facts != nil && access.facts.actions[r.ID].projectVisible {
+			continue
+		}
+		assigned := member != "" && slices.Contains(r.AssigneeIDs, member)
+		for _, role := range r.RoleAssignments {
+			assigned = assigned || member != "" && slices.Contains(role, member)
+		}
+		candidates = append(candidates, candidate{i, r.ID, r.TypeID, assigned, r.Values, sliceOrEmpty(r.AssigneeIDs), r.RoleAssignments})
+	}
+	if len(candidates) == 0 {
+		return "", nil
+	}
+	raw, err := json.Marshal(candidates)
 	if err != nil {
-		return err
+		return "", err
 	}
-	roles, err := json.Marshal(record.RoleAssignments)
-	if err != nil {
-		return err
+	return string(raw), nil
+}
+
+// Check each proposed record against the current graph. Positions distinguish
+// duplicate import targets until the import's duplicate check has run.
+func (access recordAccess) deniedAudiences(ctx context.Context, records []workitembiz.Record) (map[int]bool, error) {
+	raw, err := access.audienceCandidates(records)
+	if err != nil || raw == "" {
+		return nil, err
 	}
-	memberID := access.memberID()
-	assigned := memberID != "" && slices.Contains(record.AssigneeIDs, memberID)
-	for _, role := range record.RoleAssignments {
-		assigned = assigned || (memberID != "" && slices.Contains(role, memberID))
-	}
-	var allowed bool
-	err = access.tx.QueryRowContext(ctx, `SELECT
-		(kind.visibility = 'project' OR candidate.participant)
-		AND project_record_audience_path_allows_with_candidate(r.tenant_id, r.project_id, r.id,
-			r.created_by_member_id, $6::jsonb, kind.visibility_rules, $4, ARRAY[r.id], candidate.participant, $7::text[], $8::jsonb)
-		FROM records r JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, $9)
-		CROSS JOIN LATERAL (SELECT NULLIF($4, '') IS NOT NULL AND (COALESCE(r.created_by_member_id = $4, false) OR $5) AS participant) candidate
-		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)`,
-		access.actor.TenantID(), access.projectID, record.ID, memberID, assigned, string(value), sliceOrEmpty(record.AssigneeIDs), string(roles), record.TypeID).Scan(&allowed)
-	if err == nil && !allowed {
+	rows, err := access.tx.QueryContext(ctx, `SELECT patch.idx FROM (SELECT $3::text AS viewer,$4::jsonb AS candidates) request`+deniedCandidateSQL,
+		access.actor.TenantID(), access.projectID, access.memberID(), raw)
+	denied := make(map[int]bool)
+	_, err = scanRows(rows, err, func(row scanner) (struct{}, error) {
+		var index int
+		if err := row.Scan(&index); err != nil {
+			return struct{}{}, err
+		}
+		denied[index] = true
+		return struct{}{}, nil
+	})
+	return denied, err
+}
+
+func (access recordAccess) checkProspectiveRecordAudience(ctx context.Context, record workitembiz.Record) error {
+	denied, err := access.deniedAudiences(ctx, []workitembiz.Record{record})
+	if err == nil && denied[0] {
 		return recordAudienceForbidden()
 	}
 	return err
@@ -237,14 +280,9 @@ func (access recordAccess) applyRecordRoleDefaults(ctx context.Context, kind con
 }
 
 func (access recordAccess) requireWorkItemRevision(ctx context.Context, recordID string, expected workitembiz.WorkItemRevision) error {
-	var current workitembiz.WorkItemRevision
-	if access.checking != nil {
-		current = access.checking.revisions[recordID]
-	} else {
-		var err error
-		if current, err = access.workItemRevision(ctx, recordID, authzsql.Active); err != nil {
-			return err
-		}
+	current, err := access.selectedRevision(ctx, recordID, authzsql.Active)
+	if err != nil {
+		return err
 	}
 	if current != expected {
 		return conflict("stale_revision", "工作项已更新，请刷新后重试")
@@ -317,7 +355,7 @@ func (access recordAccess) requireLifecycleRevision(ctx context.Context, recordI
 		}
 		revision = items[0].Revision
 	} else {
-		current, err := access.workItemRevision(ctx, recordID, authzsql.NotDeleted)
+		current, err := access.selectedRevision(ctx, recordID, authzsql.NotDeleted)
 		if err != nil {
 			return err
 		}

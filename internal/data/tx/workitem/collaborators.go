@@ -13,6 +13,23 @@ import (
 // DetailReader keeps form and value projection in the same snapshot as the query.
 type DetailReader func(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID, recordID string) (workitemmodel.Record, []workitemmodel.RecordFormField, error)
 
+// CardScope contains the project role and visible revisions proved by the query in tx.
+type CardScope struct {
+	Subject        authz.Subject
+	ProjectID      string
+	ConfigRevision int64
+	Admin, Editor  bool
+	Revisions      map[string]workitemmodel.WorkItemRevision
+	GroupIDs       []string
+}
+
+type CardActions struct {
+	Capabilities      workitemmodel.RecordCapabilityItem
+	TransitionTargets workitemmodel.RecordTransitionTargetItem
+}
+
+type CardReader func(ctx context.Context, tx *sql.Tx, scope CardScope, ids []string) (map[string]CardActions, error)
+
 // NotificationIntentReader binds member notification action-token verification
 // to the read-only notification checks in the transaction.
 type NotificationIntentReader struct {
