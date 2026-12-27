@@ -28,7 +28,7 @@ var tableOwnership = map[string]string{
 	"workitem": `
 		records record_assignees record_followers record_comments record_links record_comment_mentions
 		record_node_assignees record_node_attempts record_node_roster_stamps record_node_intents record_node_intent_items
-		record_role_assignments record_workflow_migrations record_assignment_clocks record_field_clocks
+		record_role_assignments record_workflow_migrations record_assignment_clocks record_field_clocks record_sprint_clocks
 		project_record_number_series project_role_default_binding_members project_role_default_binding_revisions
 		record_batches record_comment_files record_comment_reactions record_development_links
 		record_file_bindings record_moves record_presets sprint_scope_entries idempotency_keys

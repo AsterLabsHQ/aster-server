@@ -148,30 +148,32 @@ type WorkItemBatchResult struct {
 }
 
 // RecordBatchUpdateInput changes up to 500 work items. Either every item takes
-// the shared values, assignees, and schedule, or each item brings its own changes.
+// the shared changes, or each item brings its own changes.
 type RecordBatchUpdateInput struct {
-	ExpectedConfigRevision int64                      `json:"expectedConfigRevision"`
-	Items                  []RecordBatchUpdateItem    `json:"items"`
-	Values                 map[string]json.RawMessage `json:"values,omitempty"`
-	AssigneeIDs            []string                   `json:"assigneeIds,omitempty"`
-	Schedule               *Schedule                  `json:"schedule,omitempty"`
-	PreviewHash            string                     `json:"previewHash,omitempty"`
-	IdempotencyKey         string                     `json:"-"`
+	ExpectedConfigRevision int64                             `json:"expectedConfigRevision"`
+	Items                  []RecordBatchUpdateItem           `json:"items"`
+	Values                 map[string]RecordBatchFieldChange `json:"values,omitempty"`
+	AssigneeIDs            *RecordBatchAssigneeChange        `json:"assigneeIds,omitempty"`
+	SprintID               RecordBatchSprint                 `json:"sprintId,omitzero"`
+	Schedule               *Schedule                         `json:"schedule,omitempty"`
+	PreviewHash            string                            `json:"previewHash,omitempty"`
+	IdempotencyKey         string                            `json:"-"`
 }
 
 // RecordBatchUpdateItem names one work item and the changes that only it takes.
 type RecordBatchUpdateItem struct {
-	ID          string                     `json:"id"`
-	Revision    WorkItemRevision           `json:"revision"`
-	Title       *string                    `json:"title,omitempty"`
-	Values      map[string]json.RawMessage `json:"values,omitempty"`
-	AssigneeIDs []string                   `json:"assigneeIds,omitempty"`
-	Schedule    *Schedule                  `json:"schedule,omitempty"`
+	ID          string                            `json:"id"`
+	Revision    WorkItemRevision                  `json:"revision"`
+	Title       *string                           `json:"title,omitempty"`
+	Values      map[string]RecordBatchFieldChange `json:"values,omitempty"`
+	AssigneeIDs *RecordBatchAssigneeChange        `json:"assigneeIds,omitempty"`
+	SprintID    RecordBatchSprint                 `json:"sprintId,omitzero"`
+	Schedule    *Schedule                         `json:"schedule,omitempty"`
 }
 
 // Changed reports whether the item brings changes of its own.
 func (item RecordBatchUpdateItem) Changed() bool {
-	return item.Title != nil || len(item.Values) != 0 || item.AssigneeIDs != nil || item.Schedule != nil
+	return item.Title != nil || item.Values != nil || item.SprintID.Changed() || item.AssigneeIDs != nil || item.Schedule != nil
 }
 
 // RecordBatchFieldError names one rejected change by its field or built-in property.
@@ -205,6 +207,8 @@ type RecordBatchTransitionItem struct {
 	ID               string                     `json:"id"`
 	Revision         WorkItemRevision           `json:"revision"`
 	Status           string                     `json:"status"`
+	Values           map[string]json.RawMessage `json:"values,omitempty"`
+	AssigneeIDs      []string                   `json:"assigneeIds,omitzero"`
 	TransitionValues map[string]json.RawMessage `json:"transitionValues,omitempty"`
 }
 
@@ -261,6 +265,7 @@ type RecordNodeTarget struct {
 	HasForm            bool                  `json:"hasForm,omitempty"`
 	RequiresForm       bool                  `json:"requiresForm,omitempty"`
 	RequiresConclusion bool                  `json:"requiresConclusion,omitempty"`
+	CompletionTips     string                `json:"completionTips,omitempty"`
 	Code               string                `json:"code,omitempty"`
 	Message            string                `json:"message,omitempty"`
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
+	api "github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/definitionfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
@@ -94,8 +96,8 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 		}
 	}
 	clear := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision,
-		Items: rows(records...), Values: map[string]json.RawMessage{"notes": json.RawMessage(`null`)},
-		AssigneeIDs: []string{}, Schedule: &workitemfixture.Schedule{}}
+		Items: rows(records...), Values: map[string]workitemmodel.RecordBatchFieldChange{"notes": {Set: json.RawMessage(`null`)}},
+		AssigneeIDs: &workitemmodel.RecordBatchAssigneeChange{Set: []string{}}, Schedule: &workitemfixture.Schedule{}}
 	restricted := clear
 	restricted.Items = rows(records[0])
 	expectBlocked(ordinary, restricted, "record_action_forbidden")
@@ -107,7 +109,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	must(t, err)
 	restricted.Items = rows(sensitive)
 	expectBlocked(ordinary, restricted, "field_write_forbidden")
-	privatePatch := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(private), AssigneeIDs: []string{}}
+	privatePatch := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(private), AssigneeIDs: &workitemmodel.RecordBatchAssigneeChange{Set: []string{}}}
 	expectBlocked(ordinary, privatePatch, "record_not_found")
 	expectBlocked(editor, privatePatch, "record_visibility_rule_forbidden")
 	getAudit := func() (result [2]int) {
@@ -194,7 +196,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateLinkInput{RelationID: "anchor", SourceID: dependent.ID, TargetID: anchor.ID})
 	must(t, err)
 	linkedPatch := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(dependent, anchor),
-		AssigneeIDs: []string{}, Schedule: &workitemfixture.Schedule{}}
+		AssigneeIDs: &workitemmodel.RecordBatchAssigneeChange{Set: []string{}}, Schedule: &workitemfixture.Schedule{}}
 	linkedPreview, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, linkedPatch)
 	must(t, err)
 	if !linkedPreview.CanApply {
@@ -223,7 +225,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 		_, err := world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateLinkInput{RelationID: "anchor", SourceID: dependent.ID, TargetID: target.ID})
 		must(t, err)
 	}
-	grantingPatch := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(anchor, dependent), AssigneeIDs: []string{editor.MemberID}}
+	grantingPatch := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: rows(anchor, dependent), AssigneeIDs: &workitemmodel.RecordBatchAssigneeChange{Set: []string{editor.MemberID}}}
 	grantingPreview, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, grantingPatch)
 	must(t, err)
 	if !grantingPreview.CanApply {
@@ -241,7 +243,7 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	if untouched.Revision != anchor.Revision || !slices.Equal(untouched.AssigneeIDs, anchor.AssigneeIDs) || getAudit() != beforeGrant {
 		t.Fatal("batch wrote a row that could grant access to another initially inaccessible row")
 	}
-	_, err = updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, anchor.ID, workitemtx.UpdateRecordTxInput{Revision: anchor.Revision, AssigneeIDs: grantingPatch.AssigneeIDs})
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, anchor.ID, workitemtx.UpdateRecordTxInput{Revision: anchor.Revision, AssigneeIDs: grantingPatch.AssigneeIDs.Set})
 	must(t, err)
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, dependent.ID)
 	must(t, err)
@@ -304,15 +306,15 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 	}
 
 	kept, emptied := row(0), row(0)
-	kept.Values = map[string]json.RawMessage{"points": json.RawMessage(`1`)}
-	emptied.Values, emptied.AssigneeIDs = kept.Values, []string{}
+	kept.Values = map[string]workitemmodel.RecordBatchFieldChange{"points": {Set: json.RawMessage(`1`)}}
+	emptied.Values, emptied.AssigneeIDs = kept.Values, &workitemmodel.RecordBatchAssigneeChange{Set: []string{}}
 	if a, b := preview(kept), preview(emptied); !a.CanApply || !b.CanApply || a.PreviewHash == b.PreviewHash {
 		t.Fatalf("clearing the assignees hashed like keeping them: %+v %+v", a, b)
 	}
 	crowded := row(1)
-	crowded.Values = make(map[string]json.RawMessage)
+	crowded.Values = make(map[string]workitemmodel.RecordBatchFieldChange)
 	for i := range 81 {
-		crowded.Values[fmt.Sprintf("unknown-%d", i)] = json.RawMessage(`1`)
+		crowded.Values[fmt.Sprintf("unknown-%d", i)] = workitemmodel.RecordBatchFieldChange{Set: json.RawMessage(`1`)}
 	}
 	for name, input := range map[string]workitemfixture.RecordBatchUpdateInput{
 		"a row without changes":  {Items: []workitemmodel.RecordBatchUpdateItem{kept, row(1)}},
@@ -328,9 +330,9 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 
 	blank, tooEarly := " ", row(2)
 	cells, valid := row(1), row(3)
-	cells.Title, cells.AssigneeIDs = &blank, []string{"not-a-member"}
-	cells.Values = map[string]json.RawMessage{"notes": json.RawMessage(`"可写"`), "level": json.RawMessage(`"unknown"`), "points": json.RawMessage(`"3"`),
-		"reviewer": json.RawMessage(`"not-a-member"`), "guarded": json.RawMessage(`"越权"`), "missing": json.RawMessage(`1`)}
+	cells.Title, cells.AssigneeIDs = &blank, &workitemmodel.RecordBatchAssigneeChange{Set: []string{"not-a-member"}}
+	cells.Values = map[string]workitemmodel.RecordBatchFieldChange{"notes": {Set: json.RawMessage(`"可写"`)}, "level": {Set: json.RawMessage(`"unknown"`)}, "points": {Set: json.RawMessage(`"3"`)},
+		"reviewer": {Set: json.RawMessage(`"not-a-member"`)}, "guarded": {Set: json.RawMessage(`"越权"`)}, "missing": {Set: json.RawMessage(`1`)}}
 	tooEarly.Values, tooEarly.Schedule = kept.Values, &workitemfixture.Schedule{StartDate: "2030-02-01", DueDate: "2030-01-01"}
 	valid.Values = kept.Values
 	rejected := preview(cells, tooEarly, valid)
@@ -350,7 +352,7 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 	stale := kept
 	stale.Revision = workitemmodel.WorkItemRevision(strings.Repeat("0", 64))
 	staleCell, staleSchedule := stale, stale
-	staleCell.Values, staleSchedule.Schedule = map[string]json.RawMessage{"points": json.RawMessage(`"3"`)}, tooEarly.Schedule
+	staleCell.Values, staleSchedule.Schedule = map[string]workitemmodel.RecordBatchFieldChange{"points": {Set: json.RawMessage(`"3"`)}}, tooEarly.Schedule
 	for _, item := range []workitemmodel.RecordBatchUpdateItem{stale, staleCell, staleSchedule} {
 		if result := preview(item); result.CanApply || result.Items[0].Code != "stale_revision" || result.Items[0].FieldErrors != nil {
 			t.Fatalf("a stale row must be rejected as a whole: %+v", result)
@@ -359,7 +361,7 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 	sealed, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "sealed", Title: "不可批量修改"}, "")
 	must(t, err)
 	if result := preview(workitemmodel.RecordBatchUpdateItem{ID: sealed.ID, Revision: currentWorkItemRevision(t, world, editor, project.ID, sealed.ID),
-		Values: map[string]json.RawMessage{"missing": json.RawMessage(`1`)}, Schedule: tooEarly.Schedule}); result.Items[0].Code != "record_action_forbidden" || result.Items[0].FieldErrors != nil {
+		Values: map[string]workitemmodel.RecordBatchFieldChange{"missing": {Set: json.RawMessage(`1`)}}, Schedule: tooEarly.Schedule}); result.Items[0].Code != "record_action_forbidden" || result.Items[0].FieldErrors != nil {
 		t.Fatalf("invalid input explained the cells of a row that the caller may not change: %+v", result)
 	}
 
@@ -367,8 +369,8 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 	for i := range ids {
 		item, title := row(i), fmt.Sprintf("粘贴行 %d", i)
 		item.Title = &title
-		item.Values = map[string]json.RawMessage{"notes": json.RawMessage(fmt.Sprintf(`"备注 %d"`, i)), "points": json.RawMessage(fmt.Sprint(i)),
-			"level": json.RawMessage(`"high"`), "reviewer": json.RawMessage(`"` + editor.MemberID + `"`)}
+		item.Values = map[string]workitemmodel.RecordBatchFieldChange{"notes": {Set: json.RawMessage(fmt.Sprintf(`"备注 %d"`, i))}, "points": {Set: json.RawMessage(fmt.Sprint(i))},
+			"level": {Set: json.RawMessage(`"high"`)}, "reviewer": {Set: json.RawMessage(`"` + editor.MemberID + `"`)}}
 		item.Schedule = &workitemfixture.Schedule{DueDate: "2030-01-02"}
 		input.Items = append(input.Items, item)
 	}
@@ -387,6 +389,9 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 			if count >= rowCount/2 {
 				t.Logf("%s: %.1f per row: %.150s", operation, float64(count)/rowCount, text)
 			}
+		}
+		if operation == "preview" && len(statements) > 20 {
+			t.Errorf("expected set-based preview of 500 rows, got %d statements", len(statements))
 		}
 		if len(statements) > limit*rowCount {
 			t.Errorf("%s ran %d statements, want at most %d per row", operation, len(statements), limit)
@@ -500,5 +505,131 @@ func TestRecordProducerSnapshotsOnPostgres(t *testing.T) {
 		if total != 1 || matching != 1 {
 			t.Errorf("%s produced %d events, %d with exact public data %s", name, total, matching, want)
 		}
+	}
+}
+
+func TestRecordBatchListAndSprintHTTPOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	world := projectfixture.New(pgfixture.Open(t, ctx))
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	owner := definitionActorForAPITest(t, admin)
+	space, err := world.Definition.CreateSpace(ctx, owner, "分派验收")
+	must(t, err)
+	one := 1
+	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, owner, configmodel.CreateProjectInput{Name: "分派范围", SpaceID: space.ID},
+		configmodel.ProjectDefinition{Revision: 1,
+			Fields: []configmodel.ProjectField{{ID: "labels", Key: "labels", Name: "标签", Kind: "tags"}},
+			Types: []configmodel.ProjectWorkItemType{
+				{ID: "story", Key: "story", Name: "需求", FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "labels"}}},
+				{ID: "iteration", Key: "iteration", Name: "迭代", Visibility: "participants", WorkflowIDs: []string{"sprint-flow"}, DefaultWorkflowID: "sprint-flow", Sprint: &configmodel.SprintSettings{ItemRelationIDs: []string{"stories"}}}},
+			Workflows: []configmodel.ProjectWorkflow{{ID: "sprint-flow", Key: "sprint-flow", Name: "迭代流程", InitialStatusID: "open",
+				Statuses:    []configmodel.WorkflowStatus{{ID: "open", Name: "计划", Category: "todo"}, {ID: "active", Name: "进行", Category: "in_progress"}, {ID: "closed", Name: "结束", Category: "done"}},
+				Transitions: []configmodel.ProjectWorkflowTransition{{From: "open", To: "active"}, {From: "active", To: "closed"}}}},
+			Relations: []configmodel.Relation{{ID: "stories", Name: "迭代需求", ReverseName: "所属迭代", SourceTypeID: "iteration", TargetTypeID: "story", TargetMax: &one}},
+		})
+	must(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, owner, project.ID, editor.MemberID, "editor")
+	must(t, err)
+	cfg, err := world.Definition.Config(ctx, owner, project.ID)
+	must(t, err)
+	makeItem := func(kind, title string) workitemmodel.Record {
+		t.Helper()
+		rec, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: title}, "")
+		must(t, err)
+		return rec
+	}
+	story := makeItem("story", "需求")
+	hidden := makeItem("iteration", "私有迭代")
+	member := memberTestHandler(t, world, editor, api.Config{})
+	root := "/open/v1/projects/" + project.ID
+	read := func() workitembiz.WorkItemSnapshot {
+		t.Helper()
+		resp := httptest.NewRecorder()
+		member.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, root+"/records/"+story.ID, nil))
+		var result struct {
+			workitembiz.WorkItemSnapshot
+			Attachments []workitemmodel.RecordAttachment `json:"attachments"`
+		}
+		must(t, json.Unmarshal(resp.Body.Bytes(), &result))
+		if resp.Code != http.StatusOK || result.Attachments == nil || len(result.Attachments) != 0 || result.SprintID != "" || strings.Contains(resp.Body.String(), hidden.ID) {
+			t.Fatalf("unexpected visible item: %s", resp.Body)
+		}
+		return result.WorkItemSnapshot
+	}
+	post := func(path string, body any, key string, status int, reply any) string {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		must(t, err)
+		req := httptest.NewRequest(http.MethodPost, root+path, strings.NewReader(string(raw)))
+		req.Header.Set("Content-Type", "application/json")
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
+		resp := httptest.NewRecorder()
+		member.ServeHTTP(resp, req)
+		if resp.Code != status || strings.Contains(resp.Body.String(), hidden.ID) {
+			t.Fatalf("%s returned %d: %s", path, resp.Code, resp.Body)
+		}
+		if reply != nil {
+			must(t, json.Unmarshal(resp.Body.Bytes(), reply))
+		}
+		return resp.Body.String()
+	}
+	initial := read()
+	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateLinkInput{RelationID: "stories", SourceID: hidden.ID, TargetID: story.ID})
+	must(t, err)
+	if read().Revision != initial.Revision {
+		t.Fatal("hidden sprint changed the editor's scoped revision")
+	}
+	const path = "/records/batch-update:"
+	input := workitembiz.RecordBatchUpdateInput{ExpectedConfigRevision: cfg.Revision, Items: []workitembiz.RecordBatchUpdateItem{{ID: story.ID, Revision: initial.Revision}},
+		Values:      map[string]workitembiz.RecordBatchFieldChange{"labels": {Add: []string{"Alpha", "alpha"}, Remove: []string{"absent"}}},
+		AssigneeIDs: &workitembiz.RecordBatchAssigneeChange{Add: []string{editor.MemberID}}, SprintID: workitembiz.RecordBatchSprint{Clear: true}}
+	var refused workitembiz.RecordBatchUpdatePreview
+	post(path+"preview", input, "", http.StatusOK, &refused)
+	if refused.CanApply || refused.PreviewHash != "" || len(refused.Items) != 1 || refused.Items[0].Code != "sprint_target_unavailable" {
+		t.Fatalf("cleared a hidden sprint: %+v", refused)
+	}
+	input.SprintID = workitembiz.RecordBatchSprint{}
+	var allowed workitembiz.RecordBatchUpdatePreview
+	post(path+"preview", input, "", http.StatusOK, &allowed)
+	if !allowed.CanApply || allowed.PreviewHash == "" {
+		t.Fatalf("unexpected rejection: %+v", allowed)
+	}
+	input.PreviewHash = allowed.PreviewHash
+	mismatch := input
+	mismatch.AssigneeIDs = &workitembiz.RecordBatchAssigneeChange{Set: []string{editor.MemberID}}
+	if body := post(path+"apply", mismatch, "tags", http.StatusConflict, nil); !strings.Contains(body, "invalid_record_batch_preview") {
+		t.Fatal(body)
+	}
+	var receipt, again workitembiz.WorkItemBatchResult
+	post(path+"apply", input, "tags", http.StatusOK, &receipt)
+	post(path+"apply", input, "tags", http.StatusOK, &again)
+	after := read()
+	var labels []string
+	must(t, json.Unmarshal(after.Values["labels"], &labels))
+	if !reflect.DeepEqual(receipt, again) || len(receipt.Items) != 1 || receipt.Items[0].Revision != after.Revision || !slices.Equal(labels, []string{"Alpha", "alpha"}) || !slices.Equal(after.AssigneeIDs, []string{editor.MemberID}) {
+		t.Fatalf("unexpected receipt: %+v", receipt)
+	}
+	job := workitembiz.RecordBatchInput{Action: workitemmodel.RecordBatchUpdate, ExpectedConfigRevision: cfg.Revision, Items: []workitemmodel.WorkItemBatchItem{{ID: story.ID, Revision: after.Revision}},
+		RecordBatchChanges: workitembiz.RecordBatchChanges{AssigneeIDs: &workitembiz.RecordBatchAssigneeChange{Set: []string{}}, Values: map[string]workitembiz.RecordBatchFieldChange{"labels": {Remove: []string{"Alpha"}}}}}
+	bad := job
+	bad.Action = workitemmodel.RecordBatchArchive
+	if body := post("/record-batches", bad, "", http.StatusBadRequest, nil); !strings.Contains(body, "invalid_record_batch") {
+		t.Fatal(body)
+	}
+	post("/record-batches", job, "", http.StatusAccepted, nil)
+	_, err = world.WorkItems.RunNextRecordBatch(ctx)
+	must(t, err)
+	after = read()
+	must(t, json.Unmarshal(after.Values["labels"], &labels))
+	if len(after.AssigneeIDs) != 0 || !slices.Equal(labels, []string{"alpha"}) {
+		t.Fatal("worker lost list operations")
+	}
+	actual, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, story.ID)
+	must(t, err)
+	if actual.SprintID != hidden.ID {
+		t.Fatal("omitting sprintId changed the hidden membership")
 	}
 }

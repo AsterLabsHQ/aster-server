@@ -44,6 +44,39 @@ func RowVisible(record Alias, member, admin Value, lifecycle Lifecycle) string {
 	return "(" + RecordLifecycle(record, lifecycle) + " AND " + audience + ")"
 }
 
+// VisibleSprintID projects the published relation in either direction. The
+// caller supplies the item row whose visible sprint is requested.
+func VisibleSprintID(record Alias, member, admin Value) string {
+	return fmt.Sprintf(`COALESCE((
+		SELECT sprint.id::text
+		FROM record_links membership
+		JOIN records sprint ON (sprint.tenant_id,sprint.project_id,sprint.id) =
+			(membership.tenant_id,membership.project_id,
+			 CASE WHEN membership.source_id=%[1]s.id THEN membership.target_id ELSE membership.source_id END)
+		JOIN projects project ON (project.tenant_id,project.id)=(sprint.tenant_id,sprint.project_id)
+		JOIN project_config_revisions config ON (config.tenant_id,config.project_id,config.revision)=
+			(project.tenant_id,project.id,project.current_config_revision)
+		WHERE (membership.tenant_id,membership.project_id)=(%[1]s.tenant_id,%[1]s.project_id)
+		  AND (membership.source_id=%[1]s.id OR membership.target_id=%[1]s.id)
+		  AND EXISTS (SELECT 1 FROM jsonb_array_elements(config.definition->'types') AS kind(def)
+			WHERE kind.def->>'id'=sprint.type_id AND (kind.def#>'{sprint,itemRelationIds}') ? membership.relation_id)
+		  AND %[2]s
+		LIMIT 1), '')`, record.sql(), RowVisible(Table("sprint"), member, admin, Active))
+}
+
+// SprintRevision includes the current membership and visible link clocks.
+// Filtering the clocks by the same endpoint predicate avoids exposing moves
+// between sprints the actor cannot read.
+func SprintRevision(record Alias, member, admin Value) string {
+	return fmt.Sprintf(`jsonb_build_array(%[1]s,(
+		SELECT jsonb_agg(jsonb_build_array(c.sprint_id,c.generation) ORDER BY c.sprint_id)
+		FROM record_sprint_clocks c JOIN records sprint ON
+			(sprint.tenant_id,sprint.project_id,sprint.id)=(c.tenant_id,c.project_id,c.sprint_id)
+		WHERE (c.tenant_id,c.project_id,c.record_id)=(%[2]s.tenant_id,%[2]s.project_id,%[2]s.id)
+		AND %[3]s
+	))`, VisibleSprintID(record, member, admin), record.sql(), RowVisible(Table("sprint"), member, admin, Active))
+}
+
 // TypeVisible applies the type's group, participant and audience restrictions.
 // The caller must join the record's type in the same tenant and project.
 func TypeVisible(record, entityType Alias, member Value) string {

@@ -40,7 +40,7 @@ func TestRecordBatchOperationRoutes(t *testing.T) {
 	const preview = recordPath + "/batch-update:preview"
 	const apply = recordPath + "/batch-update:apply"
 	const export = recordPath + ":export"
-	const change = `{"expectedConfigRevision":2,"items":[{"id":"issue","revision":"3333333333333333333333333333333333333333333333333333333333333333"}],"schedule":{},"values":{"notes":null},"assigneeIds":[]`
+	const change = `{"expectedConfigRevision":2,"items":[{"id":"issue","revision":"3333333333333333333333333333333333333333333333333333333333333333"}],"schedule":{},"values":{"notes":{"set":null}},"assigneeIds":{"set":[]}`
 	row := func(changes string) string {
 		return `{"expectedConfigRevision":2,"items":[{"id":"issue","revision":"` + strings.Repeat("3", 64) + `",` + changes + `}]}`
 	}
@@ -48,9 +48,17 @@ func TestRecordBatchOperationRoutes(t *testing.T) {
 		path, body, contains string
 		status               int
 	}{
-		{preview, row(`"title":"新标题","values":{"notes":null},"assigneeIds":[],"schedule":{"dueDate":"2026-12-31"}`), `"canApply":true`, http.StatusOK},
+		{preview, row(`"title":"新标题","values":{"notes":{"set":null}},"assigneeIds":{"set":[]},"schedule":{"dueDate":"2026-12-31"}`), `"canApply":true`, http.StatusOK},
 		{preview, row(`"values":{"notes":null,"notes":"ignored"}`), `invalid_json`, http.StatusBadRequest},
 		{preview, row(`"schedule":{"dueDate":"2026-12-31","unknown":1}`), `invalid_json`, http.StatusBadRequest},
+		{preview, row(`"values":{"notes":"text"}`), "invalid_json", http.StatusBadRequest},
+		{preview, row(`"assigneeIds":[]`), "invalid_json", http.StatusBadRequest},
+		{preview, row(`"values":{"notes":{"remove":[]}}`), "invalid_record_batch_update", http.StatusBadRequest},
+		{preview, row(`"values":{"notes":{"add":["a"],"remove":["a"]}}`), "invalid_record_batch_update", http.StatusBadRequest},
+		{preview, row(`"values":{"notes":{"set":null,"remove":["a"]}}`), "invalid_record_batch_update", http.StatusBadRequest},
+		{preview, row(`"values":{"notes":{"set":null,"set":1}}`), "invalid_json", http.StatusBadRequest},
+		{preview, row(`"assigneeIds":{"add":null}`), "invalid_json", http.StatusBadRequest},
+		{preview, row(`"sprintId":null`), "canApply", http.StatusOK},
 		{preview, change + `}`, `"canApply":true`, http.StatusOK},
 		{apply, change + `,"previewHash":"` + strings.Repeat("a", 64) + `"}`, `"configRevision":2`, http.StatusOK},
 		{preview, change + `,"previewHash":"unused"}`, `invalid_json`, http.StatusBadRequest},
@@ -81,7 +89,7 @@ func TestRecordBatchOperationRoutes(t *testing.T) {
 		}
 	}
 	if len(data.preview.Items) != 1 || data.preview.Items[0].Revision != "3333333333333333333333333333333333333333333333333333333333333333" || data.preview.AssigneeIDs == nil ||
-		data.preview.Schedule == nil || string(data.preview.Values["notes"]) != "null" || data.preview.IdempotencyKey != "" || data.applied.IdempotencyKey != "once" {
+		data.preview.Schedule == nil || string(data.preview.Values["notes"].Set) != "null" || data.preview.IdempotencyKey != "" || data.applied.IdempotencyKey != "once" {
 		t.Fatalf("batch inputs lost: preview %+v, apply %+v", data.preview, data.applied)
 	}
 	if !data.exported.OmitUnavailable || len(data.exported.RecordIDs) != 1 || data.exported.RecordIDs[0] != "issue" {

@@ -2,13 +2,18 @@ package server_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
@@ -18,6 +23,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
+	api "github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/attachmentfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
@@ -218,8 +224,19 @@ func TestAttachmentClaimAtomicityOnPostgres(t *testing.T) {
 	}
 }
 
+type attachmentReadStep struct{}
+
+func (attachmentReadStep) TraceQueryStart(ctx context.Context, _ *pgx.Conn, query pgx.TraceQueryStartData) context.Context {
+	if write, ok := ctx.Value(attachmentReadStep{}).(func()); ok && strings.Contains(query.SQL, "FROM record_file_bindings b") {
+		write()
+	}
+	return ctx
+}
+
+func (attachmentReadStep) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
 func TestAttachmentAccessOnPostgres(t *testing.T) {
-	db := pgfixture.Open(t, t.Context())
+	db := pgfixture.OpenWithTracer(t, t.Context(), attachmentReadStep{})
 	var clockOffset atomic.Int64
 	now := func() time.Time { return time.Now().Add(time.Duration(clockOffset.Load())) }
 	store := attachmentfixture.Open(t, now)
@@ -250,6 +267,35 @@ func TestAttachmentAccessOnPostgres(t *testing.T) {
 	assertAttachmentTestMissing(t, repo, editor, project.ID, item.ID, internal.ID)
 	projected, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID)
 	must(t, err)
+	if len(projected.Attachments) != 2 || slices.ContainsFunc(projected.Attachments, func(a workitemmodel.RecordAttachment) bool {
+		return a.ID == internal.ID || a.FieldID == restrictedAttachmentField
+	}) {
+		t.Fatalf("restricted attachment metadata: %+v", projected.Attachments)
+	}
+	get := func(who testworld.Actor) []workitemmodel.RecordAttachment {
+		t.Helper()
+		resp := httptest.NewRecorder()
+		memberTestHandler(t, repo, who, api.Config{}).ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/open/v1/projects/"+project.ID+"/records/"+item.ID, nil))
+		var reply struct {
+			Attachments []workitemmodel.RecordAttachment `json:"attachments"`
+			Values      map[string][]string              `json:"values"`
+		}
+		if resp.Code != http.StatusOK || json.Unmarshal(resp.Body.Bytes(), &reply) != nil || reply.Attachments == nil {
+			t.Fatalf("getRecord: %d %s", resp.Code, resp.Body)
+		}
+		for _, file := range reply.Attachments {
+			if !slices.Contains(reply.Values[file.FieldID], file.ID) || file.ContentType == "" || file.UploadedAt.IsZero() || file.SizeBytes <= 0 {
+				t.Fatalf("invalid attachment: %+v", file)
+			}
+		}
+		if who.MemberID == editor.MemberID && bytes.Contains(resp.Body.Bytes(), []byte(internal.ID)) {
+			t.Fatal("getRecord revealed a hidden file")
+		}
+		return reply.Attachments
+	}
+	if len(get(editor)) != 2 || len(get(reviewer)) != 3 {
+		t.Fatal("attachment visibility differs from field visibility")
+	}
 	if projected.Values[restrictedAttachmentField] != nil {
 		t.Fatalf("nonparticipant received attachment field metadata: %+v", projected.Values)
 	}
@@ -257,13 +303,32 @@ func TestAttachmentAccessOnPostgres(t *testing.T) {
 		Values: map[string]json.RawMessage{restrictedAttachmentField: attachmentFieldValue(t, internal.ID)},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
-	saved, err := repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemtx.UpdateRecordTxInput{Revision: item.Revision,
-		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, public.ID), optionalAttachmentField: attachmentFieldValue(t)},
+	// Commit a detach on another connection between reading the values and
+	// projecting the metadata. The in-flight response must still include both.
+	var saved workitemmodel.Record
+	var writeErr error
+	writes := 0
+	interleaved := context.WithValue(ctx, attachmentReadStep{}, func() {
+		writes++
+		saved, writeErr = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemtx.UpdateRecordTxInput{Revision: item.Revision,
+			Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, public.ID), optionalAttachmentField: attachmentFieldValue(t)},
+		})
 	})
+	during, err := repo.WorkItems.Record(interleaved, workItemActorForAPITest(t, editor), project.ID, item.ID)
 	must(t, err)
+	must(t, writeErr)
+	assertAttachmentIDs(t, during, optionalAttachmentField, side.ID)
+	if writes != 1 || !slices.ContainsFunc(during.Attachments, func(file workitemmodel.RecordAttachment) bool {
+		return file.ID == side.ID && file.FieldID == optionalAttachmentField
+	}) {
+		t.Fatalf("inconsistent getRecord snapshot with %d binding reads: %+v", writes, during.Attachments)
+	}
 	assertAttachmentIDs(t, saved, requiredAttachmentField, public.ID)
 	assertAttachmentTestDownload(t, repo, editor, project.ID, item.ID, public, publicBody)
 	assertAttachmentTestMissing(t, repo, admin, project.ID, item.ID, side.ID)
+	if files := get(editor); len(files) != 1 || files[0].ID != public.ID || files[0].FileName != "普通附件.txt" {
+		t.Fatalf("detached file returned: %+v", files)
+	}
 	side = uploadAPITestAttachment(t, db, store, repo, editor, project.ID, "替换的补充附件.txt", sideBody)
 	item, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemtx.UpdateRecordTxInput{Revision: saved.Revision,
 		Values: map[string]json.RawMessage{optionalAttachmentField: attachmentFieldValue(t, side.ID)},
@@ -278,6 +343,9 @@ func TestAttachmentAccessOnPostgres(t *testing.T) {
 	must(t, err)
 	assertAttachmentTestMissing(t, repo, admin, project.ID, item.ID, public.ID)
 	assertAttachmentTestMissing(t, repo, reviewer, project.ID, item.ID, internal.ID)
+	if len(get(editor)) != 2 || len(get(reviewer)) != 3 {
+		t.Fatal("archived attachment metadata lost")
+	}
 	item, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), false)
 	must(t, err)
 	assertAttachmentTestDownload(t, repo, editor, project.ID, item.ID, public, publicBody)

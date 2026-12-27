@@ -11,7 +11,6 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
 
 type sprintConfigCtxKey struct{}
@@ -388,6 +387,17 @@ func closeActiveSprintScopeItemTx(ctx context.Context, tx *sql.Tx, tenantID, pro
 	return err
 }
 
+// A clock survives removal so unlinking and then restoring the same sprint
+// invalidates earlier confirmations. Separate clocks keep hidden sprints out
+// of the caller's revision. Both link commands and batches use this writer.
+func advanceSprintClocks(ctx context.Context, tx *sql.Tx, tenantID, projectID string, items, sprints []string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO record_sprint_clocks AS previous (tenant_id,project_id,record_id,sprint_id,generation)
+		SELECT $1,$2,item,sprint,1 FROM unnest($3::uuid[],$4::uuid[]) AS pair(item,sprint) ORDER BY item,sprint
+		ON CONFLICT (tenant_id,project_id,record_id,sprint_id) DO UPDATE SET generation=previous.generation+1`,
+		tenantID, projectID, items, sprints)
+	return err
+}
+
 // syncSprintScopeOnLinkChangeTx tracks items entering or leaving an active sprint
 // through any link creation, deletion, replacement, type change, or move.
 func syncSprintScopeOnLinkChangeTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, link workitembiz.Link, added bool) error {
@@ -402,6 +412,9 @@ func syncSprintScopeOnLinkChangeTx(ctx context.Context, tx *sql.Tx, tenantID, pr
 	sprintID, itemID := link.TargetID, link.SourceID
 	if rel.SprintIsSource {
 		sprintID, itemID = link.SourceID, link.TargetID
+	}
+	if err := advanceSprintClocks(ctx, tx, tenantID, projectID, []string{itemID}, []string{sprintID}); err != nil {
+		return err
 	}
 	if added {
 		return addActiveSprintScopeItemTx(ctx, tx, tenantID, projectID, sprintID, itemID, true)
@@ -504,41 +517,4 @@ func syncSprintScopeOnTerminationTx(ctx context.Context, tx *sql.Tx, tenantID, p
 		return syncSprintScopeOnItemLifecycleTx(ctx, tx, tenantID, projectID, recordID, typeID, true)
 	}
 	return nil
-}
-
-func loadRecordSprintIDTx(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, typeID, recordID string, admin bool) (string, error) {
-	cfg, err := loadCurrentSprintProjectConfigTx(ctx, tx, actor.TenantID(), projectID)
-	if err != nil || cfg.Empty() {
-		return "", err
-	}
-	rel, ok := cfg.ItemRelation(typeID)
-	if !ok {
-		return "", nil
-	}
-	memberID := actor.MemberID()
-	if actor.IsApplication() {
-		memberID = ""
-	}
-	var sprintID string
-	if rel.SprintIsSource {
-		err = tx.QueryRowContext(ctx, `SELECT sprint.id::text
-			FROM record_links link
-			JOIN records sprint ON (sprint.tenant_id, sprint.project_id, sprint.id) = (link.tenant_id, link.project_id, link.source_id)
-			WHERE (link.tenant_id, link.project_id, link.target_id) = ($1, $2, $3::uuid)
-			  AND link.relation_id COLLATE "C" = $4 COLLATE "C"
-			  AND `+authzsql.RowVisible(authzsql.Table("sprint"), authzsql.Param(5), authzsql.Param(6), authzsql.Active)+`
-			LIMIT 1`, actor.TenantID(), projectID, recordID, rel.ID, memberID, admin).Scan(&sprintID)
-	} else {
-		err = tx.QueryRowContext(ctx, `SELECT sprint.id::text
-			FROM record_links link
-			JOIN records sprint ON (sprint.tenant_id, sprint.project_id, sprint.id) = (link.tenant_id, link.project_id, link.target_id)
-			WHERE (link.tenant_id, link.project_id, link.source_id) = ($1, $2, $3::uuid)
-			  AND link.relation_id COLLATE "C" = $4 COLLATE "C"
-			  AND `+authzsql.RowVisible(authzsql.Table("sprint"), authzsql.Param(5), authzsql.Param(6), authzsql.Active)+`
-			LIMIT 1`, actor.TenantID(), projectID, recordID, rel.ID, memberID, admin).Scan(&sprintID)
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return sprintID, err
 }

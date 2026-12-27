@@ -1458,7 +1458,7 @@ func TestFieldOptionsCascadingFiltersAndWritingPathsOnPostgres(t *testing.T) {
 	batchDisabled, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, adminWI, project.ID, workitemmodel.RecordBatchUpdateInput{
 		ExpectedConfigRevision: cfgV2.Revision,
 		Items:                  []workitemmodel.RecordBatchUpdateItem{{ID: recA.ID, Revision: currentWorkItemRevision(t, world, admin, project.ID, recA.ID)}},
-		Values:                 map[string]json.RawMessage{"category": json.RawMessage(`"leaf_b"`)},
+		Values:                 map[string]workitemmodel.RecordBatchFieldChange{"category": {Set: json.RawMessage(`"leaf_b"`)}},
 	})
 	must(t, err)
 	if batchDisabled.CanApply || len(batchDisabled.Items) != 1 || batchDisabled.Items[0].Allowed || batchDisabled.Items[0].Code != "field_option_disabled" {
@@ -1467,7 +1467,7 @@ func TestFieldOptionsCascadingFiltersAndWritingPathsOnPostgres(t *testing.T) {
 	batchParent, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, adminWI, project.ID, workitemmodel.RecordBatchUpdateInput{
 		ExpectedConfigRevision: cfgV2.Revision,
 		Items:                  []workitemmodel.RecordBatchUpdateItem{{ID: recA.ID, Revision: currentWorkItemRevision(t, world, admin, project.ID, recA.ID)}},
-		Values:                 map[string]json.RawMessage{"category": json.RawMessage(`"root"`)},
+		Values:                 map[string]workitemmodel.RecordBatchFieldChange{"category": {Set: json.RawMessage(`"root"`)}},
 	})
 	must(t, err)
 	if batchParent.CanApply || len(batchParent.Items) != 1 || batchParent.Items[0].Allowed || batchParent.Items[0].Code != "field_option_has_children" {

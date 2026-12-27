@@ -191,7 +191,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	must(t, err)
 	batch, err := repo.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, admin), project.ID, workitemfixture.RecordBatchUpdateInput{
 		ExpectedConfigRevision: currentConfig.Revision, Items: []workitemmodel.RecordBatchUpdateItem{{ID: item.ID, Revision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID)}},
-		Values: map[string]json.RawMessage{"subtotal": json.RawMessage(`"10"`)},
+		Values: map[string]workitemmodel.RecordBatchFieldChange{"subtotal": {Set: json.RawMessage(`"10"`)}},
 	})
 	must(t, err)
 	if batch.CanApply || len(batch.Items) != 1 || batch.Items[0].Code != "formula_field_read_only" {

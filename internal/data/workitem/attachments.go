@@ -43,7 +43,7 @@ func (attachmentClaimWriter) ClaimRecordAttachments(ctx context.Context, tx *sql
 // ClaimRecordAttachmentsTx replaces one field in the caller's record transaction.
 func ClaimRecordAttachmentsTx(ctx context.Context, tx *sql.Tx, input workitemmodel.AttachmentClaimInput) error {
 	return replaceRecordAttachments(ctx, tx, input.TenantID, input.ProjectID, input.RecordID,
-		input.MemberID, input.InstallationID, map[string][]string{input.FieldID: input.AttachmentIDs})
+		input.MemberID, input.InstallationID, map[string][]string{input.FieldID: input.AttachmentIDs}, nil)
 }
 
 func parseAttachmentFieldMap(fields map[string][]string) (map[string]string, error) {
@@ -93,31 +93,57 @@ func claimRecordAttachmentBinding(ctx context.Context, tx *sql.Tx, tenant, proje
 // The work-item writer owns the record lock. Serialize with file GC and other
 // claims on the project quota, then visit additions and removals in file order.
 // A retained binding belongs to the field, regardless of who is editing it.
-func replaceRecordAttachments(ctx context.Context, tx *sql.Tx, tenant, project, record, member, installation string, fields map[string][]string) error {
+type recordAttachmentBindings struct {
+	grant    int64
+	byRecord map[string]map[string]string
+}
+
+// Read only the exact record/field pairs being replaced, under one quota
+// lock. All claims still pass through the file store's ownership checks.
+func loadRecordAttachmentBindings(ctx context.Context, tx *sql.Tx, tenant, project, installation string, records, fields []string) (*recordAttachmentBindings, error) {
+	grant, err := fileGrantID(ctx, tx, tenant, project, installation)
+	if err != nil {
+		return nil, err
+	}
+	if err := files.LockQuotaTx(ctx, tx, tenant, project); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT b.record_id,b.file_id,b.field_id FROM record_file_bindings b
+		JOIN unnest($3::uuid[],$4::text[]) AS edited(record_id,field_id) USING(record_id,field_id)
+		WHERE (b.tenant_id,b.project_id)=($1,$2)`, tenant, project, records, fields)
+	b := &recordAttachmentBindings{grant: grant, byRecord: make(map[string]map[string]string)}
+	_, err = scanRows(rows, err, func(row scanner) (struct{}, error) {
+		var record, id, field string
+		if err := row.Scan(&record, &id, &field); err != nil {
+			return struct{}{}, err
+		}
+		if b.byRecord[record] == nil {
+			b.byRecord[record] = make(map[string]string)
+		}
+		b.byRecord[record][id] = field
+		return struct{}{}, nil
+	})
+	return b, err
+}
+
+func replaceRecordAttachments(ctx context.Context, tx *sql.Tx, tenant, project, record, member, installation string, fields map[string][]string, b *recordAttachmentBindings) error {
 	next, err := parseAttachmentFieldMap(fields)
 	if err != nil {
 		return err
 	}
-	grant, err := fileGrantID(ctx, tx, tenant, project, installation)
-	if err != nil {
-		return err
-	}
-	if err := files.LockQuotaTx(ctx, tx, tenant, project); err != nil {
-		return err
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT file_id, field_id FROM record_file_bindings
-		WHERE (tenant_id,project_id,record_id)=($1,$2,$3) AND field_id=ANY($4::text[])`,
-		tenant, project, record, slices.Collect(maps.Keys(fields)))
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	previous := make(map[string]string)
-	for rows.Next() {
-		var id, field string
-		if err := rows.Scan(&id, &field); err != nil {
+	if b == nil {
+		var records, ids []string
+		for field := range fields {
+			records = append(records, record)
+			ids = append(ids, field)
+		}
+		b, err = loadRecordAttachmentBindings(ctx, tx, tenant, project, installation, records, ids)
+		if err != nil {
 			return err
 		}
+	}
+	previous := make(map[string]string)
+	for id, field := range b.byRecord[record] {
 		if requested, kept := next[id]; kept {
 			if requested != field {
 				return invalidAttachmentReference()
@@ -126,9 +152,6 @@ func replaceRecordAttachments(ctx context.Context, tx *sql.Tx, tenant, project, 
 		} else {
 			previous[id] = field
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	ids := slices.AppendSeq(slices.Collect(maps.Keys(previous)), maps.Keys(next))
 	slices.Sort(ids)
@@ -139,7 +162,7 @@ func replaceRecordAttachments(ctx context.Context, tx *sql.Tx, tenant, project, 
 			}
 			continue
 		}
-		if err := claimRecordAttachmentBinding(ctx, tx, tenant, project, record, member, installation, grant, next[id], id); err != nil {
+		if err := claimRecordAttachmentBinding(ctx, tx, tenant, project, record, member, installation, b.grant, next[id], id); err != nil {
 			return err
 		}
 	}

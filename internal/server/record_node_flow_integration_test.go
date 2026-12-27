@@ -69,6 +69,7 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, actor), "节点流验证空间")
 	must(t, err)
 	configuration := projectfixture.NodeFlowDefinition()
+	configuration.Workflows[0].NodeFlow.Nodes[4].CompletionTips = "核对交付清单"
 	configuration.Types = append(configuration.Types, configmodel.ProjectWorkItemType{ID: "step", Key: "step", Name: "交付任务", IsTask: true,
 		RoleIDs: []string{"lead"}, WorkflowIDs: []string{"step-flow"}, DefaultWorkflowID: "step-flow"})
 	configuration.Workflows = append(configuration.Workflows, configmodel.ProjectWorkflow{ID: "step-flow", Key: "step-flow", Name: "任务确认",
@@ -112,6 +113,13 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 		must(t, err)
 		var got []string
 		for _, target := range result.Items[0].NodeTargets {
+			wantTip := ""
+			if target.Node.ID == "ship" && target.Action == "confirm" {
+				wantTip = "核对交付清单"
+			}
+			if target.CompletionTips != wantTip {
+				t.Fatalf("unexpected tip for %+v", target)
+			}
 			line := target.Action + " " + target.Node.ID
 			if target.ReturnTo != nil {
 				line += " to " + target.ReturnTo.ID

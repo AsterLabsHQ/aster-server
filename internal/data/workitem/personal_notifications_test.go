@@ -137,7 +137,7 @@ func TestPersonalNotificationsAssignedNodeMergeDedupAndPreferencesOnPostgres(t *
 	batchInput := workitemmodel.RecordBatchUpdateInput{
 		ExpectedConfigRevision: 1,
 		Items:                  []workitemmodel.RecordBatchUpdateItem{{ID: item.ID, Revision: current.WorkItemRevision}},
-		AssigneeIDs:            []string{alice.MemberID(), bob.MemberID()},
+		AssigneeIDs:            &workitemmodel.RecordBatchAssigneeChange{Set: []string{alice.MemberID(), bob.MemberID()}},
 	}
 	preview, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, wiActor(owner), project.ID, batchInput)
 	personalMust(t, err)

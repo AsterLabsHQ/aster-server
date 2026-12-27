@@ -395,7 +395,7 @@ func (action recordActionAccess) allows(ctx context.Context, access recordAccess
 
 func (action recordActionAccess) allowsAction(ctx context.Context, access recordAccess, record workitembiz.Record, rule *configmodel.WorkItemActionRule, lockGroups, viewerGroups bool) (bool, error) {
 	return action.allowsActionWithGroups(access, record, rule, viewerGroups, func(groups []string) (bool, error) {
-		if access.checking != nil && access.checking.importMembers != nil && !access.writing && !lockGroups {
+		if access.checking != nil && (access.checking.edits != nil || access.checking.importMembers != nil && !access.writing && !lockGroups) {
 			return access.matchesGroups(ctx, groups, false)
 		}
 		return matchesPermissionGroup(ctx, access.tx, access.actor, access.projectID, "", groups, lockGroups)

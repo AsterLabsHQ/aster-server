@@ -132,9 +132,13 @@ func respondRecordBatch[T any](h *Handler, ctx kratoshttp.Context, actor workite
 func (h *Handler) validateRecordBatchJSON(raw []byte) error {
 	return h.hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		switch name {
-		case "action", "expectedConfigRevision", "assigneeIds", "status":
+		case "action", "expectedConfigRevision", "sprintId", "status":
 			return nil
-		case "values", "transitionValues":
+		case "values":
+			return h.validateBatchFields(value)
+		case "assigneeIds":
+			return h.hooks.ValidateObjectProperties(value, "set", "add", "remove")
+		case "transitionValues":
 			return h.hooks.ValidateFieldAssignmentsJSON(value)
 		case "schedule":
 			return h.hooks.ValidateObjectProperties(value, "startDate", "dueDate", "estimateMinutes")
@@ -151,5 +155,5 @@ func (h *Handler) validateRecordBatchJSON(raw []byte) error {
 			return nil
 		}
 		return errors.New("unknown record batch property")
-	})
+	}, "sprintId")
 }

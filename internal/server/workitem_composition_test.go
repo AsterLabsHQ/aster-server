@@ -1147,7 +1147,7 @@ func TestRecordBatchBelongsToItsMemberOnPostgres(t *testing.T) {
 		"repeated item":      {Action: workitembiz.RecordBatchArchive, Items: []workitemmodel.WorkItemBatchItem{items[0], items[0]}},
 		"changes to archive": {Action: workitembiz.RecordBatchArchive, Items: items, RecordBatchChanges: input.RecordBatchChanges},
 		"no status":          {Action: workitembiz.RecordBatchTransition, Items: items},
-		"update with status": {Action: workitembiz.RecordBatchUpdate, Items: items, RecordBatchChanges: workitembiz.RecordBatchChanges{AssigneeIDs: []string{}, Status: "done"}},
+		"update with status": {Action: workitembiz.RecordBatchUpdate, Items: items, RecordBatchChanges: workitembiz.RecordBatchChanges{AssigneeIDs: &workitemmodel.RecordBatchAssigneeChange{Set: []string{}}, Status: "done"}},
 	} {
 		if _, err := w.create(t, w.editor, wrong); err == nil {
 			t.Errorf("%s was accepted", name)

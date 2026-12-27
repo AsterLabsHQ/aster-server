@@ -114,7 +114,14 @@ func (h *Handler) Record(ctx kratoshttp.Context, actor workitembiz.Actor) error 
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
-	return ctx.JSON(http.StatusOK, workitembiz.WorkItemSnapshot{Record: result, Revision: result.WorkItemRevision})
+	files := result.Attachments
+	if files == nil {
+		files = []workitembiz.RecordAttachment{}
+	}
+	return ctx.JSON(http.StatusOK, struct {
+		workitembiz.WorkItemSnapshot
+		Attachments []workitembiz.RecordAttachment `json:"attachments"`
+	}{workitembiz.WorkItemSnapshot{Record: result, Revision: result.WorkItemRevision}, files})
 }
 
 // ProjectRecordSchema handles GET /open/v1/projects/{projectId}/record-schema.

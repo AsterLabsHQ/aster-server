@@ -10,6 +10,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	"github.com/AsterLabsHQ/aster-server/internal/data/jobs"
 	"github.com/AsterLabsHQ/aster-server/pkg/jobrunner"
 )
@@ -58,16 +59,16 @@ func normalizeRecordBatch(actor workitembiz.Actor, projectID string, input worki
 		}
 		seen[item.ID] = true
 	}
-	updates := len(input.Values) != 0 || input.AssigneeIDs != nil || input.Schedule != nil
-	moves := input.Status != "" || len(input.TransitionValues) != 0
+	updates := input.Values != nil || input.AssigneeIDs != nil || input.Schedule != nil || input.SprintID.Changed()
+	moves := input.Status != "" || input.TransitionValues != nil
 	switch input.Action {
 	case workitembiz.RecordBatchUpdate:
 		if !updates || moves {
-			return invalidRecordBatch("批量修改须提供字段、负责人或排期，且不能指定状态")
+			return invalidRecordBatch("批量修改须提供字段、负责人、迭代或排期，且不能指定状态")
 		}
 	case workitembiz.RecordBatchTransition:
 		if updates || input.Status == "" {
-			return invalidRecordBatch("批量流转须指定目标状态，且不能同时修改字段、负责人或排期")
+			return invalidRecordBatch("批量流转须指定目标状态，且不能同时修改字段、负责人、迭代或排期")
 		}
 	case workitembiz.RecordBatchArchive, workitembiz.RecordBatchDelete:
 		if updates || moves {
@@ -78,7 +79,10 @@ func normalizeRecordBatch(actor workitembiz.Actor, projectID string, input worki
 		return invalidRecordBatch("请选择有效的批量操作")
 	}
 	_, err := prepareRecordBatchGroup(actor, projectID, input.ExpectedConfigRevision, input.Action, input.RecordBatchChanges, input.Items[:1])
-	return err
+	if err != nil {
+		return invalidRecordBatch("批量操作的变更无效")
+	}
+	return nil
 }
 
 // prepareRecordBatchGroup turns a group into the command of the direct batch
@@ -93,7 +97,7 @@ func prepareRecordBatchGroup(actor workitembiz.Actor, projectID string, revision
 		return prepareRecordBatchTransition(actor, projectID, input)
 	}
 	input := workitembiz.RecordBatchUpdateInput{ExpectedConfigRevision: revision,
-		Values: changes.Values, AssigneeIDs: changes.AssigneeIDs, Schedule: changes.Schedule}
+		Values: changes.Values, AssigneeIDs: changes.AssigneeIDs, Schedule: changes.Schedule, SprintID: changes.SprintID}
 	for _, item := range items {
 		input.Items = append(input.Items, workitembiz.RecordBatchUpdateItem{ID: item.ID, Revision: item.Revision})
 	}
@@ -603,16 +607,14 @@ func (s *Service) changeRecordBatchGroup(ctx context.Context, job *recordBatchJo
 			return err
 		}
 		access.projectDefinitions = make(recordProjectDefinitions)
-		checking, err := access.forBatchCheck(ctx, plan.recordIDs())
+		access, err = s.checkBatch(ctx, access, plan)
 		if err != nil {
 			return err
 		}
-		attachmentClaims := plan.newAttachmentClaims()
 		var rejections []workitembiz.RecordBatchRejection
 		accepted := make([]recordBatchUpdateEntry, 0, len(plan.items))
 		for _, row := range plan.items {
-			_, err := s.checkRecordBatchRow(ctx, checking, revision, row, attachmentClaims)
-			code, message, err := rejectionReason(err)
+			code, message, err := rejectionReason(row.rejected)
 			if err != nil {
 				return err
 			}
@@ -624,6 +626,13 @@ func (s *Service) changeRecordBatchGroup(ctx context.Context, job *recordBatchJo
 		}
 		plan.items = accepted
 		if _, err := s.writeRecordBatchRows(ctx, access, plan); err != nil {
+			return recordBatchItemError{err}
+		}
+		lifecycle := authzsql.Active
+		if plan.operation == recordBatchTransitionOperation {
+			lifecycle = authzsql.NotDeleted
+		}
+		if _, err := access.workItemBatchRevisions(ctx, plan.recordIDs(), lifecycle); err != nil {
 			return recordBatchItemError{err}
 		}
 		return settle(tx, rejections)

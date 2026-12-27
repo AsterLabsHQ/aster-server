@@ -89,7 +89,7 @@ func TestRecordFormConditionsOnPostgres(t *testing.T) {
 	preview, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, actor, project.ID, workitemmodel.RecordBatchUpdateInput{
 		ExpectedConfigRevision: config.Revision,
 		Items:                  []workitemmodel.RecordBatchUpdateItem{{ID: item.ID, Revision: item.WorkItemRevision}},
-		Values:                 map[string]json.RawMessage{"locked": locked, "evidence": changed},
+		Values:                 map[string]workitemmodel.RecordBatchFieldChange{"locked": {Set: locked}, "evidence": {Set: changed}},
 	})
 	mustWI(t, err)
 	if preview.CanApply || len(preview.Items) != 1 || preview.Items[0].Code != "form_field_read_only" ||
@@ -123,7 +123,7 @@ func TestRecordFormConditionsOnPostgres(t *testing.T) {
 		ExpectedConfigRevision: config.Revision,
 		Items: []workitemmodel.RecordBatchUpdateItem{{
 			ID: item.ID, Revision: item.WorkItemRevision, Title: &emptyTitle,
-			Values: map[string]json.RawMessage{"priority": normal, "locked": locked, "evidence": changed},
+			Values: map[string]workitemmodel.RecordBatchFieldChange{"priority": {Set: normal}, "locked": {Set: locked}, "evidence": {Set: changed}},
 		}},
 	})
 	mustWI(t, err)

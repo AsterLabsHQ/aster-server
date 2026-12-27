@@ -71,7 +71,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		Statuses: []configmodel.WorkflowStatus{{ID: "queued", Name: "排队", Category: "todo"},
 			{ID: "active", Name: "处理中", Category: "in_progress"}, {ID: "done", Name: "完成", Category: "done"}},
 		NodeFlow: &configmodel.ProjectNodeFlow{StartNodeID: "check", InProgressStatusID: "active", CompletedStatusID: "done",
-			Nodes: []configmodel.ProjectWorkflowNode{{ID: "check", Name: "检查", Completion: "any", RoleIDs: []string{"qa"}}}},
+			Nodes: []configmodel.ProjectWorkflowNode{{ID: "check", Name: "检查", Completion: "any", CompletionTips: "核对交付物", RoleIDs: []string{"qa"}}}},
 	})
 	publish := func() configmodel.ProjectConfig {
 		t.Helper()
@@ -249,7 +249,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	if check := reachable[node.ID].NodeTargets; len(check) != 1 || !check[0].Allowed || check[0].Node.ID != "check" || check[0].Status != "done" {
+	if check := reachable[node.ID].NodeTargets; len(check) != 1 || !check[0].Allowed || check[0].Node.ID != "check" || check[0].CompletionTips != "核对交付物" || check[0].Status != "done" {
 		t.Fatalf("node targets = %+v", check)
 	}
 	capabilities := func(actor testworld.Actor, ids ...string) string {
@@ -295,6 +295,8 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 
 	input := workitembiz.RecordBatchTransitionInput{ExpectedConfigRevision: config.Revision,
 		Items: []workitemdata.RecordBatchTransitionItem{item(fresh, target, privateNew), item(old, target, privateOld)}}
+	input.Items[1].Values = map[string]json.RawMessage{"priority": json.RawMessage(`"normal"`)}
+	input.Items[1].AssigneeIDs = []string{editor.MemberID, other.MemberID}
 	const key = "finish-verified-batch"
 	assertHTTPError(viewerServer, "preview", input, "", http.StatusForbidden, "project_read_only")
 	confirmation := preview(input, true)
@@ -325,6 +327,25 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	// A different actor cannot reuse the confirmation, even when the same rows are visible.
 	assertHTTPError(ownerServer, "apply", input, key, http.StatusConflict, "invalid_record_batch_preview")
+	for _, mutate := range []func(*workitemdata.RecordBatchTransitionItem){
+		func(row *workitemdata.RecordBatchTransitionItem) { row.Values = nil },
+		func(row *workitemdata.RecordBatchTransitionItem) { row.AssigneeIDs = nil },
+		func(row *workitemdata.RecordBatchTransitionItem) { row.AssigneeIDs = []string{} },
+	} {
+		changed := input
+		changed.Items = slices.Clone(input.Items)
+		mutate(&changed.Items[1])
+		assertHTTPError(editorServer, "apply", changed, key, http.StatusConflict, "invalid_record_batch_preview")
+	}
+	deniedEdit := input
+	deniedEdit.PreviewHash = ""
+	deniedEdit.Items = slices.Clone(input.Items[1:])
+	deniedEdit.Items[0].Values = map[string]json.RawMessage{privateField: json.RawMessage("null")}
+	if result := preview(deniedEdit, false); result.Items[0].Code != "field_write_forbidden" {
+		t.Fatalf("hidden edit: %+v", result)
+	}
+	deniedEdit.Items[0].Values = map[string]json.RawMessage{"evidence": json.RawMessage("null")}
+	assertHTTPError(editorServer, "preview", deniedEdit, "", http.StatusBadRequest, "duplicate_transition_field")
 	changedAnswer := input
 	changedAnswer.Items = slices.Clone(input.Items)
 	changedAnswer.Items[0] = item(fresh, target, "different valid answer")
@@ -361,7 +382,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	for _, original := range []workitemmodel.Record{old, fresh} {
 		row, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, original.ID)
 		must(t, err)
-		if row.Revision != original.Revision || row.Status != original.Status || row.ArchivedAt != nil || row.Values["evidence"] != nil {
+		if row.Revision != original.Revision || row.Status != original.Status || row.ArchivedAt != nil || row.Values["evidence"] != nil || string(row.Values["priority"]) != `"urgent"` || !slices.Equal(row.AssigneeIDs, original.AssigneeIDs) {
 			t.Fatalf("batch left a partial transition after later write failed: %+v", row)
 		}
 	}
@@ -375,6 +396,9 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	must(t, err)
 	current, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, fresh.ID)
 	must(t, err)
+	if string(oldCurrent.Values["priority"]) != `"normal"` || !slices.Equal(oldCurrent.AssigneeIDs, []string{editor.MemberID, other.MemberID}) {
+		t.Fatalf("combined edit lost: %+v", oldCurrent)
+	}
 	if oldCurrent.ArchivedAt != nil || current.ArchivedAt != nil ||
 		oldCurrent.Revision != old.Revision+1 || current.Revision != fresh.Revision+1 {
 		t.Fatalf("ordinary batch transitions did not revise both active items: old=%+v current=%+v", oldCurrent, current)
@@ -411,5 +435,14 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	send(editorServer, "apply", input, key, http.StatusOK, &replay)
 	if !reflect.DeepEqual(replay, receipt) || counts() != after || after[2] != beforeFailure[2]+1 {
 		t.Fatalf("retry emitted extra events or did not return the original receipt: receipt=%+v replay=%+v", receipt, replay)
+	}
+	definition.Types[0].ActionPolicy.Update = &configmodel.WorkItemActionRule{Creator: true}
+	config = publish()
+	assertHTTPError(editorServer, "apply", input, key, http.StatusForbidden, "record_action_forbidden")
+	check := workitembiz.RecordBatchTransitionInput{ExpectedConfigRevision: config.Revision, Items: []workitemdata.RecordBatchTransitionItem{item(missingValue, target, "answer")}}
+	preview(check, true)
+	check.Items[0].AssigneeIDs = []string{}
+	if got := preview(check, false); got.Items[0].Code != "record_action_forbidden" {
+		t.Fatalf("transition without Update: %+v", got)
 	}
 }

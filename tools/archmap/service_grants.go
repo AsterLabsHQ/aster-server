@@ -327,7 +327,7 @@ func sharedGrants() map[string]string {
     record_plan_baselines record_plan_draft_cells record_plan_drafts
     record_plan_generated_deliverables record_plan_pending_date_rules
     record_plan_schedule_applications record_plan_template_date_rules record_presets
-    record_related_view_settings record_review_issues record_role_assignments records
+    record_related_view_settings record_review_issues record_role_assignments record_sprint_clocks records
     relation_defs search_documents search_recent_items sign_in_tickets sign_in_transactions
     space_access_policies space_access_policy_approvers space_access_request_recipients
     space_access_requests space_business_line_directories

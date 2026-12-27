@@ -482,7 +482,7 @@ func (access recordAccess) requireRecordVisibility(ctx context.Context, recordID
 	lifecycle := recordReadLifecycle(activeOnly)
 	// A prior row can change a related audience, so recheck restricted types.
 	projectVisible := access.checking != nil && access.checking.importMembers != nil && access.checking.actions[recordID].projectVisible
-	if access.writing && !access.admin && !access.actor.IsApplication() && !projectVisible {
+	if access.writing && !access.admin && !access.actor.IsApplication() && !projectVisible && (access.checking == nil || access.checking.edits == nil) {
 		return access.requireWritableRecordVisibility(ctx, recordID, lifecycle)
 	}
 	if access.checking != nil {
@@ -634,7 +634,7 @@ func (access recordAccess) matchesGroups(ctx context.Context, groups []string, l
 	if len(groups) == 0 || access.memberID() == "" {
 		return false, nil
 	}
-	if lock {
+	if lock && (access.checking == nil || access.checking.edits == nil) {
 		return matchesPermissionGroup(ctx, access.tx, access.actor, access.projectID, "", groups, true)
 	}
 	if access.groupAccess == nil {
@@ -1008,6 +1008,7 @@ type workItemRevisionTarget struct {
 }
 
 type workItemRevisionFacts struct {
+	sprint              json.RawMessage
 	projectID, recordID string
 	headerGeneration    int64
 	fields              json.RawMessage
@@ -1025,8 +1026,10 @@ func (facts workItemRevisionFacts) revision(actor workitembiz.Actor, projectID s
 		HeaderGeneration                                                       int64
 		AssigneeGeneration                                                     int64
 		Fields, Roles                                                          json.RawMessage
+		Sprint                                                                 json.RawMessage
 	}{
 		Domain:   "work-item-mutation-v1",
+		Sprint:   facts.sprint,
 		TenantID: actor.TenantID(), ProjectID: projectID, RecordID: facts.recordID,
 		MemberID: memberID, AppID: actor.ApplicationID(), InstallationID: actor.InstallationID(),
 		HeaderGeneration: facts.headerGeneration, Fields: facts.fields, AssigneeGeneration: facts.assigneeGeneration, Roles: facts.roles,
@@ -1066,7 +1069,8 @@ func loadWorkItemRevisionScope(ctx context.Context, tx *sql.Tx, actor workitembi
 			LEFT JOIN record_assignment_clocks role_clock ON (role_clock.tenant_id,role_clock.project_id,role_clock.record_id,role_clock.role_id)
 				=(r.tenant_id,r.project_id,r.id,role.item->>'id')
 			WHERE NOT (COALESCE(r.inactive_role_ids,'[]'::jsonb) ? (role.item->>'id'))
-		), '[]'::jsonb) ELSE '[]'::jsonb END
+		), '[]'::jsonb) ELSE '[]'::jsonb END,
+		`+authzsql.SprintRevision(authzsql.Table("r"), authzsql.Param(5), authzsql.Ref("target.admin"))+`
 		FROM unnest($2::text[],$3::uuid[],$4::boolean[]) AS target(project_id,id,admin)
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,target.project_id,target.id)
 		JOIN project_record_flows pinned ON (pinned.tenant_id,pinned.project_id,pinned.config_revision,pinned.type_id,pinned.flow_key)
@@ -1077,7 +1081,7 @@ func loadWorkItemRevisionScope(ctx context.Context, tx *sql.Tx, actor workitembi
 		actor.TenantID(), projects, ids, admins, member)
 	rows, err := scanRows(factRows, err, func(row scanner) (workItemRevisionFacts, error) {
 		var facts workItemRevisionFacts
-		err := row.Scan(&facts.projectID, &facts.recordID, &facts.headerGeneration, &facts.fields, &facts.assigneeGeneration, &facts.roles)
+		err := row.Scan(&facts.projectID, &facts.recordID, &facts.headerGeneration, &facts.fields, &facts.assigneeGeneration, &facts.roles, &facts.sprint)
 		return facts, err
 	})
 	if err != nil {

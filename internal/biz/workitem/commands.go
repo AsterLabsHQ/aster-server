@@ -14,6 +14,9 @@ type (
 	WorkItemBatchResult                 = workitemmodel.WorkItemBatchResult
 	RecordBatchUpdateInput              = workitemmodel.RecordBatchUpdateInput
 	RecordBatchUpdateItem               = workitemmodel.RecordBatchUpdateItem
+	RecordBatchFieldChange              = workitemmodel.RecordBatchFieldChange
+	RecordBatchAssigneeChange           = workitemmodel.RecordBatchAssigneeChange
+	RecordBatchSprint                   = workitemmodel.RecordBatchSprint
 	RecordBatchFieldError               = workitemmodel.RecordBatchFieldError
 	RecordBatchUpdatePreview            = workitemmodel.RecordBatchUpdatePreview
 	RecordBatchTransitionInput          = workitemmodel.RecordBatchTransitionInput

@@ -509,6 +509,14 @@ func checkUnavailableAttachmentSubmission(ctx context.Context, tx *sql.Tx, tenan
 		if err != nil || len(ids) == 0 {
 			return invalidAttachmentReference()
 		}
+		if input.edits != nil {
+			for _, id := range ids {
+				if input.edits.uploads[id] != record.ID+"\x00"+field.ID {
+					return invalidAttachmentReference()
+				}
+			}
+			continue
+		}
 		var claimed int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM record_file_bindings
 			WHERE (tenant_id, project_id, record_id, field_id) = ($1, $2, $3, $4) AND file_id = ANY($5::uuid[])`,
@@ -557,7 +565,12 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 		}
 		currentFields = projectTypeFields(definition, kind)
 		if len(input.Values) > 0 || hasDetailFieldConditions(definition, kind.ID) {
-			formID, err := readFullRecordDetailFormID(ctx, tx, tenantID, projectID, kind, memberID, before)
+			var formID string
+			if input.edits != nil {
+				formID = workitemmodel.SelectedDetailFormID(kind, memberID, before.RoleAssignments, input.edits.routing[before.ID])
+			} else {
+				formID, err = readFullRecordDetailFormID(ctx, tx, tenantID, projectID, kind, memberID, before)
+			}
 			if err != nil {
 				return nil, nil, err
 			}
@@ -616,9 +629,9 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 	if err != nil {
 		return nil, nil, err
 	}
-	if input.importMembers != nil {
+	if input.activeMembers != nil {
 		for id := range members {
-			if !input.importMembers[id] {
+			if !input.activeMembers[id] {
 				return nil, nil, invalid("invalid_member_reference", "人员字段新引用的人员必须是当前项目的有效成员")
 			}
 		}
@@ -645,7 +658,11 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 		return nil, nil, err
 	}
 	if input.Values != nil || !maps.EqualFunc(before.Values, values, jsonValuesEqual) {
-		if err := validateIncomingLinkFilters(ctx, tx, tenantID, projectID, before.ID, values, removedLinks); err != nil {
+		if input.edits != nil {
+			if err := input.edits.checkFilters(before.ID, values, removedLinks); err != nil {
+				return nil, nil, err
+			}
+		} else if err := validateIncomingLinkFilters(ctx, tx, tenantID, projectID, before.ID, values, removedLinks); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -832,18 +849,34 @@ func claimRecordAttachments(ctx context.Context, tx *sql.Tx, actor workitembiz.A
 func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string, record workitembiz.Record,
 	changedIDs []string, preview bool, batchClaims map[string]string,
 ) error {
+	return recordAttachmentChanges(ctx, tx, actor, projectID, record, changedIDs, preview, batchClaims, nil)
+}
+
+func recordAttachmentChanges(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string, record workitembiz.Record,
+	changedIDs []string, preview bool, batchClaims map[string]string, edits *batchEdits,
+) error {
 	if len(changedIDs) == 0 {
 		return nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM field_defs WHERE (tenant_id, project_id, type_id, kind) = ($1, $2, $3, $4)
+	var fields []string
+	var err error
+	if edits != nil {
+		for _, id := range changedIDs {
+			if edits.fields[record.TypeID][id].Kind == attachmentFieldKind {
+				fields = append(fields, id)
+			}
+		}
+	} else {
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM field_defs WHERE (tenant_id, project_id, type_id, kind) = ($1, $2, $3, $4)
 		AND id = ANY($5::text[]) ORDER BY id`, actor.TenantID(), projectID, record.TypeID, attachmentFieldKind, changedIDs)
-	fields, err := scanRows(rows, err, func(row scanner) (string, error) {
-		var id string
-		err := row.Scan(&id)
-		return id, err
-	})
-	if err != nil {
-		return err
+		fields, err = scanRows(rows, err, func(row scanner) (string, error) {
+			var id string
+			err := row.Scan(&id)
+			return id, err
+		})
+		if err != nil {
+			return err
+		}
 	}
 	if len(fields) == 0 {
 		return nil
@@ -880,7 +913,14 @@ func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor workite
 			if len(ids) == 0 {
 				continue
 			}
-			if _, err := previewRecordAttachments(ctx, tx, actor, projectID, record.ID, fieldID, ids); err != nil {
+			if edits != nil {
+				for _, id := range ids {
+					slot, ok := edits.uploads[id]
+					if !ok || slot != "" && slot != record.ID+"\x00"+fieldID {
+						return invalidAttachmentReference()
+					}
+				}
+			} else if _, err := previewRecordAttachments(ctx, tx, actor, projectID, record.ID, fieldID, ids); err != nil {
 				return err
 			}
 		} else {
@@ -888,7 +928,11 @@ func updateRecordAttachmentClaims(ctx context.Context, tx *sql.Tx, actor workite
 		}
 	}
 	if !preview {
-		if err := replaceRecordAttachments(ctx, tx, actor.TenantID(), projectID, record.ID, actor.MemberID(), actor.InstallationID(), claims); err != nil {
+		var bindings *recordAttachmentBindings
+		if edits != nil {
+			bindings = edits.bindings
+		}
+		if err := replaceRecordAttachments(ctx, tx, actor.TenantID(), projectID, record.ID, actor.MemberID(), actor.InstallationID(), claims, bindings); err != nil {
 			return err
 		}
 	}
