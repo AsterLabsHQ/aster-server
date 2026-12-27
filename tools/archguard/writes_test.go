@@ -32,6 +32,46 @@ func update(db *sql.DB) { db.Exec("UPDATE users SET active = true") }
 	}
 }
 
+func TestSavepointSQLRequiresDBPackage(t *testing.T) {
+	root := t.TempDir()
+	writePackageFixture(t, root, "go.mod", "module github.com/AsterLabsHQ/aster-server\n\ngo 1.26\n")
+	writePackageFixture(t, root, "internal/data/db/tx.go", `package db
+const create = "SAVEPOINT allowed"
+const rollback = "ROLLBACK TO SAVEPOINT allowed"
+const release = "RELEASE SAVEPOINT allowed"
+`)
+	writePackageFixture(t, root, "internal/data/planning/write.go", `package planning
+const prefix = "  sAvE"
+const create = prefix + "PoInT denied"
+const rollback = "ROLLBACK\nTO denied"
+const release = "/* test */ RELEASE SAVEPOINT denied"
+const query = "SELECT 'SAVEPOINT text'"
+`)
+	writePackageFixture(t, root, "internal/data/planning/write_test.go", `package planning
+const fixture = "SAVEPOINT allowed"
+`)
+	writePackageFixture(t, root, "tools/bench/run.go", `package bench
+const rollback = "ROLLBACK TO SAVEPOINT denied"
+`)
+	managed := []ManagedPackage{
+		{ImportPath: modulePath + "internal/data/db", SQLMode: SQLOwned},
+		{ImportPath: modulePath + "internal/data/planning", SQLMode: SQLOwned},
+		{ImportPath: modulePath + "tools/bench", SQLMode: SQLUnmanaged},
+	}
+	err := checkPackageWrites(t.Context(), root, managed, writeRegistry{})
+	if err == nil {
+		t.Fatal("expected savepoint violations")
+	}
+	for _, location := range []string{"write.go:3", "write.go:4", "write.go:5", "run.go:2"} {
+		if !strings.Contains(err.Error(), location+": use db.WithSavepoint") {
+			t.Errorf("missing violation at %s in %v", location, err)
+		}
+	}
+	if strings.Contains(err.Error(), "tx.go:") || strings.Contains(err.Error(), "write_test.go:") || strings.Contains(err.Error(), "write.go:6:") {
+		t.Fatalf("unexpected diagnostics: %v", err)
+	}
+}
+
 func TestArchitectureRejectsCrossOwnerSQL(t *testing.T) {
 	root := copyArchitectureFixture(t)
 	const path = "internal/data/planning/writes.go"

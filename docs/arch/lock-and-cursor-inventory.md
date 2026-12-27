@@ -288,12 +288,12 @@
 | [internal/data/workitem/history.go:1058](../../internal/data/workitem/history.go#L1058) | `resolveBusinessLineNodeGrant` | `FOR SHARE OF directory` |
 | [internal/data/workitem/idempotency.go:42](../../internal/data/workitem/idempotency.go#L42) | `lockIdempotencyReceiptScope` | `pg_advisory_xact_lock(hashtextextended(` |
 | [internal/data/workitem/node_intent_locks.go:48](../../internal/data/workitem/node_intent_locks.go#L48) | `lockNodeIntentRoots` | `FOR NO KEY UPDATE OF r NOWAIT` |
-| [internal/data/workitem/node_intents.go:410](../../internal/data/workitem/node_intents.go#L410) | `WithdrawRecordNodeIntent` | `FOR UPDATE` |
-| [internal/data/workitem/node_intents.go:456](../../internal/data/workitem/node_intents.go#L456) | `SettleNodeIntentFailureTx` | `FOR UPDATE` |
-| [internal/data/workitem/node_intents.go:514](../../internal/data/workitem/node_intents.go#L514) | `ApplyNodeIntentTx` | `FOR UPDATE` |
-| [internal/data/workitem/node_intents.go:561](../../internal/data/workitem/node_intents.go#L561) | `lockNodeIntentWorkerScopes` | `FOR SHARE SKIP LOCKED` |
-| [internal/data/workitem/node_intents.go:568](../../internal/data/workitem/node_intents.go#L568) | `lockNodeIntentWorkerScopes` | `FOR SHARE SKIP LOCKED` |
-| [internal/data/workitem/node_intents.go:571](../../internal/data/workitem/node_intents.go#L571) | `lockNodeIntentWorkerScopes` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/workitem/node_intents.go:411](../../internal/data/workitem/node_intents.go#L411) | `WithdrawRecordNodeIntent` | `FOR UPDATE` |
+| [internal/data/workitem/node_intents.go:457](../../internal/data/workitem/node_intents.go#L457) | `SettleNodeIntentFailureTx` | `FOR UPDATE` |
+| [internal/data/workitem/node_intents.go:515](../../internal/data/workitem/node_intents.go#L515) | `ApplyNodeIntentTx` | `FOR UPDATE` |
+| [internal/data/workitem/node_intents.go:562](../../internal/data/workitem/node_intents.go#L562) | `lockNodeIntentWorkerScopes` | `FOR SHARE SKIP LOCKED` |
+| [internal/data/workitem/node_intents.go:569](../../internal/data/workitem/node_intents.go#L569) | `lockNodeIntentWorkerScopes` | `FOR SHARE SKIP LOCKED` |
+| [internal/data/workitem/node_intents.go:572](../../internal/data/workitem/node_intents.go#L572) | `lockNodeIntentWorkerScopes` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/workitem/record_access_writes.go:376](../../internal/data/workitem/record_access_writes.go#L376) | `lockTenantAdminSubject` | `FOR SHARE OF account` |
 | [internal/data/workitem/record_access_writes.go:381](../../internal/data/workitem/record_access_writes.go#L381) | `lockTenantAdminSubject` | `FOR SHARE` |
 | [internal/data/workitem/record_access_writes.go:461](../../internal/data/workitem/record_access_writes.go#L461) | `manageProjectConfiguration` | `FOR UPDATE OF p` |

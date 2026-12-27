@@ -91,6 +91,8 @@ Wire 使用 [Go 模块](../../go.mod)锁定的工具版本。[分层说明](#分
 
 门禁可以解析 Go 常量、由已知片段拼接的语句，以及初始化后未重新赋值或取地址的局部变量。登记的 `authzsql` 构造器可进入 `WHERE`、`ON`、`HAVING`、`WHEN` 或布尔运算符后的谓词位置。解析时检验片段保留为独立词法单元，引号、注释、表名等位置会被拒绝。无法解析的运行期语句、驱动预编译名、批次执行和表名会在调用行报错。数据库运行角色继续控制部署时的真实写权限。
 
+生产 Go 代码统一通过 `db.WithSavepoint` 操作保存点，仅 `internal/data/db` 可直接使用 `SAVEPOINT`、`ROLLBACK TO` 和 `RELEASE SAVEPOINT` 语句。
+
 负向自测通过临时 Go 模块把低层包直接依赖高层包，以及把新域模块的写语句指向其他域的表，分别调用门禁并断言具体错误。相关正向用例覆盖经登记的组装依赖和域内写入。
 
 跨空间授权快照由 [snapshot](../../internal/data/crossspace/snapshot/authorization.go) 在调用方事务内捕获。该适配器只允许执行登记的 `capture_cross_space_event_authorizations` 语句，[负向测试](../../tools/archguard/writes_test.go) 覆盖额外写入和其他语句。

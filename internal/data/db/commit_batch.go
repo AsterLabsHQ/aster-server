@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"sync"
 )
 
@@ -15,8 +16,57 @@ var commitBatchesByTx sync.Map
 type commitBatches struct {
 	mu      sync.Mutex
 	sealed  bool
-	values  map[any]any
+	values  map[any]stagedBatch
 	flushes []func(context.Context, *sql.Tx) error
+}
+
+type stagedBatch interface {
+	length() int
+	truncate(int)
+}
+
+type batchValues[T any] []T
+
+func (v *batchValues[T]) length() int { return len(*v) }
+
+func (v *batchValues[T]) truncate(n int) {
+	if len(*v) > n {
+		*v = slices.Clone((*v)[:n])
+	}
+}
+
+func checkpointBatches(tx *sql.Tx) func() {
+	active, ok := commitBatchesByTx.Load(tx)
+	if !ok {
+		return func() {}
+	}
+	b := active.(*commitBatches)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.sealed {
+		return func() {}
+	}
+	flushCount := len(b.flushes)
+	lengths := make(map[any]int, len(b.values))
+	for key, values := range b.values {
+		lengths[key] = values.length()
+	}
+	return func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.sealed {
+			return
+		}
+		for key, values := range b.values {
+			if n, ok := lengths[key]; ok {
+				values.truncate(n)
+			} else {
+				delete(b.values, key)
+			}
+		}
+		clear(b.flushes[flushCount:])
+		b.flushes = b.flushes[:flushCount:flushCount]
+	}
 }
 
 // ManagedTx runs staged batches as the final statements before COMMIT.
@@ -79,8 +129,7 @@ func (tx *ManagedTx) Rollback() error {
 }
 
 // CommitBatch groups values under one flush callback per managed transaction.
-// Callbacks that stage references to SQL rows must re-read the surviving rows:
-// the batch also contains references staged before a rollback to a savepoint.
+// Rolling back a savepoint discards values staged since it was created.
 type CommitBatch[T any] struct {
 	flush func(context.Context, *sql.Tx, []T) error
 }
@@ -101,11 +150,11 @@ func (b *CommitBatch[T]) Add(tx *sql.Tx, value T) error {
 		return sql.ErrTxDone
 	}
 	if batches.values == nil {
-		batches.values = make(map[any]any)
+		batches.values = make(map[any]stagedBatch)
 	}
-	values, ok := batches.values[b].(*[]T)
+	values, ok := batches.values[b].(*batchValues[T])
 	if !ok {
-		values = new([]T)
+		values = new(batchValues[T])
 		batches.values[b] = values
 		batches.flushes = append(batches.flushes, func(ctx context.Context, tx *sql.Tx) error {
 			return b.flush(ctx, tx, *values)

@@ -13,6 +13,7 @@ import (
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
+	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
 
 type projectDefinitionPublication struct {
@@ -95,21 +96,21 @@ func (scope configScope) addWorkflowUpgradeCounts(ctx context.Context, actor def
 	if err != nil {
 		return err
 	}
-	// Creation and migration validation read both immutable definitions and their
-	// SQL projections. Install the candidate in a savepoint so both validators see
-	// the same configuration the worker will use, then discard every write.
-	if _, err := scope.tx.ExecContext(ctx, "SAVEPOINT workflow_upgrade_preview"); err != nil {
-		return err
-	}
-	publication := definitionPublication{draftRevision: draft.Revision, restoredFrom: draft.RestoredFromRevision}
-	countErr := scope.persist(ctx, plan.previous, plan.next, draft.Configuration, publication)
+	// Both validators need the candidate projections, but preview must leave no writes.
 	var counts ProjectWorkflowUpgradeCounts
-	if countErr == nil {
+	err = platformdb.WithSavepoint(ctx, scope.tx, func() error {
+		publication := definitionPublication{draftRevision: draft.Revision, restoredFrom: draft.RestoredFromRevision}
+		if err := scope.persist(ctx, plan.previous, plan.next, draft.Configuration, publication); err != nil {
+			return err
+		}
+		var countErr error
 		counts, countErr = executor.CountWorkflowUpgrades(ctx, scope.tx, actor, scope.project, role, draft.Configuration, plan.next.Revision)
-	}
-	_, rollbackErr := scope.tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT workflow_upgrade_preview")
-	_, releaseErr := scope.tx.ExecContext(ctx, "RELEASE SAVEPOINT workflow_upgrade_preview")
-	if err := errors.Join(countErr, rollbackErr, releaseErr); err != nil {
+		if countErr != nil {
+			return countErr
+		}
+		return platformdb.ErrRollbackSavepoint
+	})
+	if err != nil {
 		return err
 	}
 	preview.WorkflowUpgrade, preview.AutoUpgradeUnfinished = &counts, automatic

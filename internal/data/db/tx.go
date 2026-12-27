@@ -299,10 +299,16 @@ func WithSavepoint(ctx context.Context, tx *sql.Tx, fn func() error) error {
 	if _, err := tx.ExecContext(ctx, sqlCreateSavepoint); err != nil {
 		return err
 	}
+	restore := checkpointBatches(tx)
+	rollback := func() error {
+		_, err := tx.ExecContext(ctx, sqlRollbackSavepoint)
+		restore()
+		return err
+	}
 	done := false
 	defer func() {
 		if !done {
-			_, _ = tx.ExecContext(ctx, sqlRollbackSavepoint)
+			_ = rollback()
 			_, _ = tx.ExecContext(ctx, sqlReleaseSavepoint)
 		}
 	}()
@@ -314,7 +320,7 @@ func WithSavepoint(ctx context.Context, tx *sql.Tx, fn func() error) error {
 		done = true
 		return nil
 	}
-	_, rbErr := tx.ExecContext(ctx, sqlRollbackSavepoint)
+	rbErr := rollback()
 	_, relErr := tx.ExecContext(ctx, sqlReleaseSavepoint)
 	done = true
 	if errors.Is(err, ErrRollbackSavepoint) {

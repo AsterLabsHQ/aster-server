@@ -89,36 +89,32 @@ func (s *Service) runClaimedWorkItemTypeReuse(ctx context.Context, store *jobs.S
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `SAVEPOINT apply_type_reuse`); err != nil {
-			return err
-		}
 		subject, err := authz.NewMemberSubject(tenant, item.creator)
 		if err != nil {
 			return err
 		}
 		actor := definitionbiz.Actor{Subject: subject}
 		runCtx := definitiontx.WithWorkItemTypeReuseAudit(ctx, tx, tenant, project, item.creator, id)
-		current, projectRole, authorityErr := manageProjectConfiguration(runCtx, tx, actor, project, true)
-		next := item
-		if authorityErr == nil {
-			next, authorityErr = scope.applyWorkItemTypeReuse(runCtx, actor, item, current, projectRole)
-		}
-		if authorityErr == nil {
-			next.consecutiveFailures = 0
-			authorityErr = scope.updateWorkItemTypeReuseAttempt(runCtx, actor, item, next)
-			if authorityErr == nil {
-				worked = true
-				return store.Complete(runCtx, tx, lease)
+		var authorityErr error
+		err = platformdb.WithSavepoint(runCtx, tx, func() error {
+			authorityErr = scope.tryWorkItemTypeReuse(runCtx, actor, item)
+			if authorityErr != nil {
+				return platformdb.ErrRollbackSavepoint
 			}
+			return nil
+		})
+		if err != nil {
+			return errors.Join(authorityErr, err)
 		}
-		if _, rbErr := tx.ExecContext(runCtx, `ROLLBACK TO SAVEPOINT apply_type_reuse`); rbErr != nil {
-			return errors.Join(authorityErr, rbErr)
+		if authorityErr == nil {
+			worked = true
+			return store.Complete(runCtx, tx, lease)
 		}
+		next := item
 		var problem *Error
 		errors.As(authorityErr, &problem)
 		waitingForDraft := problem != nil && problem.Code == "work_item_type_reuse_local_draft"
 		if waitingForDraft {
-			next = item
 			next.State = "blocked"
 		} else {
 			next = failedWorkItemTypeReuseAttempt(item)
@@ -127,20 +123,27 @@ func (s *Service) runClaimedWorkItemTypeReuse(ctx context.Context, store *jobs.S
 			next.IssueCode = problem.Code
 			authorityErr = nil
 		}
-		if err := scope.updateWorkItemTypeReuseAttempt(runCtx, actor, item, next); err != nil {
-			// If an audit write failed, roll back the business operation and
-			// record the delayed attempt independently so other links can run.
-			if _, rollbackErr := tx.ExecContext(runCtx, `ROLLBACK TO SAVEPOINT apply_type_reuse`); rollbackErr != nil {
-				return errors.Join(authorityErr, err, rollbackErr)
+		var attemptErr error
+		err = platformdb.WithSavepoint(runCtx, tx, func() error {
+			attemptErr = scope.updateWorkItemTypeReuseAttempt(runCtx, actor, item, next)
+			if attemptErr != nil {
+				return platformdb.ErrRollbackSavepoint
 			}
+			return nil
+		})
+		if err != nil {
+			return errors.Join(authorityErr, attemptErr, err)
+		}
+		if attemptErr != nil {
+			// Retry state must survive a failed audit write.
 			if waitingForDraft {
 				next = failedWorkItemTypeReuseAttempt(item)
 			}
 			if delayErr := scope.persistWorkItemTypeReuseAttempt(runCtx, next, true); delayErr != nil {
-				return errors.Join(authorityErr, err, delayErr)
+				return errors.Join(authorityErr, attemptErr, delayErr)
 			}
 			worked = true
-			returnErr = errors.Join(authorityErr, err)
+			returnErr = errors.Join(authorityErr, attemptErr)
 			return settleReuseLease(runCtx, tx, store, lease, next.SyncStopped)
 		}
 		worked = true
@@ -176,6 +179,19 @@ func (s *Service) runClaimedWorkItemTypeReuse(ctx context.Context, store *jobs.S
 		return false, nil
 	}
 	return true, errors.Join(returnErr, txErr, settleErr)
+}
+
+func (scope configScope) tryWorkItemTypeReuse(ctx context.Context, actor definitionbiz.Actor, item workItemTypeReuseState) error {
+	current, role, err := manageProjectConfiguration(ctx, scope.tx, actor, scope.project, true)
+	if err != nil {
+		return err
+	}
+	next, err := scope.applyWorkItemTypeReuse(ctx, actor, item, current, role)
+	if err != nil {
+		return err
+	}
+	next.consecutiveFailures = 0
+	return scope.updateWorkItemTypeReuseAttempt(ctx, actor, item, next)
 }
 
 func (scope configScope) lockReuseGeneration(ctx context.Context, id string, due time.Time) (workItemTypeReuseState, error) {
