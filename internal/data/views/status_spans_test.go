@@ -22,7 +22,7 @@ func openSpanWorld(t *testing.T, prefix string) *spanWorld {
 	db := openViewsTestDB(t)
 	w := &spanWorld{viewsWorld: seedViewsWorld(t, db, prefix), db: db}
 	execViews(t, db, `UPDATE project_record_flows SET snapshot = $3::jsonb
-		WHERE (tenant_id, project_id, config_revision, type_id, flow_key) = ($1, $2, 1, 'task', 'default')`, w.tenantID, w.projectID,
+		WHERE (tenant_id, project_id, config_revision, type_id, flow_key) = ($1, $2, 1, 'task', '')`, w.tenantID, w.projectID,
 		`{"statuses":[{"id":"open","category":"todo"},{"id":"working","category":"in_progress"},{"id":"finished","category":"done"}]}`)
 	return w
 }
@@ -123,7 +123,7 @@ func TestStatusSpansBackfillInBatchesOnPostgres(t *testing.T) {
 	w := openSpanWorld(t, "span-batches")
 	start := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
 	execViews(t, w.db, `INSERT INTO records (tenant_id, project_id, id, type_id, title, status, config_revision, flow_key, created_at, updated_at)
-		SELECT $1, $2, ('019a0000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid, 'task', 'Item ' || n, 'open', 1, 'default', $3, $3
+		SELECT $1, $2, ('019a0000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid, 'task', 'Item ' || n, 'open', 1, '', $3, $3
 		FROM (SELECT n FROM generate_series(1, 230) n) numbers`, w.tenantID, w.projectID, start)
 	worked, err := w.service.RunNextStatusSpans(t.Context())
 	mustViews(t, err)
@@ -196,9 +196,9 @@ func TestStatusSpansAcrossTypeChangeOnPostgres(t *testing.T) {
 	execViews(t, w.db, `UPDATE records SET type_id = 'story', flow_key = 'story-flow', status = 'fixed', revision = 5
 		WHERE (tenant_id, project_id, id) = ($1, $2, $3)`, w.tenantID, w.projectID, w.recordA)
 
-	w.change(t, w.recordA, "work_item.created", 1, at(0), `{"typeId":"task","workflowId":"default","status":"open","statusCategory":"todo"}`, true)
+	w.change(t, w.recordA, "work_item.created", 1, at(0), `{"typeId":"task","status":"open","statusCategory":"todo"}`, true)
 	w.change(t, w.recordA, "work_item.status_changed", 2, at(2), `{"previousStatus":"open","status":"working","statusCategory":"in_progress"}`, false)
-	w.change(t, w.recordA, "work_item.type_changed", 3, at(4), `{"previousTypeId":"task","typeId":"bug","previousWorkflowId":"default","workflowId":"bug-flow","previousStatus":"working","status":"triage","statusCategory":"in_progress"}`, false)
+	w.change(t, w.recordA, "work_item.type_changed", 3, at(4), `{"previousTypeId":"task","typeId":"bug","workflowId":"bug-flow","previousStatus":"working","status":"triage","statusCategory":"in_progress"}`, false)
 	w.change(t, w.recordA, "work_item.status_changed", 4, at(7), `{"previousStatus":"triage","status":"fixed","statusCategory":"done"}`, false)
 	w.change(t, w.recordA, "work_item.type_changed", 5, at(10), `{"previousTypeId":"bug","typeId":"story","previousWorkflowId":"bug-flow","workflowId":"story-flow","previousStatus":"fixed","status":"fixed","statusCategory":"done"}`, false)
 

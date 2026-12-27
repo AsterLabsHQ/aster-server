@@ -228,7 +228,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	_, err = preview(app, input)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	_, err = preview(app, input)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")

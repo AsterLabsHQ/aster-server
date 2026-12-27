@@ -3603,7 +3603,7 @@ CREATE TABLE project_cross_space_field_bindings (
     type_id text NOT NULL,
     field_id text NOT NULL,
     relation_id text NOT NULL,
-    candidate_scope jsonb,
+    candidate_scope jsonb NOT NULL,
     peer_config_revision bigint NOT NULL,
     CONSTRAINT project_cross_space_field_bindings_candidate_scope_check CHECK ((jsonb_typeof(candidate_scope) = 'object'::text)),
     CONSTRAINT project_cross_space_field_bindings_field_id_check CHECK ((field_id ~ '^[A-Za-z0-9_.-]{1,128}$'::text)),

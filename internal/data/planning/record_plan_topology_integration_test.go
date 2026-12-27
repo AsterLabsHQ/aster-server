@@ -39,7 +39,7 @@ func TestDirectPlanTopologyRequiresCompleteAuthorityOnPostgres(t *testing.T) {
 	}
 	scopes := []string{"work_items:read", "work_items:write"}
 	credential := installLinkTestApplication(t, repo, admin, local, "排期依赖应用", "editor", scopes)
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, peer.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, peer.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
 

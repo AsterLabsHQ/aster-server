@@ -18,6 +18,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/statussql"
@@ -1044,14 +1045,13 @@ func allocatePanoramaTimelineNodeTasks(ctx context.Context, calendar tenantWorkC
 
 // Timeline continuation cursor.
 type panoramaWorkloadTimelineCursor struct {
-	Version int    `json:"v"`
-	Scope   string `json:"scope"`
-	State   string `json:"state"`
-	Offset  int    `json:"offset"`
+	Scope  string `json:"scope"`
+	State  string `json:"state"`
+	Offset int    `json:"offset"`
 }
 
 func encodePanoramaWorkloadTimelineCursor(scope, state string, offset int) (string, error) {
-	raw, err := json.Marshal(panoramaWorkloadTimelineCursor{Version: 2, Scope: scope, State: state, Offset: offset})
+	raw, err := json.Marshal(panoramaWorkloadTimelineCursor{Scope: scope, State: state, Offset: offset})
 	if err != nil {
 		return "", err
 	}
@@ -1062,17 +1062,10 @@ func decodePanoramaWorkloadTimelineCursor(cursor, scope string) (panoramaWorkloa
 	if cursor == "" {
 		return panoramaWorkloadTimelineCursor{}, nil
 	}
-	if len(cursor) > maxPanoramaWorkloadTimelineCursorBytes {
-		return panoramaWorkloadTimelineCursor{}, invalidPanoramaWorkloadTimelineCursor()
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
 	var position panoramaWorkloadTimelineCursor
-	if err != nil || json.Unmarshal(raw, &position) != nil || position.Version != 2 || position.Scope != scope ||
+	if !validate.DecodeCursor(cursor, maxPanoramaWorkloadTimelineCursorBytes, &position) ||
+		position.Scope != scope || !validate.ValidCursorDigest(position.State) ||
 		position.Offset < 1 || position.Offset >= panoramaquery.MaxPanoramaMetricObjects {
-		return panoramaWorkloadTimelineCursor{}, invalidPanoramaWorkloadTimelineCursor()
-	}
-	digest, err := base64.RawURLEncoding.Strict().DecodeString(position.State)
-	if err != nil || len(digest) != 32 {
 		return panoramaWorkloadTimelineCursor{}, invalidPanoramaWorkloadTimelineCursor()
 	}
 	return position, nil

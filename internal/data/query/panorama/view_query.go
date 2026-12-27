@@ -11,11 +11,12 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
+	viewsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/views"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -143,36 +144,26 @@ func (s *Service) QueryPanoramaView(ctx context.Context, subject authz.Subject, 
 			return err
 		}
 		state := string(revision)
+		active := operations.active()
+		position, err := decodePanoramaViewCursor(input.Cursor, scope, state, order, active)
+		if err != nil {
+			return err
+		}
 		var candidates []panoramaQueryRow
-		if operations.active() {
-			position, err := decodePanoramaOperationCursor(input.Cursor, scope, state, true)
-			if err != nil {
-				return err
-			}
+		if active {
 			candidates, err = queryPanoramaOperationCandidates(ctx, tx, subject, operationSources, search, limit, order, operations, kinds, position)
-			if err != nil {
-				return err
-			}
 		} else {
-			position, err := decodePanoramaViewCursor(input.Cursor, scope, state, order)
-			if err != nil {
-				return err
-			}
 			candidates, err = queryPanoramaCandidates(ctx, tx, subject, sources, search, limit, order, position)
-			if err != nil {
-				return err
-			}
+		}
+		if err != nil {
+			return err
 		}
 		result := panoramaquery.ViewPage{Items: make([]panoramaquery.ViewItem, 0, min(len(candidates), limit)), ViewRevision: revision}
 		if len(candidates) > limit {
 			candidates = candidates[:limit]
 			last := candidates[len(candidates)-1]
 			projectID := sources[last.source].source.ProjectID
-			if operations.active() {
-				result.NextCursor, err = encodePanoramaOperationCursor(scope, state, last, projectID)
-			} else {
-				result.NextCursor, err = encodePanoramaViewCursor(scope, state, order, last, projectID)
-			}
+			result.NextCursor, err = encodePanoramaViewCursor(scope, state, order, active, last, projectID)
 			if err != nil {
 				return err
 			}
@@ -1173,13 +1164,7 @@ func projectPanoramaWorkItemSnapshots(ctx context.Context, tx *sql.Tx, subject a
 	return items, nil
 }
 
-const (
-	panoramaBasicCursorVersion  = 3
-	panoramaAnchorCursorVersion = 4
-)
-
 type panoramaViewCursor struct {
-	Version   int        `json:"v"`
 	Scope     string     `json:"scope"`
 	State     string     `json:"state"`
 	ProjectID string     `json:"projectId"`
@@ -1190,64 +1175,49 @@ type panoramaViewCursor struct {
 }
 
 func panoramaRecordQueryScope(subject authz.Subject, viewID, search string, requested ViewOperations, skipDefaults bool) (string, error) {
-	raw, err := json.Marshal([]any{"panorama_records_v1", subject.TenantID(), subject.MemberID(), viewID, search, requested, skipDefaults})
+	raw, err := json.Marshal([]any{"panorama_records", subject.TenantID(), subject.MemberID(), viewID, search, requested, skipDefaults})
 	if err != nil {
 		return "", err
 	}
 	return recordQueryChecksum(raw), nil
 }
 
-func encodePanoramaViewCursor(scope, state string, order panoramaQueryOrder, row panoramaQueryRow, projectID string) (string, error) {
-	position := panoramaViewCursor{Version: panoramaBasicCursorVersion, Scope: scope, State: state, ProjectID: projectID, ID: row.item.ID}
-	if order.title {
+func encodePanoramaViewCursor(scope, state string, order panoramaQueryOrder, operations bool, row panoramaQueryRow, projectID string) (string, error) {
+	position := panoramaViewCursor{Scope: scope, State: state, ProjectID: projectID, ID: row.item.ID}
+	switch {
+	case operations:
+		position.Anchor = panoramaAnchorChecksum(row)
+	case order.title:
 		position.Title = &row.titleKey
-	} else {
+	default:
 		position.At = &row.item.CreatedAt
 	}
-	return encodePanoramaCursor(position)
-}
-
-func encodePanoramaCursor(position panoramaViewCursor) (string, error) {
 	raw, err := json.Marshal(position)
 	return base64.RawURLEncoding.EncodeToString(raw), err
 }
 
-func decodePanoramaViewCursor(cursor, scope, state string, order panoramaQueryOrder) (panoramaViewCursor, error) {
-	position, err := readPanoramaViewCursor(cursor, scope, state, panoramaBasicCursorVersion)
-	if err != nil || cursor == "" {
-		return position, err
-	}
-	invalidCursor := errs.Invalid("invalid_cursor", "全景视图分页标识无效或不属于此查询")
-	if !validWorkItemID(position.ID) || (position.At == nil) == (position.Title == nil) || position.Anchor != "" ||
-		order.title != (position.Title != nil) || (position.At != nil && position.At.IsZero()) ||
-		(position.Title != nil && strings.ContainsRune(*position.Title, 0)) {
-		return panoramaViewCursor{}, invalidCursor
-	}
-	return position, nil
-}
-
-func readPanoramaViewCursor(cursor, scope, state string, version int) (panoramaViewCursor, error) {
+func decodePanoramaViewCursor(cursor, scope, state string, order panoramaQueryOrder, operations bool) (panoramaViewCursor, error) {
 	if cursor == "" {
 		return panoramaViewCursor{}, nil
 	}
 	invalidCursor := errs.Invalid("invalid_cursor", "全景视图分页标识无效或不属于此查询")
-	if len(cursor) > 4096 {
-		return panoramaViewCursor{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
-	if err != nil || !utf8.Valid(raw) {
-		return panoramaViewCursor{}, invalidCursor
-	}
 	var position panoramaViewCursor
-	if err := json.Unmarshal(raw, &position); err != nil ||
-		(position.Version != panoramaBasicCursorVersion && position.Version != panoramaAnchorCursorVersion) ||
-		position.Scope != scope || !configIdentifier.MatchString(position.ProjectID) || !configIdentifier.MatchString(position.ID) {
+	if !validate.DecodeCursor(cursor, 4096, &position) || position.Scope != scope ||
+		!viewsquery.ValidHexSHA256(position.State) || !configIdentifier.MatchString(position.ProjectID) || !validWorkItemID(position.ID) {
+		return panoramaViewCursor{}, invalidCursor
+	}
+	if position.Anchor != "" {
+		if !validate.ValidCursorDigest(position.Anchor) || position.At != nil || position.Title != nil {
+			return panoramaViewCursor{}, invalidCursor
+		}
+	} else if (position.At == nil) == (position.Title == nil) || (position.At != nil && position.At.IsZero()) ||
+		(position.Title != nil && (*position.Title == "" || strings.ContainsRune(*position.Title, 0))) {
 		return panoramaViewCursor{}, invalidCursor
 	}
 	if position.State != state {
 		return panoramaViewCursor{}, errs.Conflict("stale_query_cursor", "视图或可访问的数据源已更新，请从首屏重新加载")
 	}
-	if position.Version != version {
+	if operations != (position.Anchor != "") || (!operations && order.title != (position.Title != nil)) {
 		return panoramaViewCursor{}, invalidCursor
 	}
 	return position, nil

@@ -148,7 +148,7 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	app := issueViewFixtureApp(t, repo, credential, scopes)
 	_, err = repo.Views.PanoramaMetricCharts(ctx, viewsActorForAPITest(t, app), view.ID)
 	requireMetricSnapshotError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, projectB.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, projectB.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	listed, err := repo.Views.PanoramaMetricCharts(ctx, viewsActorForAPITest(t, app), view.ID)
 	must(t, err)

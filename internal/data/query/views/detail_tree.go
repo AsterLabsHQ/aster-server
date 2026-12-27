@@ -43,7 +43,7 @@ func QueryDetailTreeTx(ctx context.Context, tx *sql.Tx, actor workitemmodel.Acto
 			},
 		},
 	}
-	digest := sha256.Sum256([]byte("record-related-tree:v1\x00" + input.FormID + "\x00" + string(input.AnchorRevision)))
+	digest := sha256.Sum256([]byte("record-related-tree\x00" + input.FormID + "\x00" + string(input.AnchorRevision)))
 	revision := viewsquery.ProjectViewReadRevision(hex.EncodeToString(digest[:]))
 	query := viewsquery.TreeQuery{
 		Limit: input.Query.Limit, Cursor: input.Query.Cursor, ParentID: input.Query.ParentID, ParentLevel: input.Query.ParentLevel,

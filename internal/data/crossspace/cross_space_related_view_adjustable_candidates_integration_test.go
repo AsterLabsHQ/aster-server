@@ -110,8 +110,8 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 		must(t, err)
 		bindingRevisions[project.ID] = result.Revision
 	}
-	bind(source, nil)
-	bind(target, nil)
+	bind(source, &crossspacemodel.CrossSpaceCandidateScope{})
+	bind(target, &crossspacemodel.CrossSpaceCandidateScope{})
 	create := func(project definitionmodel.Project, title, priority string, editorMayAdjust bool) workitemmodel.Record {
 		t.Helper()
 		input := workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, Values: map[string]json.RawMessage{"priority": json.RawMessage(priority)}}
@@ -184,7 +184,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 
 	scopes := []string{openplatformbiz.ApplicationScopeWorkItemsRead, openplatformbiz.ApplicationScopeWorkItemsWrite}
 	installation := installLinkTestApplication(t, world, admin, source, "查询待调整候选", "editor", scopes)
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	app := issueEventTestPrincipal(t, world, installation, nil)
 	if page := list(app, adjusted); len(page.Items) != 0 {

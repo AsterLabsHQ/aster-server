@@ -11,6 +11,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 )
 
 func (s *Service) SpaceAccessRequests(ctx context.Context, actor definitionbiz.Actor, spaceID string,
@@ -106,15 +107,8 @@ func decodeSpaceAccessRequestPosition(cursor, scope string) (spaceAccessRequestP
 		return spaceAccessRequestPosition{}, nil
 	}
 	invalidCursor := invalid("invalid_cursor", "空间访问申请的分页标识无效")
-	if len(cursor) > 512 {
-		return spaceAccessRequestPosition{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return spaceAccessRequestPosition{}, invalidCursor
-	}
 	var position spaceAccessRequestPosition
-	if err := json.Unmarshal(raw, &position); err != nil || position.Scope != scope ||
+	if !validate.DecodeCursor(cursor, 512, &position) || position.Scope != scope ||
 		position.At == nil || position.At.IsZero() || !configIdentifier.MatchString(position.ID) {
 		return spaceAccessRequestPosition{}, invalidCursor
 	}

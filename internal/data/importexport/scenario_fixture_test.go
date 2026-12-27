@@ -106,7 +106,7 @@ func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner
 	credential, err := world.OpenPlatform.InstallApplication(ctx, testSubject(owner), owner.RequestID,
 		openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(owner), owner.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: role})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(owner), owner.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: role, AutomationAssign: false})
 	must(t, err)
 	return credential
 }

@@ -62,7 +62,7 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 	must(t, err)
 	for _, item := range []definitionmodel.Project{left, right} {
 		_, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), item.ID, crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{
-			Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slotID, RelationID: relation.ID}},
+			Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slotID, RelationID: relation.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}}},
 		})
 		must(t, err)
 	}

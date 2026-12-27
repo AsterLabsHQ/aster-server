@@ -2438,7 +2438,7 @@ func loadSpaceWorkloadSources(ctx context.Context, tx *sql.Tx, subject authz.Sub
 				THEN jsonb_array_length(kind.overall_schedule->'roleIds')>0 ELSE false END OR EXISTS (
 				SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(flow.snapshot->'nodeFlow'->'nodes')='array'
 					THEN flow.snapshot->'nodeFlow'->'nodes' ELSE '[]'::jsonb END) node
-				WHERE COALESCE(node->>'completion','')<>'automatic' AND node->'milestone' IS DISTINCT FROM 'true'::jsonb
+				WHERE node->>'completion' IN ('any', 'all') AND node->'milestone' IS DISTINCT FROM 'true'::jsonb
 			))
 		) ORDER BY kind.project_id COLLATE "C",kind.id COLLATE "C" LIMIT $4`
 	rows, err := tx.QueryContext(ctx, query, subject.TenantID(), subject.MemberID(), projectIDs, panoramaquery.MaxSpaceWorkloadSources+1)

@@ -35,7 +35,7 @@ func TestMetricSnapshotStorageOnPostgres(t *testing.T) {
 		tenantID, projectID, viewID, memberID)
 	requireMetricSnapshotStorageOK(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO metric_charts (tenant_id,id,owner_kind,project_id,project_view_id,name,revision,query_definition,display)
-		VALUES ($1,$2,'project_view',$3,$4,'Snapshot fixture',1,'{"measures":[{"id":"count","operation":"count"}]}','{"type":"table"}')`,
+		VALUES ($1,$2,'project_view',$3,$4,'Snapshot fixture',1,'{"object":"work_item","measures":[{"id":"count","operation":"count"}]}','{"type":"table"}')`,
 		tenantID, chartID, projectID, viewID)
 	requireMetricSnapshotStorageOK(t, err)
 	var spaceID string

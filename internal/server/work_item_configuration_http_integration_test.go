@@ -303,10 +303,16 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 			Target: crossspacemodel.CrossSpaceRelationEndpoint{SpaceID: operations.ID, ProjectID: second.ID, TypeID: "ticket-operations"}}, http.StatusCreated)
 	relation := configurationHTTPDecode[crossspacemodel.CrossSpaceRelation](h, http.MethodPost, operationsPath+"/cross-space-relations/"+pending.ID+":accept", adminAuth,
 		map[string]int64{"expectedRevision": pending.Revision}, http.StatusOK)
-	h.request(http.MethodPut, firstPath+"/cross-space-field-bindings", adminAuth,
+	savedBindings := configurationHTTPDecode[crossspacemodel.ProjectCrossSpaceFieldBindings](h, http.MethodPut, firstPath+"/cross-space-field-bindings", adminAuth,
 		crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{ExpectedRevision: 0, Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{
-			{TypeID: "feature", FieldID: "external-deliveries", RelationID: relation.ID},
+			{TypeID: "feature", FieldID: "external-deliveries", RelationID: relation.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}},
 		}}, http.StatusOK)
+	readBindings := configurationHTTPDecode[crossspacemodel.ProjectCrossSpaceFieldBindings](h, http.MethodGet, firstPath+"/cross-space-field-bindings", adminAuth, nil, http.StatusOK)
+	for _, result := range []crossspacemodel.ProjectCrossSpaceFieldBindings{savedBindings, readBindings} {
+		if len(result.Bindings) != 1 || result.Bindings[0].CandidateScope == nil || !result.Bindings[0].CandidateScope.Empty() {
+			t.Fatalf("expected unrestricted binding: %+v", result.Bindings)
+		}
+	}
 	for _, ticket := range []workitembiz.WorkItemSnapshot{remote, remoteFiltered} {
 		h.request(http.MethodPost, anchorPath+"/cross-space-links", adminAuth,
 			crossspacemodel.CreateCrossSpaceRecordLinkInput{RelationID: relation.ID, TargetProjectID: second.ID, TargetRecordID: ticket.ID}, http.StatusCreated)
@@ -958,8 +964,10 @@ func workItemConfigurationQueryAcceptance(h configurationHTTP, adminAuth, member
 	installation := configurationHTTPDecode[openplatformbiz.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", adminAuth,
 		openplatformbiz.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes}, http.StatusCreated)
 	grantPath := "/open/v1/application-installations/" + installation.Installation.ID + "/projects/"
+	h.request(http.MethodPut, grantPath+first.ID, adminAuth, map[string]any{"role": "editor"}, http.StatusBadRequest)
+	h.request(http.MethodPut, grantPath+first.ID, adminAuth, map[string]any{"role": "viewer", "automationAssign": true}, http.StatusBadRequest)
 	for _, project := range []definitionmodel.Project{first, second} {
-		h.request(http.MethodPut, grantPath+project.ID, adminAuth, map[string]string{"role": "viewer"}, http.StatusOK)
+		h.request(http.MethodPut, grantPath+project.ID, adminAuth, map[string]any{"role": "viewer", "automationAssign": false}, http.StatusOK)
 	}
 	basicAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(installation.ClientID+":"+installation.ClientSecret))
 	appAuth := func(scope string) string {

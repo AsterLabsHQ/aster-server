@@ -11,6 +11,7 @@ import (
 	crossspacebiz "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace"
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
 
@@ -108,15 +109,8 @@ func decodeSyncReceiptPosition(cursor, scope string) (syncReceiptPosition, error
 		return syncReceiptPosition{}, nil
 	}
 	invalidCursor := invalid("invalid_cursor", "跨空间联动回执分页标识无效")
-	if len(cursor) > 512 {
-		return syncReceiptPosition{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return syncReceiptPosition{}, invalidCursor
-	}
 	var position syncReceiptPosition
-	if err := json.Unmarshal(raw, &position); err != nil || position.Scope != scope || position.At == nil ||
+	if !validate.DecodeCursor(cursor, 512, &position) || position.Scope != scope || position.At == nil ||
 		position.At.IsZero() || !crossspacemodel.ValidIdentifier(position.ID) {
 		return syncReceiptPosition{}, invalidCursor
 	}

@@ -1,6 +1,6 @@
 # HTTP 与内部 RPC 契约
 
-本仓直接导入 [aster-proto](https://github.com/AsterLabsHQ/aster-proto/tree/3a9aeeebd52cbeaa0fcc9ab0e52410617b323912) 发布的 Go 包。[go.mod](../../go.mod) 固定公开版本，[go.sum](../../go.sum) 校验内容。服务端不保存协议源文件或生成副本，不调用协议编译器和生成插件。客户端可以通过同一模块的别名使用同一个 Go 类型、字段编号与反射描述符。
+本仓直接导入 [aster-proto](https://github.com/AsterLabsHQ/aster-proto/tree/5835134bbcf545722db19b851b0a898577210753) 发布的 Go 包。[go.mod](../../go.mod) 固定公开版本，[go.sum](../../go.sum) 校验内容。服务端不保存协议源文件或生成副本，不调用协议编译器和生成插件。客户端可以通过同一模块的别名使用同一个 Go 类型、字段编号与反射描述符。
 
 | Go 包，相对 `github.com/AsterLabsHQ/aster-proto/` | 在服务端的用途 |
 | --- | --- |
@@ -42,7 +42,7 @@ make openapi OPENAPI_OUT="$docenv/rebuilt.yaml"
 cmp api/openapi.yaml "$docenv/rebuilt.yaml"
 ```
 
-[导出器](../../tools/openapi/render.py)校验模块路径、版本、Go 校验和及缓存完整性，拒绝本地替换。[独立命令](../../cmd/openapi/main.go)通过服务使用的原生 Go 包读取描述符，以管道传给导出器。导出器在内存解析扩展，使用同一模块的 [tools/layout.json](https://github.com/AsterLabsHQ/aster-proto/blob/3a9aeeebd52cbeaa0fcc9ab0e52410617b323912/tools/layout.json) 恢复顺序，调用[投影器](https://github.com/AsterLabsHQ/aster-proto/blob/1910d56/tools/projection.py)读取 28 份[补注](https://github.com/AsterLabsHQ/aster-proto/tree/1910d56/annotations)。不读取邻接仓、不创建协议代码或中间描述符文件。`make check-openapi` 只比较字节，缺失或不一致即失败。省略 `OPENAPI_OUT` 的 `make openapi` 可从头写出 `api/openapi.yaml`，不会更新任何批准基线。
+[导出器](../../tools/openapi/render.py)校验模块路径、版本、Go 校验和及缓存完整性，拒绝本地替换。[独立命令](../../cmd/openapi/main.go)通过服务使用的原生 Go 包读取描述符，以管道传给导出器。导出器在内存解析扩展，使用同一模块的 [tools/layout.json](https://github.com/AsterLabsHQ/aster-proto/blob/5835134bbcf545722db19b851b0a898577210753/tools/layout.json) 恢复顺序，调用[投影器](https://github.com/AsterLabsHQ/aster-proto/blob/1910d56/tools/projection.py)读取 28 份[补注](https://github.com/AsterLabsHQ/aster-proto/tree/1910d56/annotations)。不读取邻接仓、不创建协议代码或中间描述符文件。`make check-openapi` 只比较字节，缺失或不一致即失败。省略 `OPENAPI_OUT` 的 `make openapi` 可从头写出 `api/openapi.yaml`，不会更新任何批准基线。
 
 `api` 根包只嵌入 YAML。业务接口通过 HTTP 提供。只有内部身份服务注册 gRPC 方法 `/aster.identity.v1.Identity/Authenticate`。
 
@@ -60,9 +60,13 @@ cmp api/openapi.yaml "$docenv/rebuilt.yaml"
 
 ## 请求和响应中的必填信息
 
-- 自动化规则和模板都提交 `actions` 数组。每个条件通过 `operator` 选择操作，需要操作数时提交 `value`。写入时，省略的 `operator` 和 `conditionMatch` 分别取 `eq` 与 `all`。返回的规则与模板包含这两个配置项。触发器和集合筛选的条件见[自动化事件](../../api/events.md)。
-- 编辑项目视图时提交完整的可见看板设置。清空看板时省略 `board`，受限编辑者须原样提交可见设置。项目视图和全景视图的 `scope` 默认是 `condition`，固定范围视图更新时必须提交 `fixed`。替换视图或度量看板权限时，`grants` 和 `groupGrants` 都要提交完整名单，空数组表示清空。
-- 更新项目设置时必须提交 `accessRequestsEnabled`。更新应用项目授权时，省略 `automationAssign` 即为 `false`。替换跨空间字段绑定时，省略 `candidateScope` 会清空候选范围。空间审批策略的 `revision` 和 `expectedRevision` 从 1 开始。
+- 自动化规则和模板都提交 `actions` 数组。每个条件通过 `operator` 选择操作，需要操作数时提交 `value`。写入时，省略的 `operator` 和 `conditionMatch` 分别取 `eq` 与 `all`。返回的规则与模板包含这两个配置项。状态转换动作和集合的状态筛选对绑定命名工作流的类型必填 `workflowId`，未绑定的类型省略该字段。触发器和集合筛选的条件见[自动化事件](../../api/events.md)。
+- 编辑项目视图且 `mode` 为 `board` 时，必须提交 `board` 对象。`{}` 表示无看板设置。受限编辑者须原样提交可见设置，无可见设置时提交 `{}`，隐藏设置保持不变。创建视图或编辑其他模式的视图时无需提交 `board`。
+- 项目视图和全景视图的 `scope` 默认是 `condition`，固定范围视图更新时必须提交 `fixed`。替换视图或度量看板权限时，`grants` 和 `groupGrants` 都要提交完整名单，空数组表示清空。
+- 更新项目设置时必须提交 `name` 和 `expectedName`。`accessRequestsEnabled` 为可选布尔值，省略时保持当前设置，单独改名不会改变访问申请策略。
+- 更新应用项目授权时必须同时提交 `role` 和布尔值 `automationAssign`。`viewer` 只能提交 `false`。
+- 替换跨空间字段绑定时，每条绑定必须包含 `candidateScope` 对象。`{}` 表示不限制候选范围，缺省或 `null` 均无效。响应中的每条绑定也包含 `candidateScope`，无限制时返回 `{}`。
+- 空间审批策略的 `revision` 和 `expectedRevision` 从 1 开始。
 - 从项目创建模板或重新采集草稿时，`projectId` 与 `capturePreviewHash` 必须成对提交。摘要来自当前操作者对该项目的预览。组织工作日历的 `standardDailyMinutes` 为 1 至 1440 的整数，预览内嵌的日历使用同一约束。
 - 度量查询使用有序的 `dimensions` 数组（1 至 4 项），省略时统计总计。`object` 默认是 `work_item`。结果桶的 `keys` 按维度排列，缺失值为 `null`，总计的数组为空。
 - 工作项评论标识采用小写 UUIDv7。已规范化的工作流节点带有 `assigneeMode` 和 `defaultScheduleMode`，默认值为 `role_linked` 和 `node_total`。组织的 `slug`、`createdAt` 和 `updatedAt` 以及组织成员的 `createdAt`、`updatedAt` 和 `joinedAt` 均为非空值。

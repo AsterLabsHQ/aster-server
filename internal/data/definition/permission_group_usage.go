@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 )
 
 type permissionGroupUsagePosition struct {
@@ -113,15 +114,8 @@ func decodePermissionGroupUsageCursor(cursor, scope, kind string) (permissionGro
 		return permissionGroupUsagePosition{}, nil
 	}
 	invalidCursor := invalid("invalid_cursor", "权限组引用的分页标识无效")
-	if len(cursor) > 512 {
-		return permissionGroupUsagePosition{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return permissionGroupUsagePosition{}, invalidCursor
-	}
 	var position permissionGroupUsagePosition
-	if err := json.Unmarshal(raw, &position); err != nil || position.Scope != scope ||
+	if !validate.DecodeCursor(cursor, 512, &position) || position.Scope != scope ||
 		permissionGroupUsageKindRank(position.Kind) == 0 || !configIdentifier.MatchString(position.ID) ||
 		(kind != "" && position.Kind != kind) {
 		return permissionGroupUsagePosition{}, invalidCursor

@@ -68,7 +68,7 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 	ok(err)
 	installationID := installed.Installation.ID
 	for _, grant := range []struct{ projectID, role string }{{schema.DemoProjectID, "editor"}, {source.ID, "viewer"}} {
-		_, err := openPlatform.PutApplicationProjectGrant(ctx, subject, admin.RequestID, installationID, grant.projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: grant.role})
+		_, err := openPlatform.PutApplicationProjectGrant(ctx, subject, admin.RequestID, installationID, grant.projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: grant.role, AutomationAssign: false})
 		ok(err)
 	}
 	var authorizationID int64

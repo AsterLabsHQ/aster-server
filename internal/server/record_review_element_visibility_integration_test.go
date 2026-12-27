@@ -32,7 +32,7 @@ func TestReviewElementEventsAndHistoryVisibilityOnPostgres(t *testing.T) {
 	must(t, err)
 	credential, err := repo.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformbiz.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	subscriber := issueReviewSubscriber(t, repo.OpenPlatform, credential, nil)
 	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}

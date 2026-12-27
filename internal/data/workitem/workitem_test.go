@@ -73,16 +73,20 @@ func TestRecordLinkCursorAndRelatedViewNameTemplate(t *testing.T) {
 	anchorID := "01961409-0ed9-720a-902a-100000000001"
 	peerID := "01961409-0ed9-720a-902a-100000000002"
 	link := workitembiz.Link{RelationID: "rel-a", SourceID: anchorID, TargetID: peerID}
-	cursor, err := encodeRecordLinkCursor(link, "scope-1", 4, "state-1")
+	state := recordQueryChecksum([]byte("anchor"))
+	cursor, err := encodeRecordLinkCursor(link, "scope-1", 4, state)
 	if err != nil || cursor == "" {
 		t.Fatalf("encodeRecordLinkCursor = (%q, %v)", cursor, err)
 	}
-	got, err := decodeRecordLinkCursor(workitembiz.RecordLinkQueryInput{Cursor: cursor}, anchorID, "scope-1", 4, "state-1")
+	input := workitembiz.RecordLinkQueryInput{Cursor: cursor, ViewID: "view"}
+	got, err := decodeRecordLinkCursor(input, anchorID, "scope-1", 4, state)
 	if err != nil || got != link {
 		t.Fatalf("decodeRecordLinkCursor = (%+v, %v), want %+v", got, err, link)
 	}
-	// Revision change must fail closed with stale_record_link_cursor (409).
-	_, err = decodeRecordLinkCursor(workitembiz.RecordLinkQueryInput{Cursor: cursor}, anchorID, "scope-1", 5, "state-1")
+	if _, err := decodeRecordLinkCursor(workitembiz.RecordLinkQueryInput{Cursor: cursor}, anchorID, "scope-1", 4, ""); !errs.HasCode(err, "invalid_cursor") {
+		t.Fatalf("operand anchor accepted without a view: %v", err)
+	}
+	_, err = decodeRecordLinkCursor(input, anchorID, "scope-1", 5, state)
 	var domainErr *errs.Error
 	if !asError(err, &domainErr) || domainErr.Status != http.StatusConflict {
 		t.Fatalf("expected 409 on revision mismatch, got %v", err)

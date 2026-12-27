@@ -1395,9 +1395,9 @@ paths:
       - Applications
       summary: Set the installation's role in a project that the tenant administrator also administers
       description: Rechecks the caller's current tenant and direct project authority under the write locks. Only an editor
-        may receive automationAssign. Omitting it sets it to false on every write. Send true on each editor grant that
-        should allow assignments. After revocation and regrant, publish a new revision of each rule using set_assignees.
-        This permission does not allow direct application changes to assignees.
+        may receive automationAssign. Send role and automationAssign on every write. A missing field returns 400 invalid_json.
+        After revocation and regrant, publish a new revision of each rule using set_assignees. This permission does not
+        allow direct application changes to assignees.
       requestBody:
         content:
           application/json:
@@ -1408,18 +1408,15 @@ paths:
               type: object
               required:
               - role
+              - automationAssign
               properties:
                 role:
                   $ref: '#/components/schemas/ApplicationProjectRole'
                 automationAssign:
                   type: boolean
                   description: Allow set_assignees in project automation rules. Only an editor can receive this permission.
-                    Omitting it sets it to false, including on an existing grant.
-                  default: false
               additionalProperties: false
               if:
-                required:
-                - automationAssign
                 properties:
                   automationAssign:
                     const: true
@@ -8090,7 +8087,7 @@ paths:
         Project administrators can replace all shared view criteria. A personal view owner can request a full criteria
         replacement.
 
-        When replacing board settings, supply the entire board or omit it to clear the settings. Editors without replacement
+        An edit with mode board supplies the entire board. An empty object clears the settings. Editors without replacement
         authority must send the board exactly as they see it. A mismatch returns HTTP 403 project_view_criteria_forbidden.
 
         Scope defaults to condition and cannot change. For a fixed view, send scope fixed and its original typeId. A
@@ -13116,9 +13113,9 @@ paths:
       tags:
       - Projects
       summary: Update project settings
-      description: A human member who administers the project or its home space must supply name, expectedName and accessRequestsEnabled
-        on every update, including a rename. A missing field returns 400 invalid_json. Disabling requests leaves pending
-        requests open. A concurrent name change returns a conflict.
+      description: A human member who administers the project or its home space must supply name and expectedName. A
+        missing field returns 400 invalid_json. Without accessRequestsEnabled the setting stays unchanged, so a rename
+        never changes access. Disabling requests leaves pending requests open. A concurrent name change returns a conflict.
       requestBody:
         content:
           application/json:
@@ -17380,9 +17377,8 @@ paths:
       - Configuration
       summary: Replace project mappings from portable fields to active cross-space relations
       description: Bind relations whose approved local endpoint covers the field's type and workflow scope. Send candidateScope
-        to restrict new links through the bound relation. Omitting candidateScope or sending an empty object removes
-        any saved scope, even when the field and relation stay the same. An empty array clears the project mappings.
-        A binding change does not delete business links.
+        to restrict new links through the bound relation. Every binding carries candidateScope. An empty object means
+        no restriction. An empty array clears the project mappings. A binding change does not delete business links.
       requestBody:
         required: true
         content:
@@ -33035,6 +33031,15 @@ components:
             description: Explicitly replace query criteria or change a shared view audience. A shared view requires a
               direct project administrator.
       unevaluatedProperties: false
+      if:
+        required:
+        - mode
+        properties:
+          mode:
+            const: board
+      then:
+        required:
+        - board
     SavedViewWritableFields:
       type: object
       required:
@@ -33127,10 +33132,10 @@ components:
           maxItems: 10
         board:
           $ref: '#/components/schemas/ProjectBoardViewSettings'
-          description: A direct project administrator can replace the entire board or omit it to clear the settings.
-            Set replaceCriteria to true for an administrator-only audience or to replace your own private board as a
-            non-administrator. Other edits must echo the complete visible board. Hidden settings remain unchanged on
-            those edits.
+          description: Required when editing a view with mode board. An empty object means no board settings. A direct
+            project administrator can replace the entire board. Set replaceCriteria to true for an administrator-only
+            audience or to replace your own private board as a non-administrator. Other edits must echo the complete
+            visible board, or send an empty object when none is visible. Hidden settings remain unchanged on those edits.
         groupBy:
           $ref: '#/components/schemas/ViewGroupBy'
           description: What the client groups by when the view opens, for list and board views. Pass it to groupRecords.
@@ -41868,7 +41873,6 @@ components:
       required:
       - name
       - expectedName
-      - accessRequestsEnabled
       properties:
         name:
           type: string
@@ -41881,8 +41885,8 @@ components:
           maxLength: 120
         accessRequestsEnabled:
           type: boolean
-          description: Whether eligible home-space members can submit new project access requests. Disabling requests
-            leaves pending requests open.
+          description: Whether eligible home-space members can submit new project access requests. Omit it to leave the
+            setting unchanged. Disabling requests leaves pending requests open.
       additionalProperties: false
     BusinessLineDirectory:
       type: object
@@ -47577,6 +47581,7 @@ components:
       - typeId
       - fieldId
       - relationId
+      - candidateScope
       properties:
         typeId:
           $ref: '#/components/schemas/Id'
@@ -47586,8 +47591,7 @@ components:
           $ref: '#/components/schemas/Id'
         candidateScope:
           $ref: '#/components/schemas/CrossSpaceCandidateScope'
-          description: Restricts new links. On replacement, an omitted or empty candidateScope leaves the binding with
-            no scope restrictions.
+          description: Restricts new links. An empty object means that the binding has no restrictions.
       additionalProperties: false
     CrossSpaceCandidateScope:
       type: object

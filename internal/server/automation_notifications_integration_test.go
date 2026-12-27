@@ -201,7 +201,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	reusedConfig, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), reused.ID)
 	must(t, err)
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, reused.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, reused.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	activated, err := world.Automation.ActivateProjectAutomationTemplate(ctx, automationActorForAPITest(t, admin), reused.ID, ruleID,
 		automationmodel.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: reusedConfig.Revision, InstallationID: installation.Installation.ID})

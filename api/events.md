@@ -24,7 +24,7 @@ Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和
 
 | type | 提交条件 | data |
 |---|---|---|
-| `work_item.created` | 创建工作项或任务 | `typeId`、`ownerId`、`assigneeIds`，已设置时包含 `status`、`statusCategory`、`schedule`、`businessLineId`、`displayCode`。使用已配置流程时包含 `workflowId`；由批量导入创建时额外包含 `origin: "import"` 和 `importId` |
+| `work_item.created` | 创建工作项或任务 | `typeId`、`ownerId`、`assigneeIds`，已设置时包含 `status`、`statusCategory`、`schedule`、`businessLineId`、`displayCode`。类型绑定命名工作流时包含 `workflowId`，未绑定时省略。由批量导入创建时额外包含 `origin: "import"` 和 `importId` |
 | `work_item.import_completed` | 批量导入任务执行结束（成功、部分成功、失败或已取消） | 创建和更新都返回 `importId`、`mode`（`create` 或 `update`）、`typeId`、`status`、`totalRows`、`createdRows`、`updatedRows`、`unchangedRows`、`failedRows`、`skippedRows`。各项计数为 0 时也返回。资源类型为 `record_import`，资源 ID 为导入会话 UUIDv7。仅当目标工作项类型对项目全员可见且无读权限组限制时向客户应用公开 |
 | `work_item.business_line_changed` | 工作项改选或清空业务线 | `previousBusinessLineId`、`businessLineId`。两者均在正文中，未分配一侧为 `null`。按工作项事件权限向客户应用公开 |
 | `work_item.updated` | 名称或自定义字段变化 | `titleChanged`、`fieldIds`。由批量导入更新时另含 `origin: "import"` 和 `importId` |
@@ -37,7 +37,8 @@ Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和
 | `work_item.node_confirmed` | 本轮负责人确认实际写入，或已提交的个人结论实际修改 | `nodeId`、`attempt`、`workflowId`、`completed`。配置了完成结论的节点附带个人结论 `conclusionId`；修改已提交的结论时包含 `conclusionRevised: true`；整体结论未通过而节点保持进行中时包含 `conclusionBlocked: true`。完成意见正文留在受限的节点和工作项历史中 |
 | `work_item.node_completed` | 人工确认规则、跨空间联动或交付物自动完成条件满足时 | `nodeId`、`attempt`、`workflowId`、`selectedSuccessorIds`。业务线授权完成时包含 `confirmationOverridden: true`。必需交付物触发时包含 `completionTrigger: "deliverables"`，系统身份在内部审计中可查。配置了完成结论的节点附带整体结论 `conclusionId`、`conclusionOutcome`（`passed`、`failed`、`neutral`）和 `conclusionSource`（`single`、`rule`、`independent`、`override`） |
 | `work_item.node_confirmation_overridden` | 业务线授权完成节点的内部审计 | 节点、轮次、流程、业务线和授权角色。原因进入内部历史。客户订阅使用 `work_item.node_completed` |
-| `work_item.workflow_migrated` | 工作项显式升级流程 | `workflowId`、`previousStatus`、`status`，可解析流程状态分类时包含 `statusCategory` |
+| `work_item.type_changed` | 工作项变更类型 | `previousTypeId`、`typeId`、`previousStatus`、`status`、`statusCategory`、`fieldIds`、`droppedFieldIds`。原类型绑定命名工作流时包含 `previousWorkflowId`，目标类型绑定命名工作流时包含 `workflowId` |
+| `work_item.workflow_migrated` | 工作项显式升级流程 | `previousStatus`、`status`，目标类型绑定命名工作流时包含 `workflowId`，可解析流程状态分类时包含 `statusCategory` |
 | `work_item.node_returned` | 活动节点退回至允许的上游节点 | `nodeId`、`attempt`、`workflowId`、`targetNodeId`、`targetAttempt`。业务线授权退回时包含 `delegated: true`。实际启动以 `work_item.node_activated` 为准 |
 | `work_item.node_assignees_changed` | 更新独立分配的节点负责人。默认规则可在创建时初始化名单，或在依赖项变化时补填仍为空的名单 | 客户订阅包含 `nodeId` 和 `workflowId`。成员明细进入内部审计。跨空间字段联动触发的补填在内部沿用该次联动的系统身份，客户投影省略操作者 |
 | `work_item.node_confirmations_revoked` | 节点指派、流程角色或项目权限变更使活动轮次中的确认失效 | `attempts`，每项含 `nodeId`、`attempt` |
@@ -52,13 +53,13 @@ Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和
 | `work_item.comment_created`、`work_item.comment_updated`、`work_item.comment_deleted` | 有权限的成员创建、修改或删除工作项评论或回复。附件变动计入评论修订，表情变动不产生事件 | `recordId` 和 `commentId`。信封的资源类型为 `record_comment`，修订对应评论。进入内部审计和 outbox，正文通过有权限的评论 API 查询 |
 | `work_item.comment_mentioned` | 新建或编辑评论时有新增的成员提及关系 | 内部审计记录评论 ID、修订及新增的成员 ID。公开订阅使用可见工作项，`data` 为空对象。工作项历史省略提及名单 |
 | `project.created` | 从空白定义或复制模板发布版本创建项目 | `spaceId`、`templateId`。自定义模板记录实际复制的 `templateRevision`。显式选择部分模板内容时记录 `templateParts`，生成示例时记录 `includeSampleData: true`，替换权限组时记录 `permissionGroupMappingCount`。 |
-| `project.settings_updated` | 项目或空间管理员修改项目名称或访问申请开关 | `changedFields`。资源为 `project_settings`，供内部审计及 outbox 使用，变更前后的值保存在项目配置审计 |
+| `project.settings_updated` | 项目或空间管理员修改项目名称或访问申请开关。仅改名时省略 `accessRequestsEnabled`，开关保持原值 | `changedFields`。资源为 `project_settings`，供内部审计及 outbox 使用，变更前后的值保存在项目配置审计 |
 | `project.config_published` | 发布包含工作项类型、模块、关系或工作流的项目配置修订 | `revision` |
 | `project.record_preset_created` | 创建工作项预设 | `presetId`、`typeId`、`name`，仅供内部审计及 outbox 使用 |
 | `project.record_preset_updated` | 预设内容实际发生变化 | `presetId`、`typeId`、`name`，仅供内部审计及 outbox 使用 |
 | `project.record_preset_deleted` | 成员删除工作项预设 | `presetId`、`typeId`、`name`，仅供内部审计及 outbox 使用 |
 | `project.role_default_bindings_updated` | 项目管理员保存变化后的默认人员映射 | `revision`、`bindingKeys`。供内部 outbox 使用 |
-| `project.cross_space_field_bindings_updated` | 项目管理员更新跨空间字段映射或候选范围，或采用新定义时清理已移除字段的映射 | `revision`。供内部 outbox 使用 |
+| `project.cross_space_field_bindings_updated` | 项目管理员更新跨空间字段映射或候选范围，或采用新定义时清理已移除字段的映射。替换请求和响应中的每条绑定均包含 `candidateScope`，`{}` 表示无限制 | `revision`。供内部 outbox 使用 |
 | `project.cross_project_date_rule_bindings_updated` | 项目管理员改动跨项目日期规则默认绑定 | `revision`、`bindingCount`，供内部 outbox 使用 |
 | `project.template_created` | 从已发布的配置保存模板，事件归属来源项目 | `templateId`、`configRevision`，空间模板附带 `spaceId` 和版本来源 |
 | `project.access_request_submitted`、`project.access_request_decided`、`project.access_request_withdrawn`、`project.access_request_closed` | 提交、审批、撤回申请，或通过其他途径加入项目时关闭申请 | 资源为 `project_access_request`，含申请 ID 和修订。数据只有 `status`，仅用于内部审计和 outbox。项目或空间回收时批量关闭申请，沿用回收事件 |
@@ -66,7 +67,7 @@ Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和
 | `project.member_role_changed` | 成员的项目角色变化 | `memberId`、`previousRole`、`role` |
 | `project.member_removed` | 成员移出项目 | `memberId`、`previousRole` |
 | `project.view_created` | 保存共享视图 | `viewId`，供内部审计及 outbox 使用 |
-| `project.view_updated` | 共享视图设置、固定清单或授权实际发生变化 | `viewId`，供内部审计及 outbox 使用。名单通过受控 API 读取 |
+| `project.view_updated` | 共享视图设置、固定清单或授权实际发生变化。编辑 `board` 模式的视图需提交 `board` 对象。受限编辑者原样提交可见设置，无可见设置时提交 `{}` | `viewId`，供内部审计及 outbox 使用。名单通过受控 API 读取 |
 | `project.view_deleted` | 删除共享视图 | `viewId`，供内部审计及 outbox 使用 |
 | `project.view_restored` | 从回收站恢复共享视图 | `viewId`，供内部审计及 outbox 使用 |
 | `task_template.applied` | 按已发布任务模板创建整批子任务并提交配置的节点归属和依赖 | `parentId`、`templateId`、`taskIds`、`configRevision`。自动排期附带 `calendarRevision` 和 `scheduleDirection` |
@@ -117,9 +118,9 @@ Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和
 
 自动化规则和模板的 `actions` 按执行顺序保存 1 至 10 个动作。定时指标摘要规则只有一个 `send_metric_digest` 动作。规则和模板均保存 `conditionMatch`（`all` 或 `any`）。每个条件保存 `operator`，需要比较值的操作符通过 `value` 取得操作数。
 
-状态转换动作和集合的状态筛选用 `workflowId` 指定工作流，工作项类型未绑定命名工作流时省略，表示默认流程。状态停留使用 `statusId`，可用 `workflowId` 限定流程。节点停留和节点日期触发器通过 `nodeIds` 限定节点，节点激活和完成事件通过 `nodeId` 限定单个节点。
+状态转换动作和集合的状态筛选必须与工作项类型的工作流绑定一致。类型绑定命名工作流时必填 `workflowId`，未绑定时省略该字段，使用默认流程。空字符串和 `null` 均无效。状态停留使用 `statusId`，可用 `workflowId` 限定流程。节点停留和节点日期触发器通过 `nodeIds` 限定节点，节点激活和完成事件通过 `nodeId` 限定单个节点。
 
-自动化以项目应用安装身份写入业务事件。内部记录的 `actor.automationRunId` 指向执行回执，工作项历史也可读取该运行标识。公开订阅使用既有应用操作者投影。自动化规则只消费其他来源的合格工作项事件，业务动作继续对外分发。
+自动化以项目应用安装身份写入业务事件。设置应用项目授权时须同时提交 `role` 和布尔值 `automationAssign`，仅 `editor` 可以获得自动化指派权限。内部记录的 `actor.automationRunId` 指向执行回执，工作项历史也可读取该运行标识。公开订阅使用既有应用操作者投影。自动化规则只消费其他来源的合格工作项事件，业务动作继续对外分发。
 
 `automation.template_activated` 记录项目管理员首次启用模板规则，资源是 `automation_rule` 及其首个修订。内部数据包含 `presetId`、`projectConfigRevision` 和 `installationId`。应用绑定、规则首版、审计和 outbox 同事务提交。同一应用重试沿用现有绑定和当前规则版本。客户订阅使用公开事件目录，规则执行产生的合格业务事件照常投递。
 

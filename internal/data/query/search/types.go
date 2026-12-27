@@ -13,6 +13,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	searchquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/search"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	"github.com/AsterLabsHQ/aster-server/internal/data/searchtext"
@@ -135,15 +136,32 @@ func searchCursorScope(subject authz.Subject, input searchquery.GlobalSearchInpu
 	return base64.RawURLEncoding.EncodeToString(sum[:]), nil
 }
 
-func decodeSearchPosition(raw, scope string) (searchPosition, error) {
+func (position searchPosition) matchesCategory(category string) bool {
+	if position.Score >= scoreRecordCode && category != SearchWorkItems {
+		return false
+	}
+	switch category {
+	case SearchWorkItems:
+		return position.Kind == "work_item" && position.ProjectID != "" && platformid.IsValidUUIDv7(position.ID)
+	case SearchProjects:
+		return position.Kind == "project" && position.ProjectID == position.ID
+	case SearchViews:
+		return position.Kind == "view"
+	case SearchCharts:
+		return position.Kind == "chart" || position.Kind == "dashboard"
+	default:
+		return false
+	}
+}
+
+func decodeSearchPosition(raw, scope, category string) (searchPosition, error) {
 	var position searchPosition
 	if raw == "" {
 		return position, nil
 	}
-	body, err := base64.RawURLEncoding.DecodeString(raw)
-	if err != nil || json.Unmarshal(body, &position) != nil || position.Scope != scope ||
+	if !validate.DecodeCursor(raw, 1024, &position) || position.Scope != scope ||
 		position.Score < 1 || position.Score > scoreFullRecordCode || position.UpdatedAt.IsZero() ||
-		!configIdentifier.MatchString(position.Kind) || !configIdentifier.MatchString(position.ID) ||
+		!position.matchesCategory(category) || !configIdentifier.MatchString(position.ID) ||
 		(position.ProjectID != "" && !configIdentifier.MatchString(position.ProjectID)) {
 		return searchPosition{}, invalidSearchCursor()
 	}

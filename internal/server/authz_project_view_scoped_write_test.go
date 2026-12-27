@@ -70,6 +70,8 @@ func TestAuthorizationSavedViewScopedSettingsWriteOnPostgres(t *testing.T) {
 			restricted.ViewInput, restricted.Revision = changed.ViewInput, changed.Revision
 		}
 		restricted.Board = nil
+		world.http.request(http.MethodPut, path, actor, restricted, http.StatusBadRequest)
+		restricted.Board = &viewsmodel.ProjectBoardViewSettings{}
 		denied := world.http.request(http.MethodPut, path, actor, restricted, http.StatusForbidden)
 		if !bytes.Contains(denied, []byte("project_view_criteria_forbidden")) {
 			t.Fatalf("scoped board clear bypassed the authorization gate: %s", denied)

@@ -122,7 +122,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	bind := func(project definitionmodel.Project, revision int64, relationID string) crossspacemodel.ProjectCrossSpaceFieldBindings {
 		t.Helper()
 		result, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID, crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{
-			ExpectedRevision: revision, Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: fieldID, RelationID: relationID}},
+			ExpectedRevision: revision, Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: fieldID, RelationID: relationID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}}},
 		})
 		must(t, err)
 		return result
@@ -185,7 +185,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	must(t, err)
 	installation, err := world.OpenPlatform.InstallApplication(ctx, actorSubject(admin), admin.RequestID, openplatformbiz.InstallApplicationInput{ApplicationID: appDefinition.ID, Scopes: appDefinition.Scopes})
 	must(t, err)
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, source.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, source.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	token, err := world.OpenPlatform.IssueApplicationToken(ctx, installation.Installation.TenantID, installation.ClientID, installation.ClientSecret, appDefinition.Scopes)
 	must(t, err)

@@ -485,7 +485,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	csRel, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(admin), peerSpace.ID, csRel.ID, csRel.Revision)
 	must(t, err)
 	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID, crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{
-		Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "delivery", RelationID: csRel.ID}},
+		Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "delivery", RelationID: csRel.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}}},
 	})
 	must(t, err)
 
@@ -609,7 +609,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 	readInst, err := repo.OpenPlatform.InstallApplication(ctx, testSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: readApp.ID, Scopes: readScopes})
 	must(t, err)
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, readInst.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, readInst.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	readAppActor := issueEventTestPrincipal(t, repo, readInst, readScopes)
 	_, err = importer.CreateRecordImport(ctx, importExportActorForTest(t, readAppActor), project.ID, importexportbiz.CreateRecordImportInput{
@@ -622,7 +622,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 	writeInst, err := repo.OpenPlatform.InstallApplication(ctx, testSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: writeApp.ID, Scopes: writeScopes})
 	must(t, err)
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, writeInst.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, writeInst.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	writeAppActor := issueEventTestPrincipal(t, repo, writeInst, writeScopes)
 

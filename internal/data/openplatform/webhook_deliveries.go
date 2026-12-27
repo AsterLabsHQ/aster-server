@@ -63,7 +63,7 @@ func webhookDeliveryCursor(cursor string, row eventSubscriptionRow) (int64, erro
 		return 0, invalidCursor
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
-	if err != nil {
+	if err != nil || len(raw) != webhookDeliveryCursorSize {
 		return 0, invalidCursor
 	}
 	position, err := openWebhookDeliveryCursor(row, raw)

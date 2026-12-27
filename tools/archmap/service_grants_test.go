@@ -3,10 +3,41 @@ package archmap
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestRelayGrants(t *testing.T) {
+	manifest, err := os.ReadFile("../../" + ServiceGrantsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for line := range strings.Lines(string(manifest)) {
+		row := strings.TrimSuffix(strings.TrimSpace(line), ",")
+		if strings.HasPrefix(row, "('aster_relay_runtime',") {
+			got = append(got, row)
+		}
+	}
+	want := []string{
+		"('aster_relay_runtime', 'message_outbox', 'per_service_infra', 's', '', NULL)",
+		"('aster_relay_runtime', 'message_quarantine', 'per_service_infra', 's', '', NULL)",
+		"('aster_relay_runtime', 'message_relay_queue', 'per_service_infra', 'sul', '', NULL)",
+		"('aster_relay_runtime', 'runtime_schema_status', '', 's', '', NULL)",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("unexpected relay grants: %v", got)
+	}
+	shared, err := os.ReadFile("../../" + ActiveSchemaPath + "/desired.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(shared, []byte("'message_quarantine'")) {
+		t.Error("aster_runtime must not have access to message_quarantine")
+	}
+}
 
 func TestServiceGrants(t *testing.T) {
 	inventory := SQLInventory{

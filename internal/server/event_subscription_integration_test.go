@@ -82,7 +82,7 @@ func TestEventSubscriptionsOnPostgres(t *testing.T) {
 		ApplicationID: manageDefinition.ID, Scopes: []string{openplatformbiz.ApplicationScopeEventsManage},
 	})
 	must(t, err)
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, manageInstallation.Installation.ID, first.project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, manageInstallation.Installation.ID, first.project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	unapproved := input
 	unapproved.InstallationID = manageInstallation.Installation.ID
@@ -175,7 +175,7 @@ func TestEventSubscriptionsOnPostgres(t *testing.T) {
 		t.Fatalf("checkpoint did not resume from its scoped watermark: %+v", afterCheckpoint)
 	}
 	assertSubscriptionWorkItem(t, afterCheckpoint.Items[0], first, "work_item.created", fresh.ID)
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, first.credential.Installation.ID, first.project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, first.credential.Installation.ID, first.project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	_, err = world.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, readOnlyApp), subscription.ID, openplatformbiz.EventFeedQuery{Cursor: afterCheckpoint.NextCursor})
 	must(t, err)
@@ -183,7 +183,7 @@ func TestEventSubscriptionsOnPostgres(t *testing.T) {
 	must(t, world.OpenPlatform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, first.credential.Installation.ID, first.project.ID))
 	_, err = world.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, readOnlyApp), subscription.ID, openplatformbiz.EventFeedQuery{})
 	requireDomainError(t, err, http.StatusGone, "event_subscription_revoked")
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, first.credential.Installation.ID, first.project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, first.credential.Installation.ID, first.project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	_, err = world.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, readOnlyApp), subscription.ID, openplatformbiz.EventFeedQuery{Cursor: afterCheckpoint.NextCursor})
 	requireDomainError(t, err, http.StatusGone, "event_subscription_revoked")
@@ -408,7 +408,7 @@ func TestWebhookDeliveryLeasesAndRevocationOnPostgres(t *testing.T) {
 		t.Fatal("revoked grant still passed the pre-send check on an already leased job")
 	}
 	must(t, world.OpenPlatform.FinishWebhookDelivery(ctx, *resumed, webhook.DeliveryResult{StatusCode: 204}))
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, installation.credential.Installation.ID, installation.project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, installation.credential.Installation.ID, installation.project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	afterRevocation, err := world.OpenPlatform.LeaseWebhookDelivery(ctx)
 	must(t, err)
@@ -439,7 +439,7 @@ func installEventTestApplication(t *testing.T, world *projectfixture.World, owne
 	project, _ := createApplicationNodeProject(t, world, owner, projectName)
 	credential, err := world.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, owner), owner.RequestID, openplatformbiz.InstallApplicationInput{ApplicationID: applicationID, Scopes: scopes})
 	must(t, err)
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	return eventTestInstallation{owner: owner, app: issueEventTestPrincipal(t, world, credential, nil), credential: credential, project: project}
 }

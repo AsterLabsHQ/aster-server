@@ -70,7 +70,9 @@ func TestPrivateAndSharedSavedViewsOnPostgres(t *testing.T) {
 	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, personal.ID, viewsmodel.ProjectViewEditInput{ViewInput: personal.ViewInput, Revision: personal.SettingsRevision})
 	requireViewStatus(t, err, http.StatusNotFound)
 	must(t, repo.Views.DeleteView(ctx, viewFixtureActor(t, admin), project.ID, personal.ID, personal.LifecycleRevision))
-	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, viewer), project.ID, shared.ID, viewsmodel.ProjectViewEditInput{ViewInput: shared.ViewInput, Revision: shared.SettingsRevision})
+	edited := shared.ViewInput
+	edited.Board = &viewsmodel.ProjectBoardViewSettings{}
+	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, viewer), project.ID, shared.ID, viewsmodel.ProjectViewEditInput{ViewInput: edited, Revision: shared.SettingsRevision})
 	requireViewStatus(t, err, http.StatusForbidden)
 	requireViewStatus(t, repo.Views.DeleteView(ctx, viewFixtureActor(t, viewer), project.ID, shared.ID, shared.LifecycleRevision), http.StatusForbidden)
 
@@ -162,11 +164,14 @@ func TestPrivateAndSharedSavedViewsOnPostgres(t *testing.T) {
 	}
 	edit.Revision, edit.Board = renamed.SettingsRevision, nil
 	_, err = viewsReader.do(ctx, admin, http.MethodPut, path, edit)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_json")
+	edit.Board = &viewsmodel.ProjectBoardViewSettings{}
+	_, err = viewsReader.do(ctx, admin, http.MethodPut, path, edit)
 	must(t, err)
 	cleared, err := viewsReader.View(ctx, admin, project.ID, board.ID)
 	must(t, err)
 	if cleared.Board != nil || cleared.SettingsRevision == renamed.SettingsRevision {
-		t.Fatalf("omitting the board did not clear it: %+v", cleared)
+		t.Fatalf("empty settings did not clear the board: %+v", cleared)
 	}
 	must(t, repo.Views.DeleteView(ctx, viewFixtureActor(t, admin), project.ID, board.ID, cleared.LifecycleRevision))
 	adminViews, err = viewsReader.Views(ctx, admin, project.ID)
@@ -174,14 +179,13 @@ func TestPrivateAndSharedSavedViewsOnPostgres(t *testing.T) {
 	if adminViews[0].Stale {
 		t.Fatal("the historical workflow status stopped resolving")
 	}
-	edited := shared.ViewInput
 	edited.Name = "团队评审看板"
 	updated, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, shared.ID, viewsmodel.ProjectViewEditInput{ViewInput: edited, Revision: shared.SettingsRevision})
 	must(t, err)
 	if updated.Revision != 2 || updated.Name != edited.Name {
 		t.Fatalf("expected saved update: %+v", updated)
 	}
-	noOp, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, shared.ID, viewsmodel.ProjectViewEditInput{ViewInput: updated.ViewInput, Revision: updated.SettingsRevision})
+	noOp, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, shared.ID, viewsmodel.ProjectViewEditInput{ViewInput: edited, Revision: updated.SettingsRevision})
 	must(t, err)
 	if noOp.Revision != updated.Revision {
 		t.Fatal("no-op update changed the revision")

@@ -12,7 +12,6 @@ import (
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
-	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
@@ -56,21 +55,31 @@ func resolveRecordSortKeys(sorts []workitemquery.RecordFieldSort, fields map[str
 }
 
 func validRecordSortValues(values []recordSortValue, keys []recordSortKey) bool {
-	return len(values) == len(keys) && !slices.ContainsFunc(values, func(value recordSortValue) bool {
-		return (value.Number != "" && (len(value.Text) != 0 || !recordSortNumber.MatchString(value.Number))) ||
-			!utf8.Valid(value.Text) || slices.Contains(value.Text, 0)
-	})
+	if len(values) != len(keys) || len(keys) > maxRecordSortKeys {
+		return false
+	}
+	for i, value := range values {
+		switch keys[i].Kind {
+		case "record.number", "record.status", "record.created_at", "record.updated_at", "record.start_date", "record.due_date",
+			"number", "percentage", "boolean", "select":
+			if len(value.Text) != 0 || (value.Number != "" && !recordSortNumber.MatchString(value.Number)) {
+				return false
+			}
+		default:
+			if value.Number != "" || !utf8.Valid(value.Text) || slices.Contains(value.Text, 0) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // sortedPage selects one page of identifiers by the ordering keys, then reads
 // the projected rows for these identifiers in the same snapshot.
 func (plan projectRecordQuery) sortedPage(ctx context.Context, input workitemquery.RecordQueryInput, scope string, configRevision int64) (workitemquery.RecordQueryPage, error) {
-	position, err := decodeRecordQueryCursor(input.Cursor, scope, configRevision, plan.viewRevision, plan.businessLineDirectoryRevision, plan.order)
+	position, err := decodeRecordQueryCursor(input.Cursor, scope, configRevision, plan.viewRevision, plan.businessLineDirectoryRevision, plan.order, plan.sortKeys...)
 	if err != nil {
 		return workitemquery.RecordQueryPage{}, err
-	}
-	if position.ID != "" && !validRecordSortValues(position.Sort, plan.sortKeys) {
-		return workitemquery.RecordQueryPage{}, errs.Invalid("invalid_cursor", "工作项查询分页标识无效或不属于此查询")
 	}
 	page := workitemquery.RecordQueryPage{Items: []workitemquery.RecordQueryItem{}, ConfigRevision: configRevision, ViewRevision: plan.viewRevision}
 	if plan.spec.AlwaysFalse {

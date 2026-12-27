@@ -235,6 +235,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *projectfixture.W
 
 	requireDomainError(t, repo.Views.DeleteView(ctx, viewActor(actor), project.ID, board.ID, board.LifecycleRevision), http.StatusConflict, "view_bound_to_module")
 	move := board.ViewInput
+	move.Board = &viewsmodel.ProjectBoardViewSettings{}
 	move.TypeID, move.GroupFieldID = "bug", ""
 	_, err = repo.Views.UpdateView(ctx, viewActor(actor), project.ID, board.ID, viewsmodel.ProjectViewEditInput{ViewInput: move, Revision: board.SettingsRevision})
 	requireDomainError(t, err, http.StatusConflict, "view_bound_to_module")
@@ -247,6 +248,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *projectfixture.W
 	template, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(actor), configmodel.CreateTemplateInput{Name: "克隆模块视图", ProjectID: project.ID})
 	must(t, err)
 	renamed := board.ViewInput
+	renamed.Board = &viewsmodel.ProjectBoardViewSettings{}
 	renamed.Name = "已经改名的源视图"
 	board, err = repo.Views.UpdateView(ctx, viewActor(actor), project.ID, board.ID, viewsmodel.ProjectViewEditInput{ViewInput: renamed, Revision: board.SettingsRevision})
 	must(t, err)
@@ -307,6 +309,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *projectfixture.W
 	config, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(actor), project.ID, projectContent(config))
 	must(t, err)
 	move = board.ViewInput
+	move.Board = &viewsmodel.ProjectBoardViewSettings{}
 	move.TypeID, move.GroupFieldID = "", ""
 	board, err = repo.Views.UpdateView(ctx, viewActor(actor), project.ID, board.ID, viewsmodel.ProjectViewEditInput{ViewInput: move, Revision: board.SettingsRevision})
 	must(t, err)

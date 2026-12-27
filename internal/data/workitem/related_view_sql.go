@@ -498,7 +498,7 @@ func discoverRelatedViewOperationColumnsStatic(ctx context.Context, anchor cross
 
 func queryRecordRelatedViewOperationsStatic(ctx context.Context, anchor crossSpaceLinkReadAnchor, sources []detailRelatedSource,
 	definitions []configmodel.ProjectRelatedViewColumn, available []RecordRelatedViewColumn, operations RecordRelatedViewOperations,
-	position relatedViewOperationCursor, limit int) ([]detailRelatedRow, error) {
+	position detailRelatedPosition, limit int) ([]detailRelatedRow, error) {
 	columns, err := recordRelatedViewOperationsColumns(operations, available)
 	if err != nil {
 		if position.RecordID != "" {

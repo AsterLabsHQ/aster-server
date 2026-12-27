@@ -845,6 +845,14 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
+	skippedItem, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "story", Title: "无需跟进",
+	}, "")
+	must(t, err)
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, skippedItem.ID, workitemtx.UpdateRecordTxInput{
+		Revision: skippedItem.Revision, Values: map[string]json.RawMessage{"tag": json.RawMessage(`"ignore"`)},
+	})
+	must(t, err)
 	spawnItem, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "story", Title: "源事项",
 	}, "")
@@ -860,7 +868,15 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 	}
 	spawnRuns, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, createAndEditID, automationmodel.RecordPageQuery{})
 	must(t, err)
-	if len(spawnRuns.Items) != 1 || spawnRuns.Items[0].Status != "succeeded" ||
+	if len(spawnRuns.Items) != 2 {
+		t.Fatalf("expected a triggered run and a condition miss: %+v", spawnRuns.Items)
+	}
+	skipped := spawnRuns.Items[1]
+	if skipped.SourceRecordID != skippedItem.ID || skipped.Status != "skipped" || skipped.ReasonCode != "conditions_not_met" ||
+		skipped.Steps != nil || skipped.ResultRecordID != "" {
+		t.Fatalf("unexpected pre-execution skip: %+v", skipped)
+	}
+	if spawnRuns.Items[0].SourceRecordID != spawnItem.ID || spawnRuns.Items[0].Status != "succeeded" ||
 		spawnRuns.Items[0].ResultRecordID == "" || spawnRuns.Items[0].ResultRecordID == spawnItem.ID ||
 		len(spawnRuns.Items[0].Steps) != 3 || spawnRuns.Items[0].Steps[0].ResultRecordID != spawnRuns.Items[0].ResultRecordID ||
 		spawnRuns.Items[0].Steps[1].ResultRecordID != spawnItem.ID || spawnRuns.Items[0].Steps[2].ChannelDelivery == nil {
@@ -920,7 +936,7 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 	}
 
 	// 5. Reduced installation grant blocks execution and preview.
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	reducedItem, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "story", Title: "降权后事项", Values: map[string]json.RawMessage{"tag": json.RawMessage(`"chain"`)},

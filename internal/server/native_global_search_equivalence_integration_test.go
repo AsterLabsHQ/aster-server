@@ -649,7 +649,7 @@ func TestGlobalSearchEquivalenceHighHitCapOnPostgres(t *testing.T) {
 	// Application granted both projLow and projHigh.
 	appScopes := []string{openplatformbiz.ApplicationScopeWorkItemsRead, openplatformbiz.ApplicationScopeProjectsRead}
 	cred := installViewFixtureApp(t, repo, admin, projLow, "高命中等价应用", "viewer", appScopes)
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, cred.Installation.ID, projHigh.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, cred.Installation.ID, projHigh.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	appActor := issueViewFixtureApp(t, repo, cred, appScopes)
 

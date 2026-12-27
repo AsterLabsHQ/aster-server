@@ -53,8 +53,8 @@ func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
 		return relation
 	}
 	relation, old := approve("交付关系"), approve("旧关联")
-	binding := crossspacemodel.ProjectCrossSpaceFieldBinding{TypeID: "bug", FieldID: "delivery", RelationID: relation.ID}
-	oldBinding := crossspacemodel.ProjectCrossSpaceFieldBinding{TypeID: "bug", FieldID: "obsolete", RelationID: old.ID}
+	binding := crossspacemodel.ProjectCrossSpaceFieldBinding{TypeID: "bug", FieldID: "delivery", RelationID: relation.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}}
+	oldBinding := crossspacemodel.ProjectCrossSpaceFieldBinding{TypeID: "bug", FieldID: "obsolete", RelationID: old.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}}
 	set := func(revision int64, items ...crossspacemodel.ProjectCrossSpaceFieldBinding) (crossspacemodel.ProjectCrossSpaceFieldBindings, error) {
 		t.Helper()
 		return crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID, crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{
@@ -128,11 +128,9 @@ func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
 		}
 	}
 
-	clearing := binding
-	clearing.CandidateScope = &crossspacemodel.CrossSpaceCandidateScope{}
-	cleared, err := set(retained.Revision, clearing)
+	cleared, err := set(retained.Revision, binding)
 	must(t, err)
-	if cleared.Revision != retained.Revision+1 || cleared.Bindings[0].CandidateScope != nil || !allows("mobile", "closed", "draft") {
+	if cleared.Revision != retained.Revision+1 || cleared.Bindings[0].CandidateScope == nil || !cleared.Bindings[0].CandidateScope.Empty() || !allows("mobile", "closed", "draft") {
 		t.Fatalf("explicit clear was not persisted: %+v", cleared)
 	}
 }

@@ -207,9 +207,9 @@ func seedWorld(t *testing.T, ctx context.Context, db *sql.DB, suffix string, ext
 		       ($1, $5, 'type-issue', 'issue', 'Issue', 'project', '{}'::text[], '[]'::jsonb, $3::jsonb, '{}'::jsonb)`,
 		w.tenantID, w.projA, wfJSON, w.groupID, w.projB)
 	execSQL(t, ctx, db, `INSERT INTO project_record_flows (tenant_id, project_id, config_revision, type_id, flow_key, snapshot)
-		VALUES ($1, $2, 1, 'type-task', 'default', $3::jsonb),
-		       ($1, $2, 1, 'type-secret', 'default', $3::jsonb),
-		       ($1, $4, 1, 'type-issue', 'default', $3::jsonb)`,
+		VALUES ($1, $2, 1, 'type-task', '', $3::jsonb),
+		       ($1, $2, 1, 'type-secret', '', $3::jsonb),
+		       ($1, $4, 1, 'type-issue', '', $3::jsonb)`,
 		w.tenantID, w.projA, flowSnap, w.projB)
 
 	formulaJSON := `{"resultKind":"number","expression":{"op":"multiply","args":[{"op":"field","fieldId":"f_score"},{"op":"literal","kind":"number","value":"2"}]}}`
@@ -245,10 +245,10 @@ func seedWorld(t *testing.T, ctx context.Context, db *sql.DB, suffix string, ext
 
 	// Records in projA (created_at descending: A3 > A2 > A1; score: A1=30, A2=10, A3=20).
 	execSQL(t, ctx, db, `INSERT INTO records (tenant_id, project_id, id, type_id, title, status, revision, attributes, business_line_id, business_line_space_id, created_by_member_id, config_revision, flow_key, created_at, updated_at, record_header_changed_at)
-		VALUES ($1, $2, $3::uuid, 'type-task', 'Alpha Task', 'open', 1, $4::jsonb, 'bl-sub', $5, $6, 1, 'default', $7, $7, $7),
-		       ($1, $2, $8::uuid, 'type-task', 'Beta Task', 'open', 1, $9::jsonb, 'bl-root', $5, $10, 1, 'default', $11, $11, $11),
-		       ($1, $2, $12::uuid, 'type-task', 'Gamma Task', 'done', 1, $13::jsonb, NULL, NULL, $6, 1, 'default', $14, $14, $14),
-		       ($1, $2, $15::uuid, 'type-secret', 'Secret Item', 'open', 1, '{}'::jsonb, NULL, NULL, $10, 1, 'default', $16, $16, $16)`,
+		VALUES ($1, $2, $3::uuid, 'type-task', 'Alpha Task', 'open', 1, $4::jsonb, 'bl-sub', $5, $6, 1, '', $7, $7, $7),
+		       ($1, $2, $8::uuid, 'type-task', 'Beta Task', 'open', 1, $9::jsonb, 'bl-root', $5, $10, 1, '', $11, $11, $11),
+		       ($1, $2, $12::uuid, 'type-task', 'Gamma Task', 'done', 1, $13::jsonb, NULL, NULL, $6, 1, '', $14, $14, $14),
+		       ($1, $2, $15::uuid, 'type-secret', 'Secret Item', 'open', 1, '{}'::jsonb, NULL, NULL, $10, 1, '', $16, $16, $16)`,
 		w.tenantID, w.projA,
 		w.recA1, `{"f_score":30,"f_secret":"`+secretVal+`","f_prio":"opt-high"}`, w.spaceID, w.readerID, t0.Add(1*time.Minute),
 		w.recA2, `{"f_score":10,"f_secret":"`+secretVal+`","f_prio":"opt-low"}`, w.adminID, t0.Add(2*time.Minute),
@@ -267,8 +267,8 @@ func seedWorld(t *testing.T, ctx context.Context, db *sql.DB, suffix string, ext
 
 	// Records in projB (weight: B1=25 P0, B2=5 P2).
 	execSQL(t, ctx, db, `INSERT INTO records (tenant_id, project_id, id, type_id, title, status, revision, attributes, created_by_member_id, config_revision, flow_key, created_at, updated_at, record_header_changed_at)
-		VALUES ($1, $2, $3::uuid, 'type-issue', 'Issue One', 'open', 1, '{"f_weight":25,"f_sev":"opt-p0"}'::jsonb, $4, 1, 'default', $5, $5, $5),
-		       ($1, $2, $6::uuid, 'type-issue', 'Issue Two', 'open', 1, '{"f_weight":5,"f_sev":"opt-p2"}'::jsonb, $4, 1, 'default', $7, $7, $7)`,
+		VALUES ($1, $2, $3::uuid, 'type-issue', 'Issue One', 'open', 1, '{"f_weight":25,"f_sev":"opt-p0"}'::jsonb, $4, 1, '', $5, $5, $5),
+		       ($1, $2, $6::uuid, 'type-issue', 'Issue Two', 'open', 1, '{"f_weight":5,"f_sev":"opt-p2"}'::jsonb, $4, 1, '', $7, $7, $7)`,
 		w.tenantID, w.projB, w.recB1, w.adminID, t0.Add(4*time.Minute), w.recB2, t0.Add(30*time.Second))
 
 	if extraHidden {
@@ -277,7 +277,7 @@ func seedWorld(t *testing.T, ctx context.Context, db *sql.DB, suffix string, ext
 			id := mustUUIDv7(t, i)
 			ts := t0.Add(time.Duration(i) * time.Second)
 			execSQL(t, ctx, db, `INSERT INTO records (tenant_id, project_id, id, type_id, title, status, revision, attributes, created_by_member_id, config_revision, flow_key, created_at, updated_at, record_header_changed_at)
-				VALUES ($1, $2, $3::uuid, 'type-secret', $4, 'open', 1, '{}'::jsonb, $5, 1, 'default', $6, $6, $6)`,
+				VALUES ($1, $2, $3::uuid, 'type-secret', $4, 'open', 1, '{}'::jsonb, $5, 1, '', $6, $6, $6)`,
 				w.tenantID, w.projA, id, "Aardvark Hidden "+string('A'+i-50), w.adminID, ts)
 		}
 	}

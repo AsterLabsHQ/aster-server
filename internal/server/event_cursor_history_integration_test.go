@@ -29,7 +29,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		t.Helper()
 		project, err := createAPITestProjectInOwnSpace(t, world, owner, configmodel.CreateProjectInput{Name: name, TemplateID: "software"})
 		must(t, err)
-		_, err = world.OpenPlatform.PutApplicationProjectGrant(t.Context(), identityTestSubject(t, owner), owner.RequestID, credentials.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+		_, err = world.OpenPlatform.PutApplicationProjectGrant(t.Context(), identityTestSubject(t, owner), owner.RequestID, credentials.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 		must(t, err)
 		return eventTestInstallation{owner: owner, app: appActor, project: project, credential: credentials}
 	}

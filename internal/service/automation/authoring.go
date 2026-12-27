@@ -147,8 +147,8 @@ func (v AuthoringValidation) action(raw, trigger []byte, templateAction, recurri
 	switch kind {
 	case "transition_status":
 		var workflow string
-		if json.Unmarshal(fields["workflowId"], &workflow) != nil || !automationmodel.ValidIdentifier(workflow) {
-			return errors.New("status transitions require a workflow identifier")
+		if id := fields["workflowId"]; id != nil && (json.Unmarshal(id, &workflow) != nil || !automationmodel.ValidIdentifier(workflow)) {
+			return errors.New("invalid status transition workflow identifier")
 		}
 		return v.ValidateObjectProperties(raw, "kind", "workflowId", "fromStatusId", "toStatusId")
 	case automationmodel.AutomationSetAssignees:

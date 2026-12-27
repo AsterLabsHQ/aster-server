@@ -14,25 +14,18 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	metricsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/metrics"
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	querypanorama "github.com/AsterLabsHQ/aster-server/internal/data/query/panorama"
 )
 
-const (
-	metricBasicCursorVersion  = 3
-	metricAnchorCursorVersion = 4
-)
-
 type metricDrilldownCursor struct {
-	Version   int        `json:"v"`
-	Scope     string     `json:"scope"`
-	State     string     `json:"state"`
-	ProjectID string     `json:"projectId"`
-	ID        string     `json:"id"`
-	At        *time.Time `json:"at,omitempty"`
-	Title     *string    `json:"title,omitempty"`
-	Anchor    string     `json:"anchor,omitempty"`
+	Scope     string `json:"scope"`
+	State     string `json:"state"`
+	ProjectID string `json:"projectId"`
+	ID        string `json:"id"`
+	Anchor    string `json:"anchor"`
 }
 
 func encodeMetricCursor(position metricDrilldownCursor) (string, error) {
@@ -45,27 +38,16 @@ func decodeMetricOperationCursor(raw, scope, state string, recordAnchor bool) (m
 		return metricDrilldownCursor{}, nil
 	}
 	invalidCursor := errs.Invalid("invalid_cursor", "全景视图分页标识无效或不属于此查询")
-	if len(raw) > 4096 {
-		return metricDrilldownCursor{}, invalidCursor
-	}
-	decoded, err := base64.RawURLEncoding.Strict().DecodeString(raw)
-	if err != nil || !utf8.Valid(decoded) {
-		return metricDrilldownCursor{}, invalidCursor
-	}
 	var cursor metricDrilldownCursor
-	if err := json.Unmarshal(decoded, &cursor); err != nil ||
-		(cursor.Version != metricBasicCursorVersion && cursor.Version != metricAnchorCursorVersion) ||
-		cursor.Scope != scope || !configIdentifier.MatchString(cursor.ProjectID) || !configIdentifier.MatchString(cursor.ID) {
+	if !validate.DecodeCursor(raw, 4096, &cursor) || cursor.Scope != scope ||
+		!validate.ValidCursorDigest(cursor.State) || !configIdentifier.MatchString(cursor.ProjectID) ||
+		!validate.ValidCursorDigest(cursor.Anchor) ||
+		(recordAnchor && !metricsquery.ValidWorkItemID(cursor.ID)) ||
+		(!recordAnchor && !validate.ValidCursorDigest(cursor.ID)) {
 		return metricDrilldownCursor{}, invalidCursor
 	}
 	if cursor.State != state {
 		return metricDrilldownCursor{}, errs.Conflict("stale_query_cursor", "视图或可访问的数据源已更新，请从首屏重新加载")
-	}
-	if cursor.Version != metricAnchorCursorVersion {
-		return metricDrilldownCursor{}, invalidCursor
-	}
-	if (recordAnchor && !metricsquery.ValidWorkItemID(cursor.ID)) || cursor.At != nil || cursor.Title != nil || len(cursor.Anchor) != len(recordQueryChecksum(nil)) {
-		return metricDrilldownCursor{}, invalidCursor
 	}
 	return cursor, nil
 }
@@ -248,7 +230,6 @@ func queryMetricDrilldown[V metricsquery.MetricViewRevision](
 		last := candidates[len(candidates)-1]
 		projectID := plan.sources[last.SourceIndex].ProjectID()
 		page.NextCursor, err = encodeMetricCursor(metricDrilldownCursor{
-			Version:   metricAnchorCursorVersion,
 			Scope:     scope,
 			State:     state,
 			ProjectID: projectID,
@@ -1050,7 +1031,6 @@ func drilldownMetricObjects[V metricsquery.MetricViewRevision](
 		matches = matches[:limit]
 		last := matches[len(matches)-1]
 		page.NextCursor, err = encodeMetricCursor(metricDrilldownCursor{
-			Version:   metricAnchorCursorVersion,
 			Scope:     scope,
 			State:     state,
 			ProjectID: last.key.ProjectID,

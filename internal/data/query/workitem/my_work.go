@@ -39,17 +39,10 @@ func readMyWorkPosition(actor workitemmodel.Actor, input workitemmodel.MyWorkQue
 		return myWorkPosition{Scope: scope}, nil
 	}
 	invalid := errs.Invalid("invalid_cursor", "待办分页标识无效")
-	if len(cursor) > 512 {
-		return myWorkPosition{}, invalid
-	}
 	var p myWorkPosition
-	data, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
-	if err != nil || json.Unmarshal(data, &p) != nil || p.Scope != scope ||
+	if !validate.DecodeCursor(cursor, 512, &p) || p.Scope != scope ||
 		!validate.ConfigIdentifier(p.ProjectID) || !workitemmodel.ValidWorkItemID(p.RecordID) ||
 		(!input.ByDueDate && p.DueDate != "") || !validate.ValidScheduleDate(p.DueDate) {
-		return myWorkPosition{}, invalid
-	}
-	if canonical, err := p.cursor(); err != nil || canonical != cursor {
 		return myWorkPosition{}, invalid
 	}
 	return p, nil

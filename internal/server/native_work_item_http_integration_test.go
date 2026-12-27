@@ -136,7 +136,7 @@ func TestNativeWorkItemHTTPOnPostgres(t *testing.T) {
 		ApplicationID: application.ID, Scopes: scopes,
 	}), nil, http.StatusCreated), &installation)
 	send(http.MethodPut, "/open/v1/application-installations/"+installation.Installation.ID+"/projects/"+projectID,
-		member, `{"role":"viewer"}`, nil, http.StatusOK)
+		member, `{"role":"viewer","automationAssign":false}`, nil, http.StatusOK)
 	basic := new(http.Request)
 	basic.Header = make(http.Header)
 	basic.SetBasicAuth(installation.ClientID, installation.ClientSecret)

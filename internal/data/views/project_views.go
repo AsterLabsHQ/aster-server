@@ -115,6 +115,9 @@ func (s *Service) UpdateView(ctx context.Context, actor Actor, projectID, viewID
 		return SavedView{}, invalid("invalid_view_revision", "请提供当前可编辑视图设置的版本")
 	}
 	input := edit.ViewInput
+	if input.Mode == "board" && input.Board == nil {
+		return SavedView{}, invalid("invalid_view_board", "编辑看板时请提交可见的看板设置，无设置时请提交空对象")
+	}
 	input.Revision = 0
 	if input.RecordIDs != nil {
 		return SavedView{}, invalidFixedViewMembership()

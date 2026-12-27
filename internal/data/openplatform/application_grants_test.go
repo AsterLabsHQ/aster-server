@@ -87,7 +87,7 @@ func TestAutomationAssignmentGrantOnPostgres(t *testing.T) {
 			t.Fatalf("got %d grant audits, want %d", count, audits)
 		}
 	}
-	_, err = service.PutApplicationProjectGrant(ctx, owner, "initial", installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = service.PutApplicationProjectGrant(ctx, owner, "initial", installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	mustOpenPlatform(t, err)
 	check(false, 0, 1)
 	grant, err := put(owner, "editor", true)
@@ -106,7 +106,7 @@ func TestAutomationAssignmentGrantOnPostgres(t *testing.T) {
 	}
 	execOpenPlatform(t, ctx, conn, `ALTER TABLE application_management_audit DROP CONSTRAINT reject_assignment`)
 	check(true, 1, 2)
-	grant, err = service.PutApplicationProjectGrant(ctx, owner, "omit", installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	grant, err = service.PutApplicationProjectGrant(ctx, owner, "omit", installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	mustOpenPlatform(t, err)
 	if grant.AutomationAssign {
 		t.Fatal("omission did not revoke the assignment grant")
@@ -118,9 +118,9 @@ func TestAutomationAssignmentGrantOnPostgres(t *testing.T) {
 	_, err = put(owner, "editor", true)
 	mustOpenPlatform(t, err)
 	check(true, 3, 4)
-	_, err = service.PutApplicationProjectGrant(ctx, owner, "downgrade", installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = service.PutApplicationProjectGrant(ctx, owner, "downgrade", installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	mustOpenPlatform(t, err)
-	_, err = service.PutApplicationProjectGrant(ctx, owner, "upgrade", installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = service.PutApplicationProjectGrant(ctx, owner, "upgrade", installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	mustOpenPlatform(t, err)
 	check(false, 0, 6)
 }

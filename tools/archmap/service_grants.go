@@ -217,14 +217,15 @@ func sharedGrants() map[string]string {
 		"enforce_immutable_account_owner()":                                                                          "x",
 		"enforce_member_account_scope()":                                                                             "x",
 		"enqueue_cross_project_node_start_jobs(text, text, uuid, text)":                                              "x",
-		"event_log_positions":        "si",
-		"event_log_streams":          "siu",
-		"event_outbox":               "siu",
-		"event_outbox_position_seq":  "USAGE",
-		"message_outbox":             "si",
-		"message_relay_queue":        "si",
-		"message_relay_streams":      "siu",
-		"parse_work_item_uuid(text)": "x",
+		"event_log_positions":                 "si",
+		"event_log_streams":                   "siu",
+		"event_outbox":                        "siu",
+		"event_outbox_position_seq":           "USAGE",
+		"message_outbox":                      "si",
+		"message_relay_queue":                 "si",
+		"member_notification_mail_deliveries": "siu",
+		"message_relay_streams":               "siu",
+		"parse_work_item_uuid(text)":          "x",
 		"permission_group_space_allows(text, text, text, text, text)":                                                                    "x",
 		"preserve_panorama_view_scope()":                                                                                                 "x",
 		"preserve_project_view_scope()":                                                                                                  "x",
@@ -310,7 +311,7 @@ func sharedGrants() map[string]string {
     managed_logins media_runs media_staging member_access_tokens member_agent_notifications
     member_automation_notifications member_comment_mention_notifications
     member_follower_notifications member_metric_digest_notifications
-    member_notification_mail_deliveries member_notification_preferences member_notifications
+    member_notification_preferences member_notifications
     member_personal_notifications
     member_project_access_notifications member_record_import_notifications
     member_review_issue_notifications member_sessions member_space_access_notifications

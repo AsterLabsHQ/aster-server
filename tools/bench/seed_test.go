@@ -295,6 +295,17 @@ func TestMultiTenantSeedAndManifestOnPostgres(t *testing.T) {
 	}
 	for i, m := range manifests {
 		tenant := previous.Tenants[i]
+		var policies, charts int64
+		if err := db.QueryRowContext(ctx, `SELECT
+            (SELECT count(*) FROM spaces s JOIN space_access_policies p ON (p.tenant_id,p.space_id)=(s.tenant_id,s.id)
+                WHERE s.tenant_id=$1 AND p.revision=1),
+            (SELECT count(*) FROM metric_charts WHERE tenant_id=$1 AND query_definition->>'object'='work_item')`,
+			tenant.TenantID).Scan(&policies, &charts); err != nil {
+			t.Fatal(err)
+		}
+		if policies != tenant.RowCounts["spaces"] || charts == 0 || charts != tenant.RowCounts["metric_charts"] {
+			t.Fatalf("tenant %d has %d initial access policies and %d work item charts", i, policies, charts)
+		}
 		if m.Seed != opts.Seed || m.ScaleName != opts.Scale.Name || m.TenantID != tenant.TenantID ||
 			m.TenantSlug != tenant.TenantSlug || m.TenantSlug != []string{"bench-test-s42-t01", "bench-test-s42-t02"}[i] ||
 			m.Admin.TenantID() != m.TenantID || m.RestrictedMember.TenantID() != m.TenantID || m.App.TenantID() != m.TenantID ||

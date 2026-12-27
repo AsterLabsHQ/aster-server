@@ -39,7 +39,7 @@ func TestProjectAccessRequestsOnPostgres(t *testing.T) {
 	setEnabled := func(enabled bool) {
 		t.Helper()
 		settings, err := repo.UpdateProjectSettings(ctx, owner, pid, definitionbiz.UpdateProjectSettingsInput{
-			ExpectedName: project.Name, Name: project.Name, AccessRequestsEnabled: enabled,
+			ExpectedName: project.Name, Name: project.Name, AccessRequestsEnabled: &enabled,
 		})
 		must(t, err)
 		if settings.AccessRequestsEnabled != enabled {
@@ -49,7 +49,7 @@ func TestProjectAccessRequestsOnPostgres(t *testing.T) {
 	_, err = repo.ProjectAccessAvailability(ctx, applicant, pid)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	setEnabled(true)
-	settings, err := repo.UpdateProjectSettings(ctx, owner, pid, definitionbiz.UpdateProjectSettingsInput{ExpectedName: project.Name, Name: "新名称", AccessRequestsEnabled: true})
+	settings, err := repo.UpdateProjectSettings(ctx, owner, pid, definitionbiz.UpdateProjectSettingsInput{ExpectedName: project.Name, Name: "新名称"})
 	must(t, err)
 	if !settings.AccessRequestsEnabled {
 		t.Fatal("renaming with intake enabled disabled it")
@@ -143,7 +143,14 @@ func TestProjectAccessRequestsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.DecideProjectAccessRequest(ctx, reviewer, pid, first.ID, reject)
 	requireStatus(t, err, http.StatusNotFound)
+	rename := definitionbiz.UpdateProjectSettingsInput{ExpectedName: project.Name, Name: "更名项目"}
 	setEnabled(false)
+	settings, err = repo.UpdateProjectSettings(ctx, owner, pid, rename)
+	must(t, err)
+	if settings.AccessRequestsEnabled || settings.Name != rename.Name {
+		t.Fatalf("rename after disabling requests: %+v", settings)
+	}
+	project.Name = settings.Name
 	rejected, err := repo.DecideProjectAccessRequest(ctx, owner, pid, first.ID, reject)
 	must(t, err)
 	if rejected.Status != "rejected" || rejected.Revision != 2 || rejected.DecidedByMemberID != admin.MemberID {
@@ -258,7 +265,7 @@ func TestProjectAccessDecisionConcurrencyOnPostgres(t *testing.T) {
 		project, err := repo.CreateProject(ctx, owner, definitionbiz.CreateProjectInput{SpaceID: space.ID, Name: name})
 		must(t, err)
 		_, err = repo.UpdateProjectSettings(ctx, spaceAdmin, project.ID, definitionbiz.UpdateProjectSettingsInput{
-			Name: project.Name, ExpectedName: project.Name, AccessRequestsEnabled: enabled,
+			Name: project.Name, ExpectedName: project.Name, AccessRequestsEnabled: &enabled,
 		})
 		must(t, err)
 		request, err := repo.SubmitProjectAccessRequest(ctx, applicant, project.ID, "key", definitionbiz.SubmitProjectAccessRequestInput{RequestedRole: "editor"})

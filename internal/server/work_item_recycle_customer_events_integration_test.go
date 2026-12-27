@@ -56,7 +56,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	sibling := createProject("有同一个应用授权的兄弟项目")
 	scopes := []string{openplatformbiz.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage}
 	credential := installViewFixtureApp(t, world, admin, project, "生命周期事件应用", "viewer", scopes)
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, sibling.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, sibling.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	app := issueViewFixtureApp(t, world, credential, nil)
 	input := openplatformfixture.CreateEventSubscriptionInput{

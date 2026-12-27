@@ -55,7 +55,7 @@ func TestAutomationRuleConfigurationOnPostgres(t *testing.T) {
 		credential, err := world.OpenPlatform.InstallApplication(ctx, actorSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: approved})
 		must(t, err)
 		id := credential.Installation.ID
-		_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, id, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: role})
+		_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, id, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: role, AutomationAssign: false})
 		must(t, err)
 		return id
 	}
@@ -194,7 +194,7 @@ func TestAutomationRuleConfigurationOnPostgres(t *testing.T) {
 	if paused.Revision != 3 || readRevision(3, false, 0) != oldEpoch {
 		t.Fatal("pausing a disabled revision advanced it or changed its grant epoch")
 	}
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, full, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, full, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	input.ExpectedRevision = paused.Revision
 	input.Trigger.EventType, input.Trigger.StatusID = "work_item.status_changed", "verified"

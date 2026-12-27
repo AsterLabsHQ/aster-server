@@ -30,6 +30,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "周期规则流程筛选")
 	must(t, err)
 	definition := projectfixture.BatchWorkflowMigrationDefinition()
+	definition.Types = append(definition.Types, configmodel.ProjectWorkItemType{ID: "task", Key: "task", Name: "事项"})
 	graph := definition.Workflows[0].NodeFlow
 	graph.Nodes[1].ReturnToNodeIDs = []string{"intake"}
 	graph.Nodes = append(graph.Nodes, configmodel.ProjectWorkflowNode{ID: "handoff", Name: "交接", Completion: "any", RoleIDs: []string{"qa"}, ReturnToNodeIDs: []string{"intake"}})
@@ -98,7 +99,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	request(http.MethodPut, "private-date", newRule("issue", "08:00", map[string]any{
 		"kind": "date_window", "source": "date_field", "fieldId": "private_launch", "fromDays": -1, "toDays": 0,
 	}), http.StatusBadRequest)
-	request(http.MethodPut, "unbound-status", newRule("issue", "08:00", map[string]any{
+	request(http.MethodPut, "missing-bound-workflow", newRule("issue", "08:00", map[string]any{
 		"kind": "status", "operator": "in", "statusIds": []string{"reviewing"},
 	}), http.StatusBadRequest)
 	statusRule := put("status-window", newRule("issue", "08:00", status, category, launch))
@@ -231,9 +232,22 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	_, err = publishAPITestDefinition(ctx, world.Definition, definitionActorForAPITest(t, admin), project.ID, draft)
 	must(t, err)
 	fresh := createIssue("新流程版本重用了相同状态标识", day, true)
-	put("negative-v2-status", newRule("issue", "15:00", launch, map[string]any{
+	put("exclude-waived", newRule("issue", "15:00", launch, map[string]any{
 		"kind": "status", "operator": "not_in", "workflowId": "issue-flow", "statusIds": []string{"waived"},
 	}))
+
+	task, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "task", Title: "默认流程",
+	}, "")
+	must(t, err)
+	move := newRule("task", "16:00", map[string]any{
+		"kind": "status", "operator": "in", "statusIds": []string{"todo"},
+	})
+	move["actions"] = []map[string]any{{"kind": "transition_status", "fromStatusId": "todo", "toStatusId": "in_progress"}}
+	saved := request(http.MethodPut, "default-transition", move, http.StatusOK)
+	if bytes.Contains(saved, []byte(`"workflowId"`)) {
+		t.Fatal("unbound workflow returned a workflowId")
+	}
 
 	assertMatch := func(ruleID string, got []string, want ...string) {
 		t.Helper()
@@ -263,7 +277,8 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	verifyPreview("graph-presence", running.ID, waiting.ID)
 	verifyPreview("node-overdue", running.ID)
 	verifyPreview("node-start-window", running.ID, waiting.ID)
-	verifyPreview("negative-v2-status", fresh.ID)
+	verifyPreview("exclude-waived", fresh.ID)
+	verifyPreview("default-transition", task.ID)
 
 	next := func(at time.Time) bool {
 		t.Helper()
@@ -280,11 +295,11 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	reordered := newRule("issue", "08:00", launch, category, status)
 	reordered["expectedRevision"] = statusRule.Revision
 	put("status-window", reordered)
-	for i := range 28 {
+	for i := range 32 {
 		if !next(firstSlot.AddDate(0, 0, 2)) {
 			break
 		}
-		if i == 27 {
+		if i == 31 {
 			t.Fatal("late batch processing did not drain")
 		}
 	}
@@ -308,5 +323,6 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	verifyRuns("graph-presence", base.Add(12*time.Hour), running.ID, waiting.ID)
 	verifyRuns("node-overdue", base.Add(13*time.Hour), running.ID)
 	verifyRuns("node-start-window", base.Add(14*time.Hour), running.ID, waiting.ID)
-	verifyRuns("negative-v2-status", base.Add(15*time.Hour), fresh.ID)
+	verifyRuns("exclude-waived", base.Add(15*time.Hour), fresh.ID)
+	verifyRuns("default-transition", base.Add(16*time.Hour), task.ID)
 }

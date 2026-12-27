@@ -71,7 +71,7 @@ func TestDocumentExamplesBindToMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	types := componentTypes()
-	checked := 0
+	checked := make(map[string]bool)
 	var walk func(any)
 	walk = func(value any) {
 		switch v := value.(type) {
@@ -80,10 +80,13 @@ func TestDocumentExamplesBindToMessages(t *testing.T) {
 				walk(child)
 			}
 		case map[string]any:
+			for _, child := range v {
+				walk(child)
+			}
 			if example, ok := v["example"].(map[string]any); ok {
-				schema := v["schema"].(map[string]any)
-				if all, ok := schema["allOf"].([]any); ok {
-					schema = all[0].(map[string]any)
+				schema, _ := v["schema"].(map[string]any)
+				if all, ok := schema["allOf"].([]any); ok && len(all) > 0 {
+					schema, _ = all[0].(map[string]any)
 				}
 				ref, ok := schema["$ref"].(string)
 				if !ok {
@@ -107,18 +110,17 @@ func TestDocumentExamplesBindToMessages(t *testing.T) {
 				if err != nil || !bytes.Equal(out, raw) {
 					t.Fatalf("changed %s example: %s", name, out)
 				}
-				checked++
-			}
-			for _, child := range v {
-				walk(child)
+				checked[name] = true
 			}
 		}
 	}
 	for _, methods := range doc.Paths {
 		walk(methods)
 	}
-	if checked == 0 {
-		t.Fatal("the document has no examples")
+	for _, name := range []string{"TenantProfile", "GlobalSearchInput", "CrossProjectRecordQueryInput"} {
+		if !checked[name] {
+			t.Errorf("missing document example for %s", name)
+		}
 	}
 }
 

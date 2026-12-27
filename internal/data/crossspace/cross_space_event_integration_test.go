@@ -35,7 +35,7 @@ func TestCrossSpaceCustomerEventsOnPostgres(t *testing.T) {
 	lateCredential := installLinkTestApplication(t, world, owner, source, "事后获授权应用", "viewer", scopes)
 	grantTarget := func(installationID string) {
 		t.Helper()
-		_, err := world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(owner), owner.RequestID, installationID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+		_, err := world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(owner), owner.RequestID, installationID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 		must(t, err)
 	}
 	grantTarget(credential.Installation.ID)

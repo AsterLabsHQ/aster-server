@@ -125,7 +125,7 @@ func TestCrossProjectPlanDependencyProjectionOnPostgres(t *testing.T) {
 	if appPage := list(app, 1, ""); len(appPage.Items) != 0 || appPage.NextCursor != "" {
 		t.Fatalf("unilateral installation received cross-project data: %+v", appPage)
 	}
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, predecessor.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, predecessor.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	appPage := list(app, 0, "")
 	if len(appPage.Items) != 2 || appPage.Items[0].ID != visibleEdge || appPage.Items[1].ID != nodeEdge {
