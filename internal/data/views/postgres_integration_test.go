@@ -358,9 +358,9 @@ func TestSharedProjectViewCatalogClockRollsBackOnPostgres(t *testing.T) {
 			WHERE (tenant_id, project_id, id)=($1,$2,$3)`, world.tenantID, world.projectID, viewID).Scan(&changedAt))
 		return changedAt
 	}
-	const initial = `{"name":"Catalog original","mode":"list","visibility":"shared","criteriaAudience":"view_readers"}`
-	const settingsOnly = `{"name":"Catalog original","mode":"board","visibility":"shared","criteriaAudience":"view_readers"}`
-	const renamed = `{"name":"Catalog renamed","mode":"board","visibility":"shared","criteriaAudience":"view_readers"}`
+	const initial = `{"name":"Catalog original","mode":"list","visibility":"shared","scope":"condition","criteriaAudience":"view_readers"}`
+	const settingsOnly = `{"name":"Catalog original","mode":"board","visibility":"shared","scope":"condition","criteriaAudience":"view_readers"}`
+	const renamed = `{"name":"Catalog renamed","mode":"board","visibility":"shared","scope":"condition","criteriaAudience":"view_readers"}`
 	tx, err := db.BeginTx(ctx, nil)
 	mustViews(t, err)
 	defer tx.Rollback()
@@ -399,8 +399,8 @@ func TestViewsDomainEndToEndAndTwoWorldNonInterferenceOnPostgres(t *testing.T) {
 	mustViews(t, writer.PersistProjectDetailMetricChartIDs(ctx, tx, worldA.tenantID, worldA.projectID, []viewsmodel.DetailMetricChartIDEntry{
 		{ID: detailID, TypeID: "task", ChartKey: "summary-count"},
 	}))
-	mustViews(t, writer.InsertSharedProjectView(ctx, tx, worldA.tenantID, worldA.projectID, "pub-view", worldA.admin.MemberID(), `{"name":"Published","mode":"list","visibility":"shared","criteriaAudience":"view_readers"}`))
-	mustViews(t, writer.UpdateSharedProjectView(ctx, tx, worldA.tenantID, worldA.projectID, "pub-view", `{"name":"Published v2","mode":"list","visibility":"shared","criteriaAudience":"view_readers"}`, 2))
+	mustViews(t, writer.InsertSharedProjectView(ctx, tx, worldA.tenantID, worldA.projectID, "pub-view", worldA.admin.MemberID(), `{"name":"Published","mode":"list","visibility":"shared","scope":"condition","criteriaAudience":"view_readers"}`))
+	mustViews(t, writer.UpdateSharedProjectView(ctx, tx, worldA.tenantID, worldA.projectID, "pub-view", `{"name":"Published v2","mode":"list","visibility":"shared","scope":"condition","criteriaAudience":"view_readers"}`, 2))
 	_, err = writer.MarkProjectViewDeleted(ctx, tx, worldA.tenantID, worldA.projectID, "pub-view", worldA.admin.MemberID(), 2)
 	mustViews(t, err)
 	mustViews(t, tx.Commit())

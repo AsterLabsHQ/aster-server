@@ -96,7 +96,7 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	_, err = repo.Views.UpdateMetricBoard(ctx, viewsActorForAPITest(t, collaborator), board.ID, input)
 	requireMetricSnapshotError(t, err, http.StatusNotFound, "metric_board_not_found")
 	changed, err := repo.Views.UpdateMetricBoardAccess(ctx, viewsActorForAPITest(t, admin), board.ID, viewsmodel.ViewAccessInput{
-		Revision: updated.Revision, ViewAccessSettings: viewsmodel.ViewAccessSettings{Mode: "space", Grants: access.Grants},
+		Revision: updated.Revision, ViewAccessSettings: viewsmodel.ViewAccessSettings{Mode: "space", Grants: access.Grants, GroupGrants: settings.GroupGrants},
 	})
 	must(t, err)
 	if changed.Revision != updated.Revision+1 || len(changed.GroupGrants) != 1 {
