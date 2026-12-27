@@ -60,8 +60,14 @@ func currentRelayMetrics() *relayMetricSet {
 }
 
 func RunRelay(ctx context.Context, queue eventbusbiz.RelayQueue, publisher eventbusbiz.Publisher) error {
+	return runRelay(ctx, func(ctx context.Context) (bool, error) {
+		return relayNext(ctx, queue, publisher)
+	})
+}
+
+func runRelay(ctx context.Context, next func(context.Context) (bool, error)) error {
 	for ctx.Err() == nil {
-		worked, err := relayNext(ctx, queue, publisher)
+		worked, err := next(ctx)
 		if ctx.Err() != nil {
 			break
 		}
@@ -82,9 +88,11 @@ func RunRelay(ctx context.Context, queue eventbusbiz.RelayQueue, publisher event
 }
 
 type relayFailure struct {
-	stage string
-	lease *eventbusbiz.Lease
-	cause error
+	stage   string
+	worker  string
+	lease   *eventbusbiz.Lease
+	message *eventbusbiz.MessageLease
+	cause   error
 }
 
 func (e relayFailure) Error() string { return e.cause.Error() }
@@ -107,7 +115,26 @@ func logRelayFailure(ctx context.Context, err error) {
 			slog.String("scope_kind", event.ScopeKind), slog.String("scope_id", event.ScopeID),
 			slog.Int64("sequence", event.Sequence), slog.Int("attempt", failure.lease.Attempt))
 	}
+	if failure.worker != "" {
+		attrs = append(attrs, slog.String("worker", failure.worker))
+	}
+	if m := failure.message; m != nil {
+		attrs = append(attrs, slog.String("event_id", m.EventID), slog.String("tenant_id", m.TenantID),
+			slog.String("source", m.Source), slog.String("destination", m.Destination),
+			slog.Int64("sequence", m.StreamSequence), slog.Int("attempt", m.Attempt))
+	}
 	slog.LogAttrs(ctx, slog.LevelWarn, "event relay attempt failed", attrs...)
+}
+
+func relayPublishContext(ctx context.Context, span trace.Span, parent, state string) (context.Context, context.CancelFunc) {
+	if parent != "" {
+		carrier := propagation.MapCarrier{"traceparent": parent, "tracestate": state}
+		ctx = propagation.TraceContext{}.Extract(ctx, carrier)
+		if origin := trace.SpanContextFromContext(ctx); origin.IsRemote() {
+			span.AddLink(trace.Link{SpanContext: origin})
+		}
+	}
+	return context.WithTimeout(ctx, eventbusbiz.PublishTimeout)
 }
 
 func relayNext(ctx context.Context, queue eventbusbiz.RelayQueue, publisher eventbusbiz.Publisher) (worked bool, relayErr error) {
@@ -162,15 +189,7 @@ func relayNext(ctx context.Context, queue eventbusbiz.RelayQueue, publisher even
 		_, blockErr := queue.BlockEventRelay(blockCtx, *lease)
 		return true, relayFailure{stage: "invalid_metadata", cause: errors.Join(err, blockErr)}
 	}
-	publishParent := spanCtx
-	if lease.TraceParent != "" {
-		carrier := propagation.MapCarrier{"traceparent": lease.TraceParent, "tracestate": lease.TraceState}
-		publishParent = propagation.TraceContext{}.Extract(spanCtx, carrier)
-		if origin := trace.SpanContextFromContext(publishParent); origin.IsRemote() {
-			span.AddLink(trace.Link{SpanContext: origin})
-		}
-	}
-	publishCtx, cancelPublish := context.WithTimeout(publishParent, eventbusbiz.PublishTimeout)
+	publishCtx, cancelPublish := relayPublishContext(spanCtx, span, lease.TraceParent, lease.TraceState)
 	err = publisher.Publish(publishCtx, lease.Event)
 	cancelPublish()
 	if ctx.Err() != nil {

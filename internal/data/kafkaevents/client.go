@@ -18,7 +18,13 @@ func openClient(ctx context.Context, topic string, options []kgo.Opt) (*kgo.Clie
 	}
 	probe, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	if err := requireTopic(probe, client, topic); err != nil {
+	if topic == "" {
+		// Per-record destinations are checked by ProduceSync.
+		err = client.Ping(probe)
+	} else {
+		err = requireTopic(probe, client, topic)
+	}
+	if err != nil {
 		client.Close()
 		return nil, err
 	}

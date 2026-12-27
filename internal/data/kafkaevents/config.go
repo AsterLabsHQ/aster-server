@@ -30,6 +30,14 @@ func (config Config) Topic() string {
 }
 
 func LoadConfig(getenv func(string) string) (Config, error) {
+	return loadConfig(getenv, true)
+}
+
+func LoadMessageConfig(getenv func(string) string) (Config, error) {
+	return loadConfig(getenv, false)
+}
+
+func loadConfig(getenv func(string) string, fixedTopic bool) (Config, error) {
 	var config Config
 	for _, raw := range strings.Split(getenv("ONES_KAFKA_BROKERS"), ",") {
 		address := strings.TrimSpace(raw)
@@ -40,13 +48,15 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		}
 		config.brokers = append(config.brokers, address)
 	}
-	config.topic = strings.TrimSpace(getenv("ONES_KAFKA_TOPIC"))
-	if !topicName.MatchString(config.topic) || config.topic == "." || config.topic == ".." {
-		return Config{}, errors.New("ONES_KAFKA_TOPIC must be a valid Kafka topic name")
-	}
-	config.group = strings.TrimSpace(getenv("ONES_KAFKA_EVENT_CONSUMER_GROUP"))
-	if config.group == "" {
-		config.group = defaultProjectionGroup
+	if fixedTopic {
+		config.topic = strings.TrimSpace(getenv("ONES_KAFKA_TOPIC"))
+		if !topicName.MatchString(config.topic) || config.topic == "." || config.topic == ".." {
+			return Config{}, errors.New("ONES_KAFKA_TOPIC must be a valid Kafka topic name")
+		}
+		config.group = strings.TrimSpace(getenv("ONES_KAFKA_EVENT_CONSUMER_GROUP"))
+		if config.group == "" {
+			config.group = defaultProjectionGroup
+		}
 	}
 	files, err := loadTLS(getenv)
 	if err != nil {

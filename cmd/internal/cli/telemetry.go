@@ -14,7 +14,7 @@ import (
 
 func requiresRuntimeSchema(command string) bool {
 	switch command {
-	case "serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "search-reindex":
+	case "serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "deliver-events", "run-automation", "relay-events", "relay-messages", "project-events", "rebuild-event-projection", "search-reindex":
 		return true
 	default:
 		return false

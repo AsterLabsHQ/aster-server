@@ -30,6 +30,18 @@ func runEventRelay(ctx context.Context, events *outbox.Service, config kafkaeven
 	return eventbus.RunRelay(ctx, events, publisher)
 }
 
+func runMessageRelay(ctx context.Context, events *outbox.Service, config kafkaevents.Config) error {
+	publisher, cleanup, err := wireMessagePublisher(ctx, config)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
+	defer cleanup()
+	return eventbus.RunMessageRelay(ctx, events, publisher)
+}
+
 func runEventProjection(ctx context.Context, events *outbox.Service, config kafkaevents.Config) error {
 	consumer, cleanup, err := wireEventConsumer(ctx, config, events)
 	if err != nil {

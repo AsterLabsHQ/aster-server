@@ -37,6 +37,7 @@ func TestSharedBacklogUpgradeOnPostgres(t *testing.T) {
 		{conf.RoleProjectEvents, false, nil},
 		{conf.RoleMediaJobs, false, nil},
 		{conf.RoleRelayEvents, false, []string{"inbox_quarantine", "relay"}},
+		{conf.RoleRelayMessages, false, nil},
 		{conf.RoleWorkflowJobs, false, workflowQueues},
 		{conf.RoleAutomation, false, []string{"automation_collection", "automation_deadline", "automation_dwell", "automation_event", "automation_metric_digest", "automation_recurring_deadline"}},
 		{conf.RoleFileJobs, false, []string{"file_expire", "file_gc", "file_open", "file_reconcile", "file_seal", "file_verify"}},

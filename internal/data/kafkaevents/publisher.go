@@ -20,14 +20,17 @@ type Publisher struct {
 	topic  string
 }
 
-func NewPublisher(ctx context.Context, config Config) (*Publisher, func(), error) {
+func (config Config) producerOptions(clientID string) []kgo.Opt {
 	// The PostgreSQL relay retries an uncertain acknowledgement with the same event ID.
 	// Let the attempt end before its lease expires even if Kafka might have stored it.
-	options := append(config.clientOptions("ones-event-relay"),
+	return append(config.clientOptions(clientID),
 		kgo.RequiredAcks(kgo.AllISRAcks()), kgo.RecordPartitioner(kgo.StickyKeyPartitioner(nil)),
 		kgo.AllowIdempotentProduceCancellation(),
 		kgo.RecordDeliveryTimeout(eventbusbiz.PublishTimeout), kgo.ProduceRequestTimeout(5*time.Second))
-	client, err := openClient(ctx, config.topic, options)
+}
+
+func NewPublisher(ctx context.Context, config Config) (*Publisher, func(), error) {
+	client, err := openClient(ctx, config.topic, config.producerOptions("ones-event-relay"))
 	if err != nil {
 		return nil, nil, err
 	}

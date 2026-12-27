@@ -146,6 +146,12 @@ func TestRoleDefaultsAndOverridesAcrossAllProcessRoles(t *testing.T) {
 			wantMaxIdle: 3,
 		},
 		{
+			role:        RoleRelayMessages,
+			env:         map[string]string{"ONES_DATABASE_URL": dsn},
+			wantMaxOpen: 6,
+			wantMaxIdle: 3,
+		},
+		{
 			role:        RoleProjectEvents,
 			env:         map[string]string{"ONES_DATABASE_URL": dsn},
 			wantMaxOpen: 6,
@@ -229,7 +235,7 @@ func TestValidationDiagnosticsAndRoleIsolation(t *testing.T) {
 	}
 
 	// Non-serve roles ignore invalid ONES_WORKFLOW_JOBS and ONES_HTTP_TIMEOUT
-	for _, role := range []Role{RoleWorkflowJobs, RoleAutomation, RoleRelayEvents, RoleProjectEvents} {
+	for _, role := range []Role{RoleWorkflowJobs, RoleAutomation, RoleRelayEvents, RoleRelayMessages, RoleProjectEvents} {
 		if _, err := Load(role, envFromMap(map[string]string{
 			"ONES_DATABASE_URL":  dsn,
 			"ONES_WORKFLOW_JOBS": "invalid",
@@ -327,6 +333,7 @@ func TestRoleForCommandCoverage(t *testing.T) {
 		"run-automation":           RoleAutomation,
 		"deliver-events":           RoleDeliverEvents,
 		"relay-events":             RoleRelayEvents,
+		"relay-messages":           RoleRelayMessages,
 		"project-events":           RoleProjectEvents,
 		"migrate":                  RoleMigrate,
 		"import-holidays":          RoleOperator,

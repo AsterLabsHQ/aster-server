@@ -147,7 +147,9 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 ### Kafka 连接
 
-`ones relay-events`、`ones project-events` 和 `ones inspect-event-pipeline` 使用[同一套连接配置](../internal/data/kafkaevents/config.go)。
+`ones relay-events`、`ones project-events` 和 `ones inspect-event-pipeline` 使用[同一套连接配置](../internal/data/kafkaevents/config.go)，由 `ONES_KAFKA_TOPIC` 指定版本一主题。
+
+`ones relay-messages` 沿用上述连接配置，忽略 `ONES_KAFKA_TOPIC`。它以 `aster_relay_v2_runtime` 连接共享库，只领取 `event_relay_queue_v2`，按每条消息的目的地选取主题。主题不存在时该消息退避重试，其他流继续发送。目前默认部署未启动此命令。
 
 | 环境变量 | 说明 |
 |---|---|

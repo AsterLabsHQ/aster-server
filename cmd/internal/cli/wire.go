@@ -67,6 +67,10 @@ func wireEventPublisher(ctx context.Context, cfg kafkaevents.Config) (eventbusbi
 	panic(wire.Build(kafkaevents.ProviderSet))
 }
 
+func wireMessagePublisher(ctx context.Context, cfg kafkaevents.Config) (eventbusbiz.MessagePublisher, func(), error) {
+	panic(wire.Build(kafkaevents.MessageProviderSet))
+}
+
 func wireEventConsumer(ctx context.Context, cfg kafkaevents.Config, projector kafkaevents.Projector) (*kafkaevents.Consumer, func(), error) {
 	panic(wire.Build(kafkaevents.ProviderSet))
 }

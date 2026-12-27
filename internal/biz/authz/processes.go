@@ -25,6 +25,7 @@ var processEntries = []ProcessEntry{
 	{"run-automation", workerProcess, "Runtime database role. Run event, deadline, recurring deadline, dwell, collection and metric digest work under current installation and publisher authority."},
 	{"deliver-events", workerProcess, "Runtime database role and signing key. Recheck webhook subscription and channel audience at delivery. With SMTP configured, use the identity key to decrypt queued identity mail and recheck member preferences and visibility before sending notification mail."},
 	{"relay-events", workerProcess, "Runtime database role and Kafka produce authority over the configured internal topic."},
+	{"relay-messages", workerProcess, "Dedicated relay database role and Kafka produce authority over the destination topics of queued messages."},
 	{"project-events", workerProcess, "Runtime database role and Kafka consume authority over the configured internal topic."},
 	{"inspect-event-pipeline", operator, "Database read access and Kafka metadata access. Contains internal delivery and projection diagnostics."},
 	{"file-lifecycle", operator, "Database read access to upload lifetimes. Prints lifecycle rules for an operator to apply separately."},

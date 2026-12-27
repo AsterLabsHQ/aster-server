@@ -44,7 +44,7 @@ func TestServiceTelemetry(t *testing.T) {
 
 func TestLegacyTelemetryNames(t *testing.T) {
 	for _, role := range []Role{RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleMediaJobs, RoleAutomation,
-		RoleDeliverEvents, RoleRelayEvents, RoleProjectEvents, RoleMigrate, RoleOperator} {
+		RoleDeliverEvents, RoleRelayEvents, RoleRelayMessages, RoleProjectEvents, RoleMigrate, RoleOperator} {
 		got := DefaultTelemetryConfig(role)
 		if got.ServiceName != "ones" || got.BacklogDatabase != "shared" {
 			t.Errorf("%s service.name = %q, backlog_database = %q, want ones and shared", role, got.ServiceName, got.BacklogDatabase)
