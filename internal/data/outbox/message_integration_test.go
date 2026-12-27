@@ -122,8 +122,14 @@ func TestRefusedMessagesLeaveNothingOnPostgres(t *testing.T) {
 	numbered.Sequence = 3
 	unnumbered := domainMessage("rule")
 	unnumbered.Destination = eventbusbiz.ProjectStreamTopic
+	// The content alone fits. The trace header of the relay does not.
 	large := domainMessage("a")
-	large.Payload = make([]byte, eventbusbiz.MaxMessageBytes)
+	large.Payload = make([]byte, eventbusbiz.MaxMessageBytes-700)
+	numberedLarge := large
+	numberedLarge.Sequence = 1
+	record, err := numberedLarge.Record()
+	must(t, err)
+	large.Payload = make([]byte, len(large.Payload)+eventbusbiz.MaxMessageBytes-record.Size())
 	for name, test := range map[string]struct {
 		message eventbusbiz.Message
 		want    error
