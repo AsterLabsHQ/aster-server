@@ -9,26 +9,10 @@ import (
 	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
-	"github.com/AsterLabsHQ/aster-server/internal/data/outbox"
 )
 
-const (
-	crossSpaceLinkEventTypesSQL        = outbox.CrossSpaceLinkEventTypesSQL
-	subscriptionOutboxPayloadPrefixSQL = `CASE WHEN o.customer_visible THEN subscription_customer_event(
-        o.tenant_id, o.project_id, o.event_type, ` + outbox.CustomerOutboxSnapshotSQL + `, `
-	feedSubscriptionOutboxPayloadSQL    = subscriptionOutboxPayloadPrefixSQL + `$5) END`
-	webhookSubscriptionOutboxPayloadSQL = subscriptionOutboxPayloadPrefixSQL + `s.installation_id) END`
-	projectEventLogSQL                  = `event_log_positions q JOIN event_outbox o
-		ON (o.tenant_id, o.project_id, o.event_id) = (q.tenant_id, q.scope_id, q.event_id)`
-)
-
-func projectScopedSubscriptionEvent(payload []byte, tenantID, projectID, id, eventType string) (openplatformbiz.SubscriptionEvent, error) {
-	return eventmodel.ProjectScopedSubscriptionEvent(payload, tenantID, projectID, id, eventType)
-}
-
-func projectCustomerSubscriptionEvent(payload []byte, tenantID, projectID, id, eventType string) (openplatformbiz.SubscriptionEvent, error) {
-	return eventmodel.ProjectCustomerSubscriptionEvent(payload, tenantID, projectID, id, eventType)
-}
+const projectEventLogSQL = `event_log_positions q JOIN event_outbox o
+        ON (o.tenant_id, o.project_id, o.event_id) = (q.tenant_id, q.scope_id, q.event_id)`
 
 // A member inspecting a subscription must not inherit its installation's access
 // to the other project.
@@ -112,9 +96,10 @@ func (s *Service) EventSubscriptionEvents(ctx context.Context, actor openplatfor
 			return err
 		}
 		after := state.position()
-		const customerPayload = `CASE WHEN ` + crossSpaceFeedMemberAccessSQL + ` THEN ` + feedSubscriptionOutboxPayloadSQL + ` END`
+		const feedLog = projectEventLogSQL + ` CROSS JOIN (SELECT $5::text AS installation_id) s`
+		const customerPayload = `CASE WHEN ` + crossSpaceFeedMemberAccessSQL + ` THEN ` + subscriptionAccessSQL + ` END`
 		var expired bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+projectEventLogSQL+`
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+feedLog+`
 		WHERE (q.tenant_id, q.scope_kind, q.scope_id) = ($1, 'project', $2)
 		AND q.stream_sequence > $3 AND o.customer_visible AND o.event_type = ANY($4::text[])
 		AND o.occurred_at < CURRENT_TIMESTAMP - interval '7 days' AND (`+customerPayload+`) IS NOT NULL)`,
@@ -129,10 +114,11 @@ func (s *Service) EventSubscriptionEvents(ctx context.Context, actor openplatfor
 			position int64
 			event    openplatformbiz.SubscriptionEvent
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT q.stream_sequence, o.event_id, o.event_type, (`+customerPayload+`) FROM `+projectEventLogSQL+`
+		rows, err := tx.QueryContext(ctx, `SELECT q.stream_sequence, o.event_id, o.event_type, access.body FROM `+feedLog+`
+        CROSS JOIN LATERAL (SELECT (`+customerPayload+`) AS body OFFSET 0) access
 		WHERE (q.tenant_id, q.scope_kind, q.scope_id) = ($1, 'project', $2)
 		AND q.stream_sequence > $3 AND o.customer_visible AND o.event_type = ANY($4::text[])
-		AND (`+customerPayload+`) IS NOT NULL ORDER BY q.stream_sequence LIMIT $8`,
+		AND access.body IS NOT NULL ORDER BY q.stream_sequence LIMIT $8`,
 			row.TenantID, row.ProjectID, after, row.EventTypes, row.InstallationID, actor.Subject.Kind() == authz.Installation, actor.Subject.MemberID(), limit+1)
 		if err != nil {
 			return err
@@ -144,7 +130,7 @@ func (s *Service) EventSubscriptionEvents(ctx context.Context, actor openplatfor
 			if err := dbRow.Scan(&candidate.position, &id, &eventType, &payload); err != nil {
 				return candidate, err
 			}
-			event, err := projectCustomerSubscriptionEvent(payload, row.TenantID, row.ProjectID, id, eventType)
+			event, err := eventmodel.ReadDelivery(payload, row.TenantID, row.ProjectID, id, eventType)
 			candidate.event = event
 			return candidate, err
 		})

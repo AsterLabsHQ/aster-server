@@ -59,7 +59,7 @@ func New(tx *platformdb.TxManager, workItems *workitem.Service, plans *planning.
 		LockApplicationInstallation:        importexport.LockApplicationInstallationTx,
 		RequireApplicationExecutionSession: importexport.RequireApplicationExecutionSession,
 		LockBatchErrorProjectScope:         importexport.LockBatchErrorProjectScopeTx,
-		AppendCompleted: func(ctx context.Context, tx *sql.Tx, actor importexportmodel.Actor, projectID string, completion importexportmodel.Completion) error {
+		AppendCompleted: func(ctx context.Context, tx *sql.Tx, actor importexportmodel.Actor, projectID string, completion eventmodel.ImportFacts) error {
 			writeActor := workitemmodel.Actor{Subject: actor.Subject, Bearer: actor.Bearer, RequestID: actor.RequestID}
 			resource := workitemmodel.ProjectEventResource{Type: "record_import", ID: completion.ImportID}
 			return events.AppendProjectEvent(ctx, tx, writeActor, projectID, eventmodel.RecordImportCompletedEvent, resource, completion)

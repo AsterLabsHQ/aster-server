@@ -147,8 +147,9 @@ func TestAppendProjectAuditAndOutboxTxOnPostgres(t *testing.T) {
 	}
 
 	var suppressed bool
-	if err := db.QueryRowContext(ctx, `SELECT (`+outbox.CustomerOutboxSnapshotSQL+`) IS NULL
-		FROM (SELECT event_id, event_type, NULL::jsonb AS customer_payload, payload FROM event_outbox WHERE event_id = $1) o`,
+	if err := db.QueryRowContext(ctx, `SELECT NOT (`+outbox.SnapshotMatchesSQL+`)
+		FROM (SELECT tenant_id,project_id,event_id,event_type,schema_version,customer_visible,
+            NULL::jsonb AS customer_payload,payload FROM event_outbox WHERE event_id = $1) o`,
 		entry.EventID).Scan(&suppressed); err != nil {
 		t.Fatalf("verify customer snapshot requirement: %v", err)
 	}

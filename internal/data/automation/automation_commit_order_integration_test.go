@@ -3,6 +3,7 @@ package automation_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -283,7 +284,9 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 			Type: input.Trigger.EventType, Actor: eventmodel.ProjectEventActor{Kind: "member", MemberID: admin.MemberID},
 			Resource: eventmodel.ProjectEventResource{Type: "work_item", ID: source.ID, Revision: source.Revision},
 			Data:     data,
-		})
+		}, eventmodel.CustomerFacts{TenantID: admin.TenantID, ProjectID: project.ID,
+			Record: eventmodel.RecordFacts{ProjectID: project.ID, ID: source.ID, TypeID: source.TypeID, Revision: source.Revision,
+				Values: map[string]json.RawMessage{}, Type: eventmodel.TypeFacts{ID: source.TypeID, Visibility: "project", ReadGroups: []string{}, Rules: []eventmodel.VisibilityRule{}}}})
 		must(t, err)
 		if len(snapshot) == 0 {
 			t.Fatal("test event did not get a customer-visible snapshot")

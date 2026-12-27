@@ -156,17 +156,15 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 		t.Fatalf("unexpected import summary audit details: %+v", summary)
 	}
 
-	var complete, rejected bool
-	must(t, db.QueryRowContext(ctx, `SELECT
-		project_customer_record_import_event(a.tenant_id, a.project_id, o.payload) = o.payload,
-		project_customer_record_import_event(a.tenant_id, a.project_id,
-			o.payload #- '{data,mode}' #- '{data,updatedRows}' #- '{data,unchangedRows}') IS NULL
-		FROM audit_events a JOIN event_outbox o ON o.event_id = a.id
-		WHERE a.tenant_id=$1 AND a.project_id=$2 AND a.resource_type='record_import'
-			AND a.resource_id=$3 AND a.event_type='work_item.import_completed'`,
-		admin.TenantID, project.ID, sess.ID).Scan(&complete, &rejected))
-	if !complete || !rejected {
-		t.Fatalf("import completion projection accepted complete=%t, rejected incomplete=%t", complete, rejected)
+	var complete bool
+	must(t, db.QueryRowContext(ctx, `SELECT o.customer_visible AND o.customer_payload->'data'=a.details
+        AND o.customer_payload->>'event_id'=a.id AND o.customer_payload->'resource'=o.payload->'resource'
+        FROM audit_events a JOIN event_outbox o ON o.event_id=a.id
+        WHERE a.tenant_id=$1 AND a.project_id=$2 AND a.resource_type='record_import'
+            AND a.resource_id=$3 AND a.event_type='work_item.import_completed'`,
+		admin.TenantID, project.ID, sess.ID).Scan(&complete))
+	if !complete {
+		t.Fatal("incomplete customer import summary")
 	}
 
 	// Verify private import still wrote audit_events, but outbox customer_visible is false.
@@ -237,6 +235,33 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 		t.Fatalf("unexpected feed counts: importedCreated=%d manualCreated=%d importCompleted=%d (total items=%d)",
 			seenImportedCreated, seenManualCreated, seenImportCompleted, len(feed.Items))
 	}
+
+	// Session retention and current type authorization are independent.
+	_, err = db.ExecContext(ctx, `DELETE FROM record_import_sessions
+		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, sess.ID)
+	must(t, err)
+	checkSummary := func(want bool) {
+		t.Helper()
+		page, err := repo.OpenPlatform.EventSubscriptionEvents(ctx, eventActor(appActor), sub.ID, openplatformfixture.EventFeedQuery{})
+		must(t, err)
+		found := false
+		for _, item := range page.Items {
+			if item.Type == "work_item.import_completed" {
+				if item.Resource.ID != sess.ID || string(item.Data["createdRows"]) != "2" {
+					t.Fatal("summary no longer matches the completed public import")
+				}
+				found = true
+			}
+		}
+		if found != want {
+			t.Fatalf("import summary visible = %t, want %t", found, want)
+		}
+	}
+	checkSummary(true)
+	_, err = db.ExecContext(ctx, `UPDATE entity_types SET visibility='participants'
+		WHERE (tenant_id,project_id,id)=($1,$2,'bug')`, admin.TenantID, project.ID)
+	must(t, err)
+	checkSummary(false)
 }
 
 func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {

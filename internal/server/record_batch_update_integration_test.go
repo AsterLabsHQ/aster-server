@@ -440,18 +440,9 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 	}
 	var published int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id)=($1,$2) AND event_type='work_item.updated'
-		AND customer_payload#>'{data,fieldIds}'=payload#>'{data,fieldIds}'`, owner.TenantID, project.ID).Scan(&published))
+		AND customer_payload#>'{data,fieldIds}'=payload#>'{data,fieldIds}'
+        AND customer_payload->>'event_id'=event_id AND NOT (customer_payload->'resource' ? 'revision')`, owner.TenantID, project.ID).Scan(&published))
 	if published != rowCount {
 		t.Fatalf("%d customer events name the changed fields, want %d", published, rowCount)
-	}
-	// The outbox skips the general projection for these types, so both must agree.
-	var agreeing int
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE project_customer_event($1,$2,kind,body)=project_customer_work_item_event($1,$2,kind,body))
-		FROM (SELECT payload FROM event_outbox WHERE (tenant_id,project_id)=($1,$2) AND event_type='work_item.updated' LIMIT 1) source
-		CROSS JOIN unnest(ARRAY['work_item.created','work_item.updated','work_item.status_changed','work_item.assignees_changed',
-			'work_item.roles_changed','work_item.business_line_changed']) AS types(kind)
-		CROSS JOIN LATERAL (SELECT jsonb_set(payload,'{type}',to_jsonb(kind)) AS body) event`, owner.TenantID, project.ID).Scan(&agreeing))
-	if agreeing != 6 {
-		t.Fatalf("%d of 6 event types match the general projection", agreeing)
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
@@ -36,12 +37,12 @@ type webhookOutboxRow struct {
 }
 
 type webhookQueuedEvent struct {
-	ID         string                            `json:"id"`
-	Position   int64                             `json:"position"`
-	EventID    string                            `json:"event_id"`
-	EventType  string                            `json:"event_type"`
-	OccurredAt time.Time                         `json:"occurred_at"`
-	Payload    openplatformbiz.SubscriptionEvent `json:"payload"`
+	ID         string          `json:"id"`
+	Position   int64           `json:"position"`
+	EventID    string          `json:"event_id"`
+	EventType  string          `json:"event_type"`
+	OccurredAt time.Time       `json:"occurred_at"`
+	Payload    json.RawMessage `json:"payload"`
 }
 
 // Recovery can enqueue the same event again when the outbox survived but the
@@ -52,9 +53,9 @@ func webhookDeliveryID(tenantID, subscriptionID, eventID string) string {
 }
 
 // EnqueueWebhookDeliveries processes at most one subscription batch. If
-// projection fails, the valid prefix commits before reporting the diagnostic.
+// snapshot validation fails, the valid prefix commits before reporting the diagnostic.
 func (s *Service) EnqueueWebhookDeliveries(ctx context.Context) error {
-	var projectionErr error
+	var snapshotErr error
 	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
 		var tenantID, subscriptionID, projectID string
 		var start int64
@@ -81,7 +82,8 @@ func (s *Service) EnqueueWebhookDeliveries(ctx context.Context) error {
 			return err
 		}
 		rawRows, err := tx.QueryContext(ctx, `SELECT o.position, q.stream_sequence, o.event_id, o.event_type, o.occurred_at,
-		CASE WHEN o.event_type = ANY(s.event_types) THEN `+webhookSubscriptionOutboxPayloadSQL+` END
+		CASE WHEN o.event_type = ANY(s.event_types) AND `+webhookSubscriptionGrantActiveSQL+`
+            AND (`+subscriptionAccessSQL+`) IS NOT NULL THEN o.customer_payload END
 		FROM event_subscriptions s JOIN (`+projectEventLogSQL+`) ON (q.tenant_id, q.scope_id) = (s.tenant_id, s.project_id)
 		WHERE (s.tenant_id, s.id, q.scope_kind, q.scope_id) = ($1, $2, 'project', $3) AND q.stream_sequence > $4
 		ORDER BY q.stream_sequence LIMIT $5`, tenantID, subscriptionID, projectID, after, webhookEnqueueBatch)
@@ -103,16 +105,18 @@ func (s *Service) EnqueueWebhookDeliveries(ctx context.Context) error {
 				lastSequence = row.Sequence
 				continue
 			}
-			projected, err := projectScopedSubscriptionEvent(row.Payload, tenantID, projectID, row.EventID, row.EventType)
+			// Keep the sealed envelope for source equality. The lease and
+			// preflight each intersect it with their own live permissions.
+			_, err := eventmodel.ReadSnapshot(row.Payload, tenantID, projectID, row.EventID, row.EventType)
 			if err != nil {
 				// Retain the unread event for diagnosis and let other subscriptions take the next turn.
-				projectionErr = fmt.Errorf("project webhook outbox event %s: %w", row.EventID, err)
+				snapshotErr = fmt.Errorf("read webhook snapshot %s: %w", row.EventID, err)
 				break
 			}
 			batch = append(batch, webhookQueuedEvent{
 				ID: webhookDeliveryID(tenantID, subscriptionID, row.EventID), Position: row.Position,
 				EventID: row.EventID, EventType: row.EventType,
-				OccurredAt: row.OccurredAt, Payload: projected,
+				OccurredAt: row.OccurredAt, Payload: row.Payload,
 			})
 			lastSequence = row.Sequence
 		}
@@ -138,5 +142,5 @@ func (s *Service) EnqueueWebhookDeliveries(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return projectionErr
+	return snapshotErr
 }

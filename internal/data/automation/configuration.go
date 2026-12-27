@@ -279,7 +279,7 @@ func (s *Service) saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, ac
 			JOIN event_outbox event ON (event.tenant_id, event.project_id, event.event_id)
 				= (pos.tenant_id, pos.scope_id, pos.event_id)
 			WHERE (pos.tenant_id, pos.scope_kind, pos.scope_id) = ($1, 'project', $2)
-				AND pos.stream_sequence <= $3 AND event.customer_visible
+				AND pos.stream_sequence <= $3 AND event.customer_visible AND event.customer_payload IS NOT NULL
 			ORDER BY pos.stream_sequence DESC LIMIT 1
 		), 0)`, rule.TenantID, projectID, head).Scan(&rule.StartPosition); err != nil {
 			return automationbiz.AutomationRule{}, err

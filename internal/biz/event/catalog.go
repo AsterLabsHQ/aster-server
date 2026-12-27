@@ -240,19 +240,12 @@ func EventCatalog() []EventType {
 			example[field] = json.RawMessage(spec.example)
 		}
 		dataSchema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
-		if configRevisionField := projectConfigEventRevisionField(eventType); configRevisionField != "" {
-			dataSchema["required"] = []string{configRevisionField}
-		} else if eventType == RecordImportCompletedEvent {
+		if allFieldsRequired(eventType) {
 			dataSchema["required"] = slices.Clone(fields)
+		}
+		if eventType == RecordImportCompletedEvent {
 			properties["mode"] = map[string]any{"type": "string", "enum": []string{"create", "update"}}
 			example["status"] = json.RawMessage(`"partially_succeeded"`)
-		} else if isRecordLinkEvent(eventType) || IsCrossSpaceLinkEvent(eventType) ||
-			IsRecordRecycleEvent(eventType) || IsRecordReviewElementEvent(eventType) ||
-			eventType == RecordReviewIssueRaisedEvent ||
-			eventType == RecordBusinessLineChangedEvent || eventType == RecordRolesChangedEvent ||
-			eventType == RecordRoleAppearanceChangedEvent || eventType == RecordNodeAssigneesChangedEvent ||
-			eventType == RecordPlanBaselineCreatedEvent || eventType == RecordPlanBaselineDeletedEvent {
-			dataSchema["required"] = slices.Clone(fields)
 		}
 		if eventType == RecordRolesChangedEvent {
 			roleIDs := properties["roleIds"].(map[string]any)
@@ -265,6 +258,16 @@ func EventCatalog() []EventType {
 		return cmp.Compare(a.Type, b.Type)
 	})
 	return items
+}
+
+func allFieldsRequired(name string) bool {
+	return projectConfigEventRevisionField(name) != "" || name == RecordImportCompletedEvent ||
+		isRecordLinkEvent(name) || IsCrossSpaceLinkEvent(name) ||
+		IsRecordRecycleEvent(name) || IsRecordReviewElementEvent(name) ||
+		name == RecordReviewIssueRaisedEvent || name == RecordBusinessLineChangedEvent ||
+		name == RecordRolesChangedEvent || name == RecordRoleAppearanceChangedEvent ||
+		name == RecordNodeAssigneesChangedEvent || name == RecordPlanBaselineCreatedEvent ||
+		name == RecordPlanBaselineDeletedEvent
 }
 
 func isRecordLinkEvent(eventType string) bool {
@@ -343,24 +346,41 @@ func NormalizeSubscriptionEventTypes(types []string) ([]string, error) {
 	return eventTypes, nil
 }
 
+var errUnknownEvent = errors.New("unknown subscription event")
+
+// ProjectSubscriptionEvent validates the producer envelope and selects the
+// catalogue fields. Only CustomerSnapshot can authorize their disclosure.
 func ProjectSubscriptionEvent(payload []byte) (SubscriptionEvent, error) {
 	var event SubscriptionEvent
 	if err := json.Unmarshal(payload, &event); err != nil {
 		return SubscriptionEvent{}, errors.New("invalid subscription event envelope")
 	}
-	definition, supported := subscriptionEventTypes[event.Type]
-	configRevisionField := projectConfigEventRevisionField(event.Type)
-	resourceType := "work_item"
-	if configRevisionField != "" {
-		resourceType = "project_config"
-	} else if isRecordLinkEvent(event.Type) {
-		resourceType = "record_link"
-	} else if IsCrossSpaceLinkEvent(event.Type) {
-		resourceType = "cross_space_link"
-	} else if event.Type == RecordImportCompletedEvent {
-		resourceType = "record_import"
+	if !Supports(event.Type) {
+		return SubscriptionEvent{}, errUnknownEvent
 	}
-	if !supported || event.SchemaVersion != 1 || event.Resource.Type != resourceType ||
+	return catalogEvent(event)
+}
+
+func resourceType(name string) string {
+	switch {
+	case projectConfigEventRevisionField(name) != "":
+		return "project_config"
+	case isRecordLinkEvent(name):
+		return "record_link"
+	case IsCrossSpaceLinkEvent(name):
+		return "cross_space_link"
+	case name == RecordImportCompletedEvent:
+		return "record_import"
+	default:
+		return "work_item"
+	}
+}
+
+func catalogEvent(event SubscriptionEvent) (SubscriptionEvent, error) {
+	definition := subscriptionEventTypes[event.Type]
+	configRevisionField := projectConfigEventRevisionField(event.Type)
+	resourceType := resourceType(event.Type)
+	if event.SchemaVersion != 1 || event.Resource.Type != resourceType ||
 		!configIdentifier.MatchString(event.ID) || !configIdentifier.MatchString(event.Resource.ID) ||
 		!configIdentifier.MatchString(event.TenantID) || !configIdentifier.MatchString(event.ProjectID) || event.OccurredAt.IsZero() {
 		return SubscriptionEvent{}, errors.New("unsupported subscription event envelope")
@@ -488,36 +508,6 @@ func validateCrossSpaceLinkEvent(event SubscriptionEvent) error {
 	return nil
 }
 
-func ProjectScopedSubscriptionEvent(payload []byte, tenantID, projectID, id, eventType string) (SubscriptionEvent, error) {
-	event, err := ProjectSubscriptionEvent(payload)
-	if err != nil {
-		return SubscriptionEvent{}, err
-	}
-	if event.ID != id || event.Type != eventType || event.TenantID != tenantID || event.ProjectID != projectID {
-		return SubscriptionEvent{}, errors.New("subscription outbox scope mismatch")
-	}
-	return event, nil
-}
-
-// ProjectCustomerSubscriptionEvent keeps internal record metadata out of customer feeds.
-func ProjectCustomerSubscriptionEvent(payload []byte, tenantID, projectID, id, eventType string) (SubscriptionEvent, error) {
-	event, err := ProjectScopedSubscriptionEvent(payload, tenantID, projectID, id, eventType)
-	if err != nil {
-		return SubscriptionEvent{}, err
-	}
-	if event.Resource.Type == "work_item" {
-		event.Resource.Revision = 0
-	}
-	// Only imports expose their creation origin in the subscription contract.
-	if event.Type == "work_item.created" {
-		var origin string
-		if json.Unmarshal(event.Data["origin"], &origin) == nil && origin == "move" {
-			delete(event.Data, "origin")
-		}
-	}
-	return event, nil
-}
-
 func projectSubscriptionEventField(kind eventFieldKind, raw json.RawMessage) (json.RawMessage, bool) {
 	if len(raw) == 0 {
 		return nil, false
@@ -537,7 +527,7 @@ func projectSubscriptionEventField(kind eventFieldKind, raw json.RawMessage) (js
 		return raw, json.Unmarshal(raw, &value) == nil && value > 0
 	case eventNonNegativeInteger:
 		var value int64
-		return raw, json.Unmarshal(raw, &value) == nil && value >= 0
+		return raw, string(raw) != "null" && json.Unmarshal(raw, &value) == nil && value >= 0
 	case eventBoolean:
 		var value *bool
 		return raw, json.Unmarshal(raw, &value) == nil && value != nil

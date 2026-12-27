@@ -12,6 +12,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
 	importexportmodel "github.com/AsterLabsHQ/aster-server/internal/biz/importexport/model"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -866,7 +867,7 @@ func firstPreviewRowError(errs []importexportbiz.RecordImportRowError) (code, co
 }
 
 func (s *Service) appendRecordImportCompletedEvent(ctx context.Context, tx *sql.Tx, actor importexportbiz.Actor, projectID string, session importexportbiz.RecordImportSession) error {
-	completion := importexportmodel.Completion{
+	completion := eventmodel.ImportFacts{
 		ImportID: session.ID, Mode: session.Mode, TypeID: session.TypeID, Status: session.Status,
 		TotalRows: session.TotalRows, CreatedRows: session.CreatedRows, UpdatedRows: session.UpdatedRows,
 		UnchangedRows: session.UnchangedRows, FailedRows: session.FailedRows, SkippedRows: session.SkippedRows,

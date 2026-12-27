@@ -138,7 +138,7 @@ make docs-check       # Verify docs hygiene & live relative links
 make check-contracts  # Verify OpenAPI routes, permissions & CLI catalogs
 make archmap          # Generate architecture reports from the working tree
 make check-arch       # Verify reports, layered imports and table write ownership
-make check-schema     # Verify template0 double empty-DB baseline, 62 function bodies & runtime role
+make check-schema     # Verify template0 double empty-DB baseline, 50 function bodies & runtime role
 make test-unit        # Fast non-DB unit tests
 make test-all         # Full isolated PostgreSQL 17 regression + skip guard + all gates
 make docker-build     # Build pinned-digest multi-stage runtime image (uid=10001)

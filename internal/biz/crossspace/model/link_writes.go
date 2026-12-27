@@ -51,11 +51,13 @@ func (field CrossSpaceFieldLinkGuard) Validate() error {
 }
 
 type LinkEvent struct {
-	RelationID      string `json:"relationId"`
-	SourceProjectID string `json:"sourceProjectId"`
-	SourceRecordID  string `json:"sourceRecordId"`
-	TargetProjectID string `json:"targetProjectId"`
-	TargetRecordID  string `json:"targetRecordId"`
+	// The locked relation belongs only to the producing transaction.
+	Relation        CrossSpaceRelation `json:"-"`
+	RelationID      string             `json:"relationId"`
+	SourceProjectID string             `json:"sourceProjectId"`
+	SourceRecordID  string             `json:"sourceRecordId"`
+	TargetProjectID string             `json:"targetProjectId"`
+	TargetRecordID  string             `json:"targetRecordId"`
 }
 
 const MaxRelatedViewAttachTargets = 20

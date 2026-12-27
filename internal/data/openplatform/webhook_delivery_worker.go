@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	webhookbiz "github.com/AsterLabsHQ/aster-server/internal/biz/webhook"
 	"github.com/AsterLabsHQ/aster-server/internal/data/jobs"
@@ -35,7 +36,10 @@ const webhookDue = `d.status IN ('pending', 'retrying', 'leased')
 const webhookDeliveryAuthorized = webhookSubscriptionAuthorized + ` AND (` + webhookDeliveryCustomerPayloadSQL + `) IS NOT NULL`
 
 // Keep due rows and existing leases recoverable while either endpoint is in the project recycle bin.
-const webhookDeliveryProjectScopesActive = `customer_event_project_scopes_active(d.tenant_id, s.project_id, d.event_type, d.payload)`
+const webhookDeliveryProjectScopesActive = `project_scope_is_active(d.tenant_id,s.project_id)
+    AND (d.event_type NOT IN ` + crossSpaceLinkEventTypesSQL + ` OR (
+        project_scope_is_active(d.tenant_id,d.payload #>> '{data,sourceProjectId}')
+        AND project_scope_is_active(d.tenant_id,d.payload #>> '{data,targetProjectId}')))`
 
 const webhookDeliveryCandidatesPerPoll = 16
 
@@ -118,7 +122,7 @@ func (s *Service) claimWebhookDelivery(ctx context.Context) (*WebhookJob, bool, 
 			if !candidate.leased {
 				return nil, true, nil
 			}
-			item, err := projectCustomerSubscriptionEvent(candidate.payload, tenantID, candidate.projectID, candidate.eventID, candidate.eventType)
+			item, err := eventmodel.ReadDelivery(candidate.payload, tenantID, candidate.projectID, candidate.eventID, candidate.eventType)
 			if err != nil {
 				return nil, true, err
 			}
@@ -240,7 +244,7 @@ func (s *Service) webhookDispatchDeadline(ctx context.Context, job WebhookJob) (
 	if err != nil || currentPayload == nil {
 		return time.Time{}, err
 	}
-	current, err := projectCustomerSubscriptionEvent(currentPayload, job.TenantID, projectID, eventID, eventType)
+	current, err := eventmodel.ReadDelivery(currentPayload, job.TenantID, projectID, eventID, eventType)
 	if err != nil {
 		return time.Time{}, err
 	}

@@ -14,7 +14,6 @@ import (
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/agent"
 	"github.com/AsterLabsHQ/aster-server/internal/data/importexport"
-	"github.com/AsterLabsHQ/aster-server/internal/data/outbox"
 	crossspacetx "github.com/AsterLabsHQ/aster-server/internal/data/tx/crossspace"
 	notificationtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/notification"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
@@ -51,7 +50,7 @@ func (AuditWriter) AppendProjectEvent(ctx context.Context, tx *sql.Tx, actor wor
 	if err != nil {
 		return err
 	}
-	_, _, err = outbox.WriteProjectEventTx(ctx, tx, input)
+	_, _, err = writeEvent(ctx, tx, input)
 	return err
 }
 
@@ -77,7 +76,7 @@ func (s *Service) AppendProjectEventWithChanges(ctx context.Context, tx *sql.Tx,
 			return err
 		}
 	}
-	event, snapshot, err := outbox.WriteProjectEventTx(ctx, tx, input)
+	event, snapshot, err := writeEvent(ctx, tx, input)
 	if err != nil {
 		return err
 	}

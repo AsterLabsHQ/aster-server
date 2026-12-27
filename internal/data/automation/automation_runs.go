@@ -14,8 +14,8 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
-	"github.com/AsterLabsHQ/aster-server/internal/data/outbox"
 	automationtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/automation"
 )
 
@@ -121,9 +121,10 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationmod
 		return automationbiz.AutomationPreview{}, err
 	}
 	var event eventmodel.SubscriptionEvent
+	var eventRevision int64
 	sourceID := input.RecordID
 	if !recordTrigger {
-		event, err = loadAutomationPreviewEvent(ctx, tx, rule, input.EventID)
+		event, eventRevision, err = loadAutomationEvent(ctx, tx, rule, input.EventID)
 		if err != nil {
 			return automationbiz.AutomationPreview{}, err
 		}
@@ -204,7 +205,7 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationmod
 			}
 		}
 	}
-	skipReason, err := s.evaluateAutomationRule(ctx, tx, rule, configRevision, source, event.Resource.Revision)
+	skipReason, err := s.evaluateAutomationRule(ctx, tx, rule, configRevision, source, eventRevision)
 	if err != nil {
 		result.ReasonCode = previewDomainCode(err)
 		if result.ReasonCode == "" {
@@ -279,25 +280,27 @@ func (s *Service) previewAutomationSteps(ctx context.Context, tx *sql.Tx, origin
 	return nil
 }
 
-func loadAutomationPreviewEvent(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, eventID string) (eventmodel.SubscriptionEvent, error) {
+func loadAutomationEvent(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, eventID string) (eventmodel.SubscriptionEvent, int64, error) {
 	var eventType string
 	var payload []byte
-	err := tx.QueryRowContext(ctx, `SELECT o.event_type, (`+outbox.CustomerOutboxPayloadSQL+`) FROM event_outbox o
-		JOIN audit_events audit ON audit.id = o.event_id
-		WHERE (o.tenant_id, o.project_id, o.event_id) = ($1,$2,$3) AND o.customer_visible
-			AND `+automationEventOriginSQL,
-		rule.TenantID, rule.ProjectID, eventID).Scan(&eventType, &payload)
+	var revision int64
+	// Transition staleness is internal execution state. Its revision comes
+	// only from the audit row paired with this work item and event.
+	err := tx.QueryRowContext(ctx, `SELECT o.event_type, audit.resource_revision, `+authzsql.RecordAccess+`
+		FROM event_outbox o JOIN audit_events audit ON audit.id=o.event_id
+		WHERE (o.tenant_id, o.project_id, o.event_id) = ($1,$2,$3) AND `+automationSnapshotSQL,
+		rule.TenantID, rule.ProjectID, eventID).Scan(&eventType, &revision, &payload)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && len(payload) == 0) {
-		return eventmodel.SubscriptionEvent{}, missing("automation_event_not_found", "触发事件不存在或无法访问")
+		return eventmodel.SubscriptionEvent{}, 0, missing("automation_event_not_found", "触发事件不存在或无法访问")
 	}
 	if err != nil {
-		return eventmodel.SubscriptionEvent{}, err
+		return eventmodel.SubscriptionEvent{}, 0, err
 	}
-	event, err := eventmodel.ProjectScopedSubscriptionEvent(payload, rule.TenantID, rule.ProjectID, eventID, eventType)
+	event, err := eventmodel.ReadDelivery(payload, rule.TenantID, rule.ProjectID, eventID, eventType)
 	if err != nil || event.Resource.Type != "work_item" {
-		return eventmodel.SubscriptionEvent{}, missing("automation_event_not_found", "触发事件不存在或无法访问")
+		return eventmodel.SubscriptionEvent{}, 0, missing("automation_event_not_found", "触发事件不存在或无法访问")
 	}
-	return event, nil
+	return event, revision, nil
 }
 
 func (s *Service) ListAutomationRuns(ctx context.Context, actor automationmodel.Actor, projectID, ruleID string, input automationmodel.RecordPageQuery) (automationbiz.AutomationRunPage, error) {

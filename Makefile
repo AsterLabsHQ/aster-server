@@ -39,7 +39,7 @@ help:
 	@echo "  make lint-all         Audit pinned staticcheck (all rules)"
 	@echo "  make docs-check       Verify docs hygiene and relative links"
 	@echo "  make check-contracts  Verify OpenAPI, routes, permission catalog, and process catalog"
-	@echo "  make check-schema     Verify template0 double empty-DB baseline load, structural fingerprint, 62 function bodies, audit SQL, and provision-runtime.sql"
+	@echo "  make check-schema     Verify template0 double empty-DB baseline load, structural fingerprint, 50 function bodies, audit SQL, and provision-runtime.sql"
 	@echo "  make archmap          Generate ownership, lock, coupling, and database grant reports"
 	@echo "  make check-arch       Verify generated reports, package dependencies, and SQL ownership"
 	@echo "  make test-unit        Run fast non-DB Go unit tests"

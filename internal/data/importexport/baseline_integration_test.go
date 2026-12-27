@@ -39,16 +39,9 @@ func TestRecordImportBaselineSQLFunctionsOnPostgres(t *testing.T) {
 	if len(defs) == 0 {
 		t.Fatalf("expected baseline SQL functions in schema")
 	}
-	foundImportFn := false
 	for _, d := range defs {
-		if d.name == "project_customer_record_import_event" {
-			foundImportFn = true
-		}
 		if _, err := tx.ExecContext(ctx, d.sql); err != nil {
 			t.Fatalf("SQL function %s failed check_function_bodies=on: %v", d.name, err)
 		}
-	}
-	if !foundImportFn {
-		t.Fatalf("missing project_customer_record_import_event function in baseline")
 	}
 }

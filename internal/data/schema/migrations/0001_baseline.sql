@@ -357,20 +357,6 @@ CREATE FUNCTION cross_space_candidate_scope_allows(scope jsonb, source_line text
     )
 $$;
 
-CREATE FUNCTION customer_event_project_scopes_active(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS boolean
-    LANGUAGE sql STABLE STRICT
-    AS $$
-    SELECT NOT EXISTS (
-        SELECT 1 FROM projects project
-        JOIN spaces space ON (space.tenant_id, space.id) = (project.tenant_id, project.space_id)
-        WHERE project.tenant_id = scope_tenant AND (project.deleted_at IS NOT NULL OR space.deleted_at IS NOT NULL)
-          AND (project.id = scope_project OR (
-              source_type IN ('work_item.cross_space_linked', 'work_item.cross_space_unlinked')
-              AND project.id IN (event_payload #>> '{data,sourceProjectId}', event_payload #>> '{data,targetProjectId}')
-          ))
-    )
-$$;
-
 CREATE FUNCTION enqueue_cross_project_node_start_jobs(source_tenant text, source_project text, source_record uuid, source_node text) RETURNS void
     LANGUAGE sql
     AS $$
@@ -504,348 +490,10 @@ CREATE FUNCTION project_public_record_type_allows(type_visibility text, type_rea
     SELECT COALESCE(type_visibility = 'project' AND cardinality(type_read_group_ids) = 0, false)
 $$;
 
-CREATE FUNCTION project_public_record_allows(scope_tenant text, scope_project text, scope_record_id uuid, creator text, attributes jsonb, type_visibility text, type_read_group_ids text[], audience_rules jsonb) RETURNS boolean
-    LANGUAGE sql STABLE
-    AS $$
-    SELECT COALESCE(project_public_record_type_allows(type_visibility, type_read_group_ids)
-        AND project_record_audience_allows(scope_tenant, scope_project, scope_record_id, creator, attributes, audience_rules, NULL),
-        false)
-$$;
-
 CREATE FUNCTION project_public_field_allows(read_role_ids text[], read_group_ids text[]) RETURNS boolean
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
     AS $$
     SELECT COALESCE(cardinality(read_role_ids) = 0 AND cardinality(read_group_ids) = 0, false)
-$$;
-
-CREATE FUNCTION project_cross_space_customer_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS jsonb
-    LANGUAGE sql STABLE STRICT
-    AS $_$
-    SELECT jsonb_set(event_payload, '{data}', jsonb_build_object(
-        'relationId', definition.id,
-        'sourceProjectId', source.project_id, 'sourceRecordId', source.id,
-        'targetProjectId', target.project_id, 'targetRecordId', target.id))
-    FROM cross_space_relations definition
-    JOIN projects source_project ON (source_project.tenant_id, source_project.space_id, source_project.id) =
-        (definition.tenant_id, definition.source_space_id, definition.source_project_id)
-    JOIN projects target_project ON (target_project.tenant_id, target_project.space_id, target_project.id) =
-        (definition.tenant_id, definition.target_space_id, definition.target_project_id)
-    JOIN records source ON (source.tenant_id, source.project_id, source.type_id, source.id) =
-        (source_project.tenant_id, source_project.id, definition.source_type_id, parse_work_item_uuid(event_payload #>> '{data,sourceRecordId}'))
-    JOIN records target ON (target.tenant_id, target.project_id, target.type_id, target.id) =
-        (target_project.tenant_id, target_project.id, definition.target_type_id, parse_work_item_uuid(event_payload #>> '{data,targetRecordId}'))
-    JOIN entity_types source_kind ON (source_kind.tenant_id, source_kind.project_id, source_kind.id) =
-        (source.tenant_id, source.project_id, source.type_id)
-    JOIN entity_types target_kind ON (target_kind.tenant_id, target_kind.project_id, target_kind.id) =
-        (target.tenant_id, target.project_id, target.type_id)
-    WHERE (definition.tenant_id, definition.id) = (scope_tenant, event_payload #>> '{data,relationId}')
-      AND definition.state = 'active'
-      AND scope_project IN (source_project.id, target_project.id)
-      AND source_type IN ('work_item.cross_space_linked', 'work_item.cross_space_unlinked')
-      AND event_payload->'tenant_id' = to_jsonb(scope_tenant)
-      AND event_payload->'project_id' = to_jsonb(scope_project)
-      AND event_payload->'type' = to_jsonb(source_type)
-      AND event_payload->'schema_version' = '1'::jsonb AND event_payload->>'schema_version' = '1'
-      AND jsonb_typeof(event_payload->'event_id') = 'string'
-      AND event_payload->>'event_id' ~ '^[A-Za-z0-9_.-]{1,128}$'
-      AND jsonb_typeof(event_payload->'occurred_at') = 'string'
-      AND event_payload #> '{resource,type}' = '"cross_space_link"'::jsonb
-      AND jsonb_typeof(event_payload #> '{resource,id}') = 'string'
-      AND event_payload #>> '{resource,id}' ~ '^[A-Za-z0-9_.-]{1,128}$'
-      AND NOT (event_payload->'resource' ? 'revision')
-      AND event_payload #> '{data,relationId}' = to_jsonb(definition.id)
-      AND event_payload #> '{data,sourceProjectId}' = to_jsonb(source.project_id)
-      AND event_payload #> '{data,sourceRecordId}' = to_jsonb(source.id)
-      AND event_payload #> '{data,targetProjectId}' = to_jsonb(target.project_id)
-      AND event_payload #> '{data,targetRecordId}' = to_jsonb(target.id)
-      AND source.archived_at IS NULL AND target.archived_at IS NULL
-      AND source.deleted_at IS NULL AND target.deleted_at IS NULL
-      AND (cardinality(definition.source_workflow_ids) = 0 OR source.flow_key = ANY(definition.source_workflow_ids))
-      AND (cardinality(definition.target_workflow_ids) = 0 OR target.flow_key = ANY(definition.target_workflow_ids))
-      AND project_public_record_allows(source.tenant_id, source.project_id, source.id, source.created_by_member_id,
-          source.attributes, source_kind.visibility, source_kind.read_group_ids, source_kind.visibility_rules)
-      AND project_public_record_allows(target.tenant_id, target.project_id, target.id, target.created_by_member_id,
-          target.attributes, target_kind.visibility, target_kind.read_group_ids, target_kind.visibility_rules)
-$_$;
-
-CREATE FUNCTION project_customer_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS jsonb
-    LANGUAGE sql STABLE STRICT
-    AS $$
-    SELECT CASE WHEN source_type IN ('work_item.deleted', 'work_item.recovered')
-        THEN project_customer_record_recycle_event(scope_tenant, scope_project, source_type, event_payload, false)
-        WHEN source_type IN ('work_item.review_element_trimmed', 'work_item.review_element_added')
-        THEN project_customer_review_element_event(scope_tenant, scope_project, source_type, event_payload)
-        WHEN source_type = 'work_item.review_issue_raised'
-        THEN project_customer_review_issue_event(scope_tenant, scope_project, event_payload)
-        WHEN source_type = 'work_item.import_completed'
-        THEN project_customer_record_import_event(scope_tenant, scope_project, event_payload)
-        WHEN source_type IN ('work_item.cross_space_linked', 'work_item.cross_space_unlinked')
-        THEN project_cross_space_customer_event(scope_tenant, scope_project, source_type, event_payload)
-        ELSE project_customer_single_project_event(scope_tenant, scope_project, source_type, event_payload) END
-$$;
-
-CREATE FUNCTION project_customer_non_link_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS jsonb
-    LANGUAGE sql STABLE STRICT
-    AS $_$
-    SELECT CASE WHEN source_type = 'project.config_published' THEN (
-        SELECT jsonb_set(event_payload, '{data}', jsonb_build_object('revision', config_value.revision))
-        FROM project_config_revisions config
-        CROSS JOIN LATERAL (SELECT event_payload #> '{resource,revision}' AS revision) config_value
-        WHERE (config.tenant_id, config.project_id) = (scope_tenant, scope_project)
-            AND config.revision = CASE WHEN jsonb_typeof(config_value.revision) = 'number'
-                AND config_value.revision #>> '{}' ~ '^[1-9][0-9]{0,18}$'
-                AND config_value.revision <= '9223372036854775807'::jsonb
-                THEN (config_value.revision #>> '{}')::bigint END
-            AND event_payload->'tenant_id' = to_jsonb(scope_tenant)
-            AND event_payload->'project_id' = to_jsonb(scope_project)
-            AND event_payload->'type' = to_jsonb(source_type)
-            AND event_payload->'schema_version' = '1'::jsonb
-            AND event_payload #> '{resource,type}' = '"project_config"'::jsonb
-            AND event_payload #> '{resource,id}' = to_jsonb(scope_project)
-            AND (event_payload->'data'->'revision') = config_value.revision
-    ) ELSE project_customer_work_item_event(scope_tenant, scope_project, source_type, event_payload) END
-$_$;
-
-CREATE FUNCTION project_customer_record_recycle_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb, capturing boolean) RETURNS jsonb
-    LANGUAGE sql STABLE STRICT
-    AS $$
-    SELECT event_payload
-    FROM records r
-    JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.type_id)
-    WHERE (r.tenant_id, r.project_id, r.id) = (scope_tenant, scope_project, parse_work_item_uuid(event_payload #>> '{resource,id}'))
-      AND (source_type = 'work_item.deleted' OR (source_type = 'work_item.recovered' AND r.deleted_at IS NULL))
-      AND event_payload->'tenant_id' = to_jsonb(scope_tenant)
-      AND event_payload->'project_id' = to_jsonb(scope_project)
-      AND event_payload->'type' = to_jsonb(source_type)
-      AND event_payload->'schema_version' = '1'::jsonb
-      AND event_payload #> '{resource,type}' = '"work_item"'::jsonb
-      AND jsonb_typeof(event_payload #> '{resource,revision}') = 'number'
-      AND event_payload #> '{resource,revision}' BETWEEN '1'::jsonb AND to_jsonb(r.revision)
-      AND (NOT capturing OR (event_payload #> '{resource,revision}' = to_jsonb(r.revision)
-        AND CASE source_type
-            WHEN 'work_item.deleted' THEN r.deleted_at = (event_payload #>> '{data,deletedAt}')::timestamptz
-            WHEN 'work_item.recovered' THEN r.recovered_revision = r.revision
-            ELSE false
-        END))
-      AND project_public_record_allows(r.tenant_id, r.project_id, r.id, r.created_by_member_id,
-          r.attributes, kind.visibility, kind.read_group_ids, kind.visibility_rules)
-$$;
-
-CREATE FUNCTION project_customer_review_element_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS jsonb
-    LANGUAGE sql STABLE STRICT
-    AS $$
-    SELECT event_payload
-    FROM records source
-    JOIN record_plan_generated_deliverables binding ON (binding.tenant_id, binding.project_id, binding.source_id)
-        = (source.tenant_id, source.project_id, source.id)
-    JOIN records child ON (child.tenant_id, child.project_id, child.id)
-        = (binding.tenant_id, binding.project_id, binding.deliverable_id)
-    JOIN entity_types source_kind ON (source_kind.tenant_id, source_kind.project_id, source_kind.id)
-        = (source.tenant_id, source.project_id, source.type_id)
-    JOIN entity_types child_kind ON (child_kind.tenant_id, child_kind.project_id, child_kind.id)
-        = (child.tenant_id, child.project_id, child.type_id)
-    JOIN project_record_flows origin ON (origin.tenant_id, origin.project_id, origin.type_id, origin.flow_key, origin.config_revision)
-        = (source.tenant_id, source.project_id, source.type_id, binding.source_workflow_id, binding.source_config_revision)
-    JOIN project_record_flows current_flow ON (current_flow.tenant_id, current_flow.project_id, current_flow.type_id, current_flow.flow_key, current_flow.config_revision)
-        = (source.tenant_id, source.project_id, source.type_id, source.flow_key, source.flow_config_revision)
-    WHERE (source.tenant_id, source.project_id, source.id)
-        = (scope_tenant, scope_project, parse_work_item_uuid(event_payload #>> '{resource,id}'))
-      AND child.id = parse_work_item_uuid(event_payload #>> '{data,deliverableId}')
-      AND binding.element_key <> '' AND binding.source_node_id <> ''
-      AND (source_type = 'work_item.review_element_trimmed' OR child.deleted_at IS NULL)
-      AND source.deleted_at IS NULL
-      AND event_payload->'tenant_id' = to_jsonb(scope_tenant)
-      AND event_payload->'project_id' = to_jsonb(scope_project)
-      AND event_payload->'type' = to_jsonb(source_type)
-      AND event_payload->'schema_version' = '1'::jsonb
-      AND event_payload #> '{resource,type}' = '"work_item"'::jsonb
-      AND jsonb_typeof(event_payload #> '{resource,revision}') = 'number'
-      AND event_payload #> '{resource,revision}' BETWEEN '1'::jsonb AND to_jsonb(source.revision)
-      AND event_payload->'data' = jsonb_build_object(
-            'workflowId', binding.source_workflow_id, 'nodeId', binding.source_node_id, 'deliverableId', child.id)
-      AND project_public_record_allows(source.tenant_id, source.project_id, source.id, source.created_by_member_id,
-            source.attributes, source_kind.visibility, source_kind.read_group_ids, source_kind.visibility_rules)
-      AND project_public_record_allows(child.tenant_id, child.project_id, child.id, child.created_by_member_id,
-            child.attributes, child_kind.visibility, child_kind.read_group_ids, child_kind.visibility_rules)
-      AND EXISTS (SELECT 1 FROM jsonb_array_elements(origin.snapshot #> '{nodeFlow,nodes}') AS node(item)
-            WHERE item->>'id' = binding.source_node_id AND item->'restricted' IS DISTINCT FROM 'true'::jsonb)
-      AND current_flow.flow_key = binding.source_workflow_id
-      AND EXISTS (SELECT 1 FROM jsonb_array_elements(current_flow.snapshot #> '{nodeFlow,nodes}') AS node(item)
-            WHERE item->>'id' = binding.source_node_id AND item->'restricted' IS DISTINCT FROM 'true'::jsonb)
-$$;
-
-CREATE FUNCTION project_customer_review_issue_event(scope_tenant text, scope_project text, event_payload jsonb) RETURNS jsonb
-    LANGUAGE sql STABLE STRICT
-    AS $$
-    SELECT event_payload
-    FROM record_review_issues binding
-    JOIN records source ON (source.tenant_id, source.project_id, source.id)
-        = (binding.tenant_id, binding.project_id, binding.source_record_id)
-    JOIN records issue ON (issue.tenant_id, issue.project_id, issue.id)
-        = (binding.tenant_id, binding.project_id, binding.issue_record_id)
-    JOIN entity_types source_kind ON (source_kind.tenant_id, source_kind.project_id, source_kind.id)
-        = (source.tenant_id, source.project_id, source.type_id)
-    JOIN entity_types issue_kind ON (issue_kind.tenant_id, issue_kind.project_id, issue_kind.id)
-        = (issue.tenant_id, issue.project_id, issue.type_id)
-    JOIN project_record_flows origin ON (origin.tenant_id, origin.project_id, origin.type_id, origin.flow_key, origin.config_revision)
-        = (source.tenant_id, source.project_id, source.type_id, binding.source_workflow_id, binding.source_flow_config_revision)
-    JOIN project_record_flows current_flow ON (current_flow.tenant_id, current_flow.project_id, current_flow.type_id, current_flow.flow_key, current_flow.config_revision)
-        = (source.tenant_id, source.project_id, source.type_id, source.flow_key, source.flow_config_revision)
-    WHERE (binding.tenant_id, binding.project_id, binding.issue_record_id, binding.source_record_id) =
-        (scope_tenant, scope_project, parse_work_item_uuid(event_payload #>> '{data,issueRecordId}'),
-            parse_work_item_uuid(event_payload #>> '{resource,id}'))
-      AND source.deleted_at IS NULL AND issue.deleted_at IS NULL
-      AND event_payload->'tenant_id' = to_jsonb(scope_tenant)
-      AND event_payload->'project_id' = to_jsonb(scope_project)
-      AND event_payload->'type' = '"work_item.review_issue_raised"'::jsonb
-      AND event_payload->'schema_version' = '1'::jsonb
-      AND event_payload #> '{resource,type}' = '"work_item"'::jsonb
-      AND jsonb_typeof(event_payload #> '{resource,revision}') = 'number'
-      AND event_payload #> '{resource,revision}' BETWEEN '1'::jsonb AND to_jsonb(source.revision)
-      AND event_payload->'data' = jsonb_build_object(
-        'workflowId', binding.source_workflow_id, 'nodeId', binding.source_node_id, 'issueRecordId', issue.id)
-      AND project_public_record_allows(source.tenant_id, source.project_id, source.id, source.created_by_member_id,
-        source.attributes, source_kind.visibility, source_kind.read_group_ids, source_kind.visibility_rules)
-      AND project_public_record_allows(issue.tenant_id, issue.project_id, issue.id, issue.created_by_member_id,
-        issue.attributes, issue_kind.visibility, issue_kind.read_group_ids, issue_kind.visibility_rules)
-      AND EXISTS (SELECT 1 FROM jsonb_array_elements(origin.snapshot #> '{nodeFlow,nodes}') AS node(item)
-        WHERE item->>'id' = binding.source_node_id AND item->'restricted' IS DISTINCT FROM 'true'::jsonb)
-      AND current_flow.flow_key = binding.source_workflow_id
-      AND EXISTS (SELECT 1 FROM jsonb_array_elements(current_flow.snapshot #> '{nodeFlow,nodes}') AS node(item)
-        WHERE item->>'id' = binding.source_node_id AND item->'restricted' IS DISTINCT FROM 'true'::jsonb)
-$$;
-
-CREATE FUNCTION project_customer_record_import_event(scope_tenant text, scope_project text, event_payload jsonb) RETURNS jsonb
-    LANGUAGE sql STABLE STRICT
-    AS $$
-    SELECT event_payload
-    FROM record_import_sessions s
-    JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (s.tenant_id, s.project_id, s.type_id)
-    WHERE (s.tenant_id, s.project_id, s.id) = (scope_tenant, scope_project, parse_work_item_uuid(event_payload #>> '{resource,id}'))
-      AND event_payload->'tenant_id' = to_jsonb(scope_tenant)
-      AND event_payload->'project_id' = to_jsonb(scope_project)
-      AND event_payload->'type' = '"work_item.import_completed"'::jsonb
-      AND event_payload->'schema_version' = '1'::jsonb
-      AND event_payload #> '{resource,type}' = '"record_import"'::jsonb
-      AND event_payload->'data' = jsonb_build_object(
-          'importId', s.id::text,
-          'mode', s.mode,
-          'typeId', s.type_id,
-          'status', s.status,
-          'totalRows', s.total_rows,
-          'createdRows', s.created_rows,
-          'updatedRows', s.updated_rows,
-          'unchangedRows', s.unchanged_rows,
-          'failedRows', s.failed_rows,
-          'skippedRows', s.skipped_rows)
-      AND project_public_record_type_allows(kind.visibility, kind.read_group_ids)
-$$;
-
-CREATE FUNCTION project_customer_single_project_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS jsonb
-    LANGUAGE sql STABLE STRICT
-    AS $$
-    SELECT CASE WHEN source_type IN ('work_item.linked', 'work_item.unlinked') THEN (
-        SELECT jsonb_set(event_payload, '{data}', jsonb_build_object(
-            'relationId', definition.id, 'sourceId', source.id, 'targetId', target.id))
-        FROM relation_defs definition
-        JOIN records source ON (source.tenant_id, source.project_id, source.type_id, source.id) =
-            (definition.tenant_id, definition.project_id, definition.source_type_id, parse_work_item_uuid(event_payload #>> '{data,sourceId}'))
-        JOIN records target ON (target.tenant_id, target.project_id, target.type_id, target.id) =
-            (definition.tenant_id, definition.project_id, definition.target_type_id, parse_work_item_uuid(event_payload #>> '{data,targetId}'))
-        JOIN entity_types source_kind ON (source_kind.tenant_id, source_kind.project_id, source_kind.id) =
-            (source.tenant_id, source.project_id, source.type_id)
-        JOIN entity_types target_kind ON (target_kind.tenant_id, target_kind.project_id, target_kind.id) =
-            (target.tenant_id, target.project_id, target.type_id)
-        WHERE (definition.tenant_id, definition.project_id, definition.id) =
-            (scope_tenant, scope_project, event_payload #>> '{data,relationId}')
-            AND event_payload->'tenant_id' = to_jsonb(scope_tenant)
-            AND event_payload->'project_id' = to_jsonb(scope_project)
-            AND event_payload->'type' = to_jsonb(source_type)
-            AND event_payload->'schema_version' = '1'::jsonb AND event_payload->>'schema_version' = '1'
-            AND event_payload #> '{resource,type}' = '"record_link"'::jsonb
-            AND event_payload #> '{data,relationId}' = to_jsonb(definition.id)
-            AND event_payload #> '{data,sourceId}' = to_jsonb(source.id)
-            AND event_payload #> '{data,targetId}' = to_jsonb(target.id)
-            AND source.id <> target.id AND source.archived_at IS NULL AND target.archived_at IS NULL
-            AND source.deleted_at IS NULL AND target.deleted_at IS NULL
-            AND project_public_record_allows(source.tenant_id, source.project_id, source.id, source.created_by_member_id,
-                source.attributes, source_kind.visibility, source_kind.read_group_ids, source_kind.visibility_rules)
-            AND project_public_record_allows(target.tenant_id, target.project_id, target.id, target.created_by_member_id,
-                target.attributes, target_kind.visibility, target_kind.read_group_ids, target_kind.visibility_rules)
-            AND (definition.target_field_id IS NULL OR EXISTS (SELECT 1 FROM field_defs field
-                    WHERE (field.tenant_id, field.project_id, field.type_id, field.id) =
-                        (target.tenant_id, target.project_id, target.type_id, definition.target_field_id)
-                        AND project_public_field_allows(field.read_role_ids, field.read_group_ids)))
-    ) ELSE project_customer_non_link_event(scope_tenant, scope_project, source_type, event_payload) END
-$$;
-
-CREATE FUNCTION project_customer_work_item_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb) RETURNS jsonb
-    LANGUAGE plpgsql STABLE STRICT
-    AS $$
-BEGIN
-    RETURN (
-        SELECT CASE source_type
-            WHEN 'work_item.created' THEN CASE WHEN NOT EXISTS (
-                SELECT 1 FROM records owner
-                JOIN entity_types owner_type ON (owner_type.tenant_id, owner_type.project_id, owner_type.id)
-                    = (owner.tenant_id, owner.project_id, owner.type_id)
-                WHERE (owner.tenant_id, owner.project_id, owner.id)
-                    = (scope_tenant, scope_project, parse_work_item_uuid(event_payload #>> '{data,ownerId}'))
-                    AND owner.deleted_at IS NULL
-                    AND project_public_record_allows(owner.tenant_id, owner.project_id, owner.id, owner.created_by_member_id,
-                        owner.attributes, owner_type.visibility, owner_type.read_group_ids, owner_type.visibility_rules)
-            ) THEN event_payload #- '{data,ownerId}' ELSE event_payload END
-            WHEN 'work_item.updated' THEN CASE
-                WHEN event_payload #> '{data,titleChanged}' = 'true'::jsonb OR visible_fields.ids <> '[]'::jsonb
-                    THEN jsonb_set(event_payload, '{data,fieldIds}', visible_fields.ids)
-            END
-            WHEN 'work_item.type_changed' THEN CASE WHEN prev_type_public.allowed THEN jsonb_set(
-                jsonb_set(event_payload, '{data,fieldIds}', visible_fields.ids),
-                '{data,droppedFieldIds}', visible_dropped_fields.ids)
-            ELSE jsonb_set(
-                jsonb_set(event_payload #- '{data,previousTypeId}' #- '{data,previousWorkflowId}' #- '{data,previousStatus}',
-                    '{data,fieldIds}', visible_fields.ids),
-                '{data,droppedFieldIds}', '[]'::jsonb)
-            END
-            ELSE event_payload
-        END
-        FROM records r
-        JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.type_id)
-        LEFT JOIN LATERAL (
-            SELECT EXISTS (
-                SELECT 1 FROM entity_types prev_kind
-                WHERE (prev_kind.tenant_id, prev_kind.project_id, prev_kind.id)
-                    = (r.tenant_id, r.project_id, event_payload #>> '{data,previousTypeId}')
-                  AND project_public_record_type_allows(prev_kind.visibility, prev_kind.read_group_ids)
-                  AND prev_kind.visibility_rules = '[]'::jsonb
-            ) AS allowed
-        ) prev_type_public ON source_type = 'work_item.type_changed'
-        LEFT JOIN LATERAL (
-            SELECT COALESCE(jsonb_agg(item.field_id ORDER BY item.position), '[]'::jsonb) AS ids
-            FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event_payload #> '{data,fieldIds}') = 'array'
-                THEN event_payload #> '{data,fieldIds}' ELSE '[]'::jsonb END) WITH ORDINALITY AS item(field_id, position)
-            JOIN field_defs field ON (field.tenant_id, field.project_id, field.type_id, field.id)
-                = (r.tenant_id, r.project_id, r.type_id, item.field_id #>> '{}')
-            WHERE source_type IN ('work_item.updated', 'work_item.type_changed') AND jsonb_typeof(item.field_id) = 'string'
-                AND project_public_field_allows(field.read_role_ids, field.read_group_ids)
-        ) visible_fields ON source_type IN ('work_item.updated', 'work_item.type_changed')
-        LEFT JOIN LATERAL (
-            SELECT COALESCE(jsonb_agg(item.field_id ORDER BY item.position), '[]'::jsonb) AS ids
-            FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event_payload #> '{data,droppedFieldIds}') = 'array'
-                THEN event_payload #> '{data,droppedFieldIds}' ELSE '[]'::jsonb END) WITH ORDINALITY AS item(field_id, position)
-            JOIN field_defs field ON (field.tenant_id, field.project_id, field.type_id, field.id)
-                = (r.tenant_id, r.project_id, event_payload #>> '{data,previousTypeId}', item.field_id #>> '{}')
-            WHERE source_type = 'work_item.type_changed' AND prev_type_public.allowed
-                AND jsonb_typeof(item.field_id) = 'string'
-                AND project_public_field_allows(field.read_role_ids, field.read_group_ids)
-        ) visible_dropped_fields ON source_type = 'work_item.type_changed'
-        WHERE (r.tenant_id, r.project_id, r.id) = (scope_tenant, scope_project, parse_work_item_uuid(event_payload #>> '{resource,id}'))
-            AND r.deleted_at IS NULL
-            AND event_payload #>> '{resource,type}' = 'work_item'
-            AND project_public_record_allows(r.tenant_id, r.project_id, r.id, r.created_by_member_id,
-                r.attributes, kind.visibility, kind.read_group_ids, kind.visibility_rules)
-    );
-END;
 $$;
 
 CREATE FUNCTION project_record_audience_allows(scope_tenant text, scope_project text, record_id uuid, creator text, attributes jsonb, audience_rules jsonb, viewer text) RETURNS boolean
@@ -873,7 +521,7 @@ BEGIN
         WHERE project_record_visibility_rule_matches(scope_attributes, rule)
     LOOP
         -- Every matching rule has at least one restriction and applications
-        -- have no member identity. This also short-circuits customer events.
+        -- have no member identity.
         IF NULLIF(viewer, '') IS NULL THEN
             RETURN false;
         END IF;
@@ -1328,31 +976,6 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION subscription_customer_event(scope_tenant text, scope_project text, source_type text, event_payload jsonb, consumer_installation text) RETURNS jsonb
-    LANGUAGE sql STABLE STRICT
-    AS $$
-    SELECT CASE WHEN source_type IN ('work_item.cross_space_linked', 'work_item.cross_space_unlinked') THEN (
-        SELECT project_customer_event(scope_tenant, scope_project, source_type, event_payload)
-        FROM event_outbox o
-        JOIN cross_space_event_authorizations captured_grant ON (captured_grant.event_id, captured_grant.installation_id) =
-            (o.event_id, consumer_installation)
-        JOIN application_installations installation ON (installation.tenant_id, installation.id) =
-            (o.tenant_id, captured_grant.installation_id)
-        JOIN application_project_grants source_grant ON (source_grant.tenant_id, source_grant.installation_id, source_grant.project_id, source_grant.authorization_id) =
-            (o.tenant_id, installation.id, event_payload #>> '{data,sourceProjectId}', captured_grant.source_authorization_id)
-        JOIN application_project_grants target_grant ON (target_grant.tenant_id, target_grant.installation_id, target_grant.project_id, target_grant.authorization_id) =
-            (o.tenant_id, installation.id, event_payload #>> '{data,targetProjectId}', captured_grant.target_authorization_id)
-        WHERE (o.tenant_id, o.project_id, o.event_type, o.event_id) =
-            (scope_tenant, scope_project, source_type, event_payload->>'event_id')
-          AND o.customer_visible AND o.cross_space_authorizations_captured
-          AND o.customer_payload->'event_id' = event_payload->'event_id'
-          AND o.customer_payload->'resource' = event_payload->'resource'
-          AND o.customer_payload->'data' = event_payload->'data'
-          AND installation.revoked_at IS NULL AND 'events:read' = ANY(installation.authorized_scopes)
-    ) ELSE project_customer_event(scope_tenant, scope_project, source_type, event_payload) END
-    WHERE customer_event_project_scopes_active(scope_tenant, scope_project, source_type, event_payload)
-$$;
-
 CREATE FUNCTION space_audit_actor_is_local(details jsonb) RETURNS boolean
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
     SET search_path TO 'pg_catalog'
@@ -1432,7 +1055,6 @@ REVOKE EXECUTE ON FUNCTION cross_space_candidate_path_mediators(text, text, text
 REVOKE EXECUTE ON FUNCTION cross_space_candidate_scope_allows(jsonb, text, text, text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION cross_space_candidate_scope_allows(jsonb, text, text, text, text, text, text, jsonb) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION cross_space_candidate_scope_allows(jsonb, text, text, text, text, text, text, jsonb, text, text, jsonb) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION customer_event_project_scopes_active(text, text, text, jsonb) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION enqueue_cross_project_node_start_jobs(text, text, uuid, text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION parse_work_item_uuid(text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION permission_group_space_allows(text, text, text, text, text) FROM PUBLIC;
@@ -1440,17 +1062,7 @@ REVOKE EXECUTE ON FUNCTION preserve_panorama_view_scope() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION preserve_project_view_scope() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION project_configuration_audit_allows(text, text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION project_public_record_type_allows(text, text[]) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION project_public_record_allows(text, text, uuid, text, jsonb, text, text[], jsonb) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION project_public_field_allows(text[], text[]) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION project_cross_space_customer_event(text, text, text, jsonb) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION project_customer_event(text, text, text, jsonb) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION project_customer_non_link_event(text, text, text, jsonb) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION project_customer_record_recycle_event(text, text, text, jsonb, boolean) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION project_customer_review_element_event(text, text, text, jsonb) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION project_customer_review_issue_event(text, text, jsonb) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION project_customer_record_import_event(text, text, jsonb) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION project_customer_single_project_event(text, text, text, jsonb) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION project_customer_work_item_event(text, text, text, jsonb) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION project_record_audience_allows(text, text, uuid, text, jsonb, jsonb, text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION project_record_audience_path_allows(text, text, uuid, text, jsonb, jsonb, text, uuid[]) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION project_record_audience_path_allows_with_candidate(text, text, uuid, text, jsonb, jsonb, text, uuid[], boolean, text[], jsonb) FROM PUBLIC;
@@ -1475,7 +1087,6 @@ REVOKE EXECUTE ON FUNCTION set_tenant_member_updated_at() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION set_tenant_profile_updated_at() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION set_user_profile_updated_at() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION audit_user_account_lifecycle() FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION subscription_customer_event(text, text, text, jsonb, text) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION space_audit_actor_is_local(jsonb) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rotate_plan_edge_mutation_stamp() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION rotate_node_intent_grant_stamp() FROM PUBLIC;
@@ -2585,7 +2196,7 @@ CREATE TABLE event_outbox (
     schema_version integer NOT NULL,
     payload jsonb NOT NULL,
     occurred_at timestamp with time zone DEFAULT now() NOT NULL,
-    customer_visible boolean DEFAULT true NOT NULL,
+    customer_visible boolean NOT NULL,
     customer_payload jsonb,
     cross_space_authorizations_captured boolean DEFAULT false NOT NULL,
     CONSTRAINT event_outbox_customer_payload_check CHECK (((customer_payload IS NULL) OR (jsonb_typeof(customer_payload) = 'object'::text))),

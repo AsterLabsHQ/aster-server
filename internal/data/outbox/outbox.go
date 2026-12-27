@@ -53,20 +53,6 @@ func AppendProjectAuditAndOutboxTx(ctx context.Context, tx *sql.Tx, entry Projec
 	if entry.CustomerPayload != nil {
 		customerPayload = string(entry.CustomerPayload)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO audit_events (id, tenant_id, project_id, actor_member_id,
-		actor_application_id, actor_installation_id, actor_automation_run_id, actor_cross_space_sync_job_id,
-		caused_by_automation_project_id, caused_by_automation_run_id, request_id, event_type, resource_type,
-		resource_id, resource_revision, details, occurred_at, private_changes, actor_work_item_type_reuse_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15::bigint, 0), $16, $17, $18, $19)`,
-		entry.EventID, entry.TenantID, entry.ProjectID,
-		nullableActorID(entry.ActorMemberID), nullableActorID(entry.ActorApplicationID),
-		nullableActorID(entry.ActorInstallationID), nullableActorID(entry.ActorAutomationRunID),
-		nullableActorID(entry.ActorCrossSpaceSyncJobID), nullableActorID(entry.CausedByAutomationProjectID),
-		nullableActorID(entry.CausedByAutomationRunID), entry.RequestID, entry.EventType,
-		entry.ResourceType, entry.ResourceID, entry.ResourceRevision,
-		string(entry.Details), entry.OccurredAt, privateChanges, nullableActorID(entry.ActorWorkItemTypeReuseID)); err != nil {
-		return err
-	}
 	outboxCtx, outboxSpan := otel.GetTracerProvider().Tracer(outboxInstrumentationScope).Start(ctx, "event_outbox.append",
 		trace.WithSpanKind(trace.SpanKindProducer),
 		trace.WithAttributes(
@@ -77,12 +63,27 @@ func AppendProjectAuditAndOutboxTx(ctx context.Context, tx *sql.Tx, entry Projec
 	)
 	defer outboxSpan.End()
 	var position int64
-	if err := tx.QueryRowContext(outboxCtx, `INSERT INTO event_outbox (event_id, tenant_id, project_id, event_type,
-			schema_version, payload, occurred_at, customer_visible, customer_payload)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		RETURNING position`,
-		entry.EventID, entry.TenantID, entry.ProjectID, entry.EventType,
-		entry.SchemaVersion, string(entry.Payload), entry.OccurredAt, entry.CustomerPayload != nil, customerPayload).Scan(&position); err != nil {
+	// Use the audit row as the source of the outbox key and timestamp.
+	if err := tx.QueryRowContext(outboxCtx, `WITH audited AS (
+		INSERT INTO audit_events (id, tenant_id, project_id, actor_member_id,
+		actor_application_id, actor_installation_id, actor_automation_run_id, actor_cross_space_sync_job_id,
+		caused_by_automation_project_id, caused_by_automation_run_id, request_id, event_type, resource_type,
+		resource_id, resource_revision, details, occurred_at, private_changes, actor_work_item_type_reuse_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15::bigint, 0), $16, $17, $18, $19)
+		RETURNING id, tenant_id, project_id, event_type, occurred_at
+	)
+	INSERT INTO event_outbox (event_id, tenant_id, project_id, event_type,
+		schema_version, payload, occurred_at, customer_visible, customer_payload)
+	SELECT id, tenant_id, project_id, event_type, $20, $21, occurred_at, $22, $23 FROM audited
+	RETURNING position`,
+		entry.EventID, entry.TenantID, entry.ProjectID,
+		nullableActorID(entry.ActorMemberID), nullableActorID(entry.ActorApplicationID),
+		nullableActorID(entry.ActorInstallationID), nullableActorID(entry.ActorAutomationRunID),
+		nullableActorID(entry.ActorCrossSpaceSyncJobID), nullableActorID(entry.CausedByAutomationProjectID),
+		nullableActorID(entry.CausedByAutomationRunID), entry.RequestID, entry.EventType,
+		entry.ResourceType, entry.ResourceID, entry.ResourceRevision,
+		string(entry.Details), entry.OccurredAt, privateChanges, nullableActorID(entry.ActorWorkItemTypeReuseID),
+		entry.SchemaVersion, string(entry.Payload), entry.CustomerPayload != nil, customerPayload).Scan(&position); err != nil {
 		outboxSpan.RecordError(err)
 		outboxSpan.SetStatus(codes.Error, "event_outbox_insert_failed")
 		return err
@@ -203,9 +204,10 @@ func LockProjectStream(ctx context.Context, tx *sql.Tx, tenantID, projectID stri
 
 const CrossSpaceLinkEventTypesSQL = `('work_item.cross_space_linked', 'work_item.cross_space_unlinked')`
 
-// CustomerOutboxSnapshotSQL opens only the emit-time customer snapshot.
-const CustomerOutboxSnapshotSQL = `CASE WHEN o.customer_payload->'event_id' = to_jsonb(o.event_id) THEN o.customer_payload END`
-
-// Automation is project-scoped and does not consume cross-space link signals.
-const CustomerOutboxPayloadSQL = `CASE WHEN o.customer_visible AND o.event_type NOT IN ` + CrossSpaceLinkEventTypesSQL + ` THEN
-	project_customer_event(o.tenant_id, o.project_id, o.event_type, ` + CustomerOutboxSnapshotSQL + `) END`
+// SnapshotMatchesSQL binds the sealed copy to the immutable outbox identity.
+const SnapshotMatchesSQL = `(o.customer_payload IS NOT NULL
+    AND o.customer_payload->'event_id'=to_jsonb(o.event_id)
+    AND o.customer_payload->'tenant_id'=to_jsonb(o.tenant_id)
+    AND o.customer_payload->'project_id'=to_jsonb(o.project_id)
+    AND o.customer_payload->'type'=to_jsonb(o.event_type)
+    AND o.customer_payload->'schema_version'=to_jsonb(o.schema_version))`

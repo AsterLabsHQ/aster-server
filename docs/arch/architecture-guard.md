@@ -26,6 +26,10 @@
 
 撤销节点确认、工作项预设、共享视图、指标和关联视图设置的项目事件只写审计与发件箱。它们均不匹配 [agent 事件](../../internal/biz/projectevents/agent.go)、[关注通知](../../internal/data/workitem/follower_notifications.go)、[提及和评审通知](../../internal/data/workitem/event_notifications.go)、[导入通知](../../internal/data/importexport/event_notifications.go)或[跨空间事件](../../internal/data/crossspace/event_hooks.go)的消费条件。新增事件时应核对这些条件，再选择发布路径。
 
+[项目事件](../../internal/data/projectevents/facts.go)在业务事务内收集事实。工作项域提供记录和回收状态，定义域提供类型、字段、关系、配置修订和节点，计划与评审域提供绑定，导入域提供终态摘要，跨空间域提供锁定的双端关系。[客户快照](../../internal/biz/event/snapshot.go)只依赖事件和这些事实。缺少公开依据的事件或引用不对外披露，存储错误随命令回滚。
+
+[发件箱](../../internal/data/outbox/project_events.go)将客户快照与内部事件写在同一行。[补拉与 Webhook](../../internal/data/openplatform/access.go)及[自动化](../../internal/data/automation/automation_runs.go)在分页、领取或执行前复核当前范围和[记录权限](../../internal/data/authzsql/events.go)，只对快照做裁剪。自动化从审计读取资源修订用于判断动作是否过期。
+
 工作项预设由工作项域维护，成员离开后仍保留预设及创建者标识。配置发布移除类型时，[项目服务](../../internal/data/definition/config_persistence.go)在项目锁内调用[工作项清理命令](../../internal/data/workitem/record_writers_definition.go)，防止复用类型 ID 时恢复旧预设。清理与发布同事务回滚，项目账号对 `record_presets` 的读取和删除按 [C2](service-boundaries.yaml) 登记。
 
 计划使用[跨空间事件生产钩子](../../internal/data/assembly/events/crossspace.go)，保留评审门禁、授权快照及同步入队。项目发布配置时另需字段绑定和流程迁移。计划草稿移除节点执行人仍由工作项撤销会签并清除载荷。计划交付物和项目样本没有跨空间字段值或关联视图输入。初始链接和消费任务仅在工作项、工作进程和 `ones serve` 的[完整装配](../../internal/data/assembly/workitem/pipeline)中提供。计划与工作项共用[排期仓储](../../internal/data/assembly/planning/scheduling)。
