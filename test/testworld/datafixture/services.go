@@ -65,5 +65,5 @@ func NewExportService(tx *platformdb.TxManager, files importexport.ExportFiles) 
 			importexport.ExportFiles
 		}{ExportFiles: files}
 	}
-	return workitemproviders.NewExportRepo(tx, queryworkitem.NewService(tx), store)
+	return workitemproviders.NewExportRepo(tx, workitemproviders.NewQueryService(tx), store)
 }

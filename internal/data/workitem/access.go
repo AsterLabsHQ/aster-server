@@ -16,9 +16,9 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
-	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
+	"github.com/AsterLabsHQ/aster-server/internal/data/statussql"
 	automationtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/automation"
 	importexporttx "github.com/AsterLabsHQ/aster-server/internal/data/tx/importexport"
 )
@@ -362,11 +362,6 @@ type recordFieldAccess struct {
 	write recordFieldGrant
 }
 
-type recordGroupAccess struct {
-	loaded bool
-	ids    []string
-}
-
 type recordAccess struct {
 	tx                 *sql.Tx
 	actor              workitembiz.Actor
@@ -375,12 +370,12 @@ type recordAccess struct {
 	projectEditor      bool
 	writing            bool
 	fieldCache         *authzread.FieldPolicyCache
-	groupAccess        *recordGroupAccess
+	groupAccess        *authzread.ProjectGroups
+	groupsLocked       bool
 	formulaAccess      *recordFormulaAccess
 	roleDefaults       *recordRoleDefaultsSnapshot
 	projectDefinitions recordProjectDefinitions
-	// Imports also reuse distinct targets under the exclusive project lock.
-	checking *recordBatchState
+	facts              *recordFacts
 }
 
 func newRecordAccess(tx *sql.Tx, actor workitembiz.Actor, projectID string) recordAccess {
@@ -389,7 +384,7 @@ func newRecordAccess(tx *sql.Tx, actor workitembiz.Actor, projectID string) reco
 		actor:         actor,
 		projectID:     projectID,
 		fieldCache:    authzread.NewFieldPolicyCache(),
-		groupAccess:   &recordGroupAccess{},
+		groupAccess:   new(authzread.ProjectGroups),
 		formulaAccess: &recordFormulaAccess{},
 		roleDefaults:  &recordRoleDefaultsSnapshot{},
 	}
@@ -480,13 +475,11 @@ func fenceRelatedFieldAudience(ctx context.Context, access recordAccess) error {
 
 func (access recordAccess) requireRecordVisibility(ctx context.Context, recordID string, activeOnly bool) error {
 	lifecycle := recordReadLifecycle(activeOnly)
-	// A prior row can change a related audience, so recheck restricted types.
-	projectVisible := access.checking != nil && access.checking.importMembers != nil && access.checking.actions[recordID].projectVisible
-	if access.writing && !access.admin && !access.actor.IsApplication() && !projectVisible {
+	if access.writing && !access.admin && !access.actor.IsApplication() && access.facts == nil {
 		return access.requireWritableRecordVisibility(ctx, recordID, lifecycle)
 	}
-	if access.checking != nil {
-		if _, visible := access.checking.revisions[recordID]; !visible {
+	if access.facts != nil {
+		if _, visible := access.facts.revisions[recordID]; !visible {
 			return invisibleRecord()
 		}
 		return nil
@@ -626,28 +619,14 @@ func activePermissionGroupIDs(ctx context.Context, tx *sql.Tx, actor workitembiz
 	return authzread.ActivePermissionGroupIDs(ctx, tx, actor.Subject, projectID, spaceID)
 }
 
-func matchesPermissionGroup(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, spaceID string, ids []string, lock bool) (bool, error) {
-	return authzread.MatchesPermissionGroup(ctx, tx, actor.Subject, projectID, spaceID, ids, lock)
-}
-
 func (access recordAccess) matchesGroups(ctx context.Context, groups []string, lock bool) (bool, error) {
-	if len(groups) == 0 || access.memberID() == "" {
-		return false, nil
-	}
-	if lock {
-		return matchesPermissionGroup(ctx, access.tx, access.actor, access.projectID, "", groups, true)
+	if lock && !access.groupsLocked {
+		return authzread.MatchesPermissionGroup(ctx, access.tx, access.actor.Subject, access.projectID, "", groups, true)
 	}
 	if access.groupAccess == nil {
-		access.groupAccess = &recordGroupAccess{}
+		access.groupAccess = new(authzread.ProjectGroups)
 	}
-	if !access.groupAccess.loaded {
-		ids, err := activePermissionGroupIDs(ctx, access.tx, access.actor, access.projectID, "")
-		if err != nil {
-			return false, err
-		}
-		access.groupAccess.ids, access.groupAccess.loaded = ids, true
-	}
-	return slices.ContainsFunc(groups, func(id string) bool { return slices.Contains(access.groupAccess.ids, id) }), nil
+	return access.groupAccess.Matches(ctx, access.tx, access.actor.Subject, access.projectID, groups)
 }
 
 func (access recordAccess) canReadTypeGroups(ctx context.Context, groups []string, lock bool) (bool, error) {
@@ -858,7 +837,7 @@ func (access recordAccess) allowsCreateAction(ctx context.Context, rule *configm
 	if !access.projectEditor {
 		return false, nil
 	}
-	return matchesPermissionGroup(ctx, access.tx, access.actor, access.projectID, "", rule.GroupIDs, lockGroups)
+	return access.matchesGroups(ctx, rule.GroupIDs, lockGroups)
 }
 
 type linkRecord struct {
@@ -970,22 +949,6 @@ func loadTypeOrderedFields(ctx context.Context, tx *sql.Tx, tenantID, projectID,
 	return fields, nil
 }
 
-func readRecordDetailFormID(ctx context.Context, tx *sql.Tx, tenantID, projectID string, kind configmodel.ProjectWorkItemType, memberID string, record linkRecord) (string, error) {
-	var routingKey string
-	if record.BusinessLineID != "" && slices.ContainsFunc(kind.DetailFormVariants, func(variant configmodel.ProjectDetailFormVariant) bool {
-		return variant.BusinessLineKey != ""
-	}) {
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(line.routing_key, '')
-			FROM records r
-			JOIN space_business_lines line ON (line.tenant_id, line.space_id, line.id) =
-				(r.tenant_id, r.business_line_space_id, r.business_line_id)
-			WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)`, tenantID, projectID, record.ID).Scan(&routingKey); err != nil {
-			return "", err
-		}
-	}
-	return workitemmodel.SelectedDetailFormID(kind, memberID, record.RoleAssignments, routingKey), nil
-}
-
 func definitionRecordForm(config configmodel.ProjectDefinition, formID string) *configmodel.ProjectForm {
 	if formID != "" {
 		for i := range config.Forms {
@@ -1008,6 +971,7 @@ type workItemRevisionTarget struct {
 }
 
 type workItemRevisionFacts struct {
+	sprint              json.RawMessage
 	projectID, recordID string
 	headerGeneration    int64
 	fields              json.RawMessage
@@ -1025,8 +989,10 @@ func (facts workItemRevisionFacts) revision(actor workitembiz.Actor, projectID s
 		HeaderGeneration                                                       int64
 		AssigneeGeneration                                                     int64
 		Fields, Roles                                                          json.RawMessage
+		Sprint                                                                 json.RawMessage
 	}{
 		Domain:   "work-item-mutation-v1",
+		Sprint:   facts.sprint,
 		TenantID: actor.TenantID(), ProjectID: projectID, RecordID: facts.recordID,
 		MemberID: memberID, AppID: actor.ApplicationID(), InstallationID: actor.InstallationID(),
 		HeaderGeneration: facts.headerGeneration, Fields: facts.fields, AssigneeGeneration: facts.assigneeGeneration, Roles: facts.roles,
@@ -1066,7 +1032,8 @@ func loadWorkItemRevisionScope(ctx context.Context, tx *sql.Tx, actor workitembi
 			LEFT JOIN record_assignment_clocks role_clock ON (role_clock.tenant_id,role_clock.project_id,role_clock.record_id,role_clock.role_id)
 				=(r.tenant_id,r.project_id,r.id,role.item->>'id')
 			WHERE NOT (COALESCE(r.inactive_role_ids,'[]'::jsonb) ? (role.item->>'id'))
-		), '[]'::jsonb) ELSE '[]'::jsonb END
+		), '[]'::jsonb) ELSE '[]'::jsonb END,
+		`+statussql.SprintClocks+authzsql.RowVisible(authzsql.Table("sprint"), authzsql.Param(5), authzsql.Ref("target.admin"), authzsql.Active)+statussql.SprintClocksEnd+`
 		FROM unnest($2::text[],$3::uuid[],$4::boolean[]) AS target(project_id,id,admin)
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,target.project_id,target.id)
 		JOIN project_record_flows pinned ON (pinned.tenant_id,pinned.project_id,pinned.config_revision,pinned.type_id,pinned.flow_key)
@@ -1077,7 +1044,7 @@ func loadWorkItemRevisionScope(ctx context.Context, tx *sql.Tx, actor workitembi
 		actor.TenantID(), projects, ids, admins, member)
 	rows, err := scanRows(factRows, err, func(row scanner) (workItemRevisionFacts, error) {
 		var facts workItemRevisionFacts
-		err := row.Scan(&facts.projectID, &facts.recordID, &facts.headerGeneration, &facts.fields, &facts.assigneeGeneration, &facts.roles)
+		err := row.Scan(&facts.projectID, &facts.recordID, &facts.headerGeneration, &facts.fields, &facts.assigneeGeneration, &facts.roles, &facts.sprint)
 		return facts, err
 	})
 	if err != nil {

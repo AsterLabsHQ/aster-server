@@ -13,6 +13,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
@@ -36,19 +37,14 @@ func prepareRecordBatchTransition(actor workitembiz.Actor, projectID string, inp
 	entries := make([]recordBatchUpdateEntry, 0, len(items))
 	for i := range items {
 		item := &items[i]
-		if !item.Revision.Valid() || !workitembiz.ConfigIdentifier.MatchString(item.ID) || (i != 0 && items[i-1].ID == item.ID) {
+		if !item.Revision.Valid() || !workitembiz.ValidWorkItemID(item.ID) || (i != 0 && items[i-1].ID == item.ID) {
 			return recordBatchUpdatePlan{}, invalid("invalid_record_batch_transition", "工作项标识须有效且不重复，须提供有效的工作项修订号")
 		}
 		if !workitembiz.ConfigIdentifier.MatchString(item.Status) {
 			return recordBatchUpdatePlan{}, invalid("invalid_record_batch_transition", "请选择有效的目标状态")
 		}
-		if len(item.TransitionValues) > 80 {
-			return recordBatchUpdatePlan{}, invalid("invalid_fields", "每条工作项的流转表单最多可提交 80 个字段")
-		}
-		for id := range item.TransitionValues {
-			if !workitembiz.ConfigIdentifier.MatchString(id) {
-				return recordBatchUpdatePlan{}, invalid("invalid_fields", "字段标识无效")
-			}
+		if err := item.ValidateEdits(); err != nil {
+			return recordBatchUpdatePlan{}, err
 		}
 		if len(item.TransitionValues) == 0 {
 			item.TransitionValues = nil
@@ -57,6 +53,8 @@ func prepareRecordBatchTransition(actor workitembiz.Actor, projectID string, inp
 			ExpectedConfigRevision: &input.ExpectedConfigRevision,
 			Status:                 &item.Status,
 			TransitionValues:       item.TransitionValues,
+			Values:                 item.Values,
+			AssigneeIDs:            item.AssigneeIDs,
 		}, true)
 		if err != nil {
 			return recordBatchUpdatePlan{}, err
@@ -122,15 +120,14 @@ func (s *Service) RecordTransitionTargets(ctx context.Context, actor workitembiz
 		if err != nil {
 			return err
 		}
-		access.projectDefinitions = make(recordProjectDefinitions)
-		access, err = access.forBatchCheck(ctx, recordIDs)
+		access, err = access.loadRecordFacts(ctx, recordIDs, authzsql.Active, factRequest{targets: true, transitions: s.planningHooks.ReadTransitionGates})
 		if err != nil {
 			return err
 		}
+		checker := access.targetReader()
 		result.ConfigRevision = revision
 		for _, id := range recordIDs {
-			item := workitembiz.RecordTransitionTargetItem{ID: id, Targets: []workitembiz.RecordTransitionTarget{}}
-			item.Code, item.Message, err = rejectionReason(s.checkRecordTransitionTargets(ctx, access, revision, &item))
+			item, err := checker.transitionItem(ctx, access, revision, id)
 			if err != nil {
 				return err
 			}
@@ -144,6 +141,13 @@ func (s *Service) RecordTransitionTargets(ctx context.Context, actor workitembiz
 	return result, nil
 }
 
+func (s *Service) transitionItem(ctx context.Context, access recordAccess, revision int64, id string) (workitembiz.RecordTransitionTargetItem, error) {
+	item := workitembiz.RecordTransitionTargetItem{ID: id, Targets: []workitembiz.RecordTransitionTarget{}}
+	var err error
+	item.Code, item.Message, err = rejectionReason(s.checkRecordTransitionTargets(ctx, access, revision, &item))
+	return item, err
+}
+
 func (s *Service) checkRecordTransitionTargets(ctx context.Context, access recordAccess, configRevision int64, item *workitembiz.RecordTransitionTargetItem) error {
 	if err := access.requireVisible(ctx, item.ID); err != nil {
 		return err
@@ -153,6 +157,9 @@ func (s *Service) checkRecordTransitionTargets(ctx context.Context, access recor
 		return err
 	}
 	item.Status = record.Status
+	if !access.admin && !access.projectEditor {
+		return forbidden("project_read_only", "当前成员没有项目写权限")
+	}
 	action, err := access.loadRecordActionAccess(ctx, record.ID)
 	if err != nil {
 		return err
@@ -227,7 +234,7 @@ func (access recordAccess) visibleTransitionForm(ctx context.Context, revision i
 	if !hasDetailFieldConditions(definition, kind.ID) {
 		return form, nil
 	}
-	formID, err := readFullRecordDetailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), record)
+	formID, err := access.facts.detailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), record)
 	if err != nil {
 		return nil, err
 	}
@@ -258,4 +265,47 @@ func rejectionReason(err error) (string, string, error) {
 		return "", "", err
 	}
 	return domain.Code, domain.Message, nil
+}
+
+// A transition can reopen or archive a predecessor or a required deliverable.
+// Preflight checks every candidate on the original graph. Before committing,
+// re-read any dependent starts and finishes together under the same locks.
+func (s *Service) recheckTransitionGates(ctx context.Context, access recordAccess, plan recordBatchUpdatePlan) error {
+	if plan.operation != recordBatchTransitionOperation || len(plan.items) < 2 {
+		return nil
+	}
+	var changed bool
+	var ids []string
+	for _, item := range plan.items {
+		before, after := access.facts.records[item.id], item.proposed
+		if changed && (statusCategory(before.Workflow, before.Status) == "todo" || enteredRecordDone(before, after)) {
+			ids = append(ids, item.id)
+		}
+		if after.ArchivedAt != nil || statusCategory(before.Workflow, before.Status) == "done" && statusCategory(after.Workflow, after.Status) != "done" {
+			changed = true
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	tenant, project := access.actor.TenantID(), access.projectID
+	checks, err := s.planningHooks.ReadTransitionGates(ctx, access.tx, tenant, project, ids, nil)
+	if err != nil {
+		return err
+	}
+	for _, item := range plan.items {
+		if !slices.Contains(ids, item.id) {
+			continue
+		}
+		before := access.facts.records[item.id]
+		if _, err := checks.CheckRecordTransitionPredecessors(ctx, access.tx, tenant, project, before, item.proposed.Status, false); err != nil {
+			return err
+		}
+		if enteredRecordDone(before, item.proposed) {
+			if _, err := checks.CheckTaskPlanDeliverablesCompleted(ctx, access.tx, tenant, project, before, false); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

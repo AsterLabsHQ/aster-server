@@ -152,6 +152,19 @@ func (h *WriteHandler) ProjectViewMetricChart(ctx kratoshttp.Context, actor view
 	return ctx.JSON(http.StatusOK, chart)
 }
 
+func (h *WriteHandler) PreviewProjectViewMetricChart(ctx kratoshttp.Context, actor viewsmodel.Actor) error {
+	input, ok := h.readMetricChartInput(ctx, false)
+	if !ok || !h.ensureService(ctx, actor.RequestID) {
+		return nil
+	}
+	vars := ctx.Vars()
+	result, err := h.service.PreviewProjectViewMetricChart(ctx, actor, vars.Get("projectId"), vars.Get("viewId"), input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
 func (h *WriteHandler) CreateProjectViewMetricChart(ctx kratoshttp.Context, actor viewsmodel.Actor) error {
 	input, ok := h.readMetricChartInput(ctx, false)
 	if !ok {
@@ -261,6 +274,18 @@ func (h *WriteHandler) MetricBoardChart(ctx kratoshttp.Context, actor viewsmodel
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, chart)
+}
+
+func (h *WriteHandler) PreviewMetricBoardChart(ctx kratoshttp.Context, actor viewsmodel.Actor) error {
+	input, ok := h.readMetricBoardChartInput(ctx, false)
+	if !ok || !h.ensureService(ctx, actor.RequestID) {
+		return nil
+	}
+	result, err := h.service.PreviewMetricBoardChart(ctx, actor, ctx.Vars().Get("boardId"), input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
 }
 
 func (h *WriteHandler) CreateMetricBoardChart(ctx kratoshttp.Context, actor viewsmodel.Actor) error {
@@ -472,24 +497,6 @@ func (hooks Hooks) validateFieldDateRangeJSON(raw json.RawMessage) error {
 	return nil
 }
 
-func validMetricDateProperty(property string) bool {
-	switch property {
-	case "created_at", "updated_at", "start_date", "due_date":
-		return true
-	default:
-		return false
-	}
-}
-
-func validMetricDateGranularity(granularity string) bool {
-	switch granularity {
-	case "day", "week", "month", "quarter":
-		return true
-	default:
-		return false
-	}
-}
-
 func (hooks Hooks) parsePanoramaMetricDimensionJSON(raw json.RawMessage) (viewsmodel.PanoramaMetricDimension, error) {
 	if err := hooks.ValidateObjectProperties(raw, "kind", "columnId", "property", "granularity"); err != nil {
 		return viewsmodel.PanoramaMetricDimension{}, err
@@ -505,7 +512,7 @@ func (hooks Hooks) parsePanoramaMetricDimensionJSON(raw json.RawMessage) (viewsm
 	}
 	granularity := ""
 	if dimension.Granularity != nil {
-		if !validMetricDateGranularity(*dimension.Granularity) {
+		if !viewsmodel.ValidMetricDateGranularity(*dimension.Granularity) {
 			return viewsmodel.PanoramaMetricDimension{}, errors.New("metric date granularity must be day, week, month, or quarter")
 		}
 		granularity = *dimension.Granularity
@@ -520,11 +527,11 @@ func (hooks Hooks) parsePanoramaMetricDimensionJSON(raw json.RawMessage) (viewsm
 			return viewsmodel.PanoramaMetricDimension{Kind: dimension.Kind, ColumnID: *dimension.ColumnID, Granularity: granularity}, nil
 		}
 	case "property":
-		if dimension.Property != nil && validMetricDateProperty(*dimension.Property) && dimension.ColumnID == nil {
+		if dimension.Property != nil && viewsmodel.ValidMetricProperty(*dimension.Property, granularity) && dimension.ColumnID == nil {
 			return viewsmodel.PanoramaMetricDimension{Kind: dimension.Kind, Property: *dimension.Property, Granularity: granularity}, nil
 		}
 	}
-	return viewsmodel.PanoramaMetricDimension{}, errors.New("metric dimensions require project, a readable mapped column, or a built-in date property")
+	return viewsmodel.PanoramaMetricDimension{}, errors.New("metric dimensions require project, a readable mapped column, or a work item property")
 }
 
 func (hooks Hooks) validatePanoramaMetricDimensionsJSON(raw json.RawMessage) error {

@@ -300,7 +300,7 @@ func (s *Service) checkRecordRecycleChange(ctx context.Context, access recordAcc
 ) error {
 	tx, tenantID, projectID := access.tx, access.actor.TenantID(), access.projectID
 	if action == recordDeleteAction {
-		err := checkRecordDeletionReferences(ctx, tx, tenantID, projectID, record, earlier)
+		err := access.checkRemoval(ctx, record, earlier, true)
 		return access.recycleDependencyError(err, "record_delete_blocked", "此工作项仍有依赖，暂时无法删除")
 	}
 	err := checkRecoveredRecordReferences(ctx, tx, tenantID, projectID, record, earlier)
@@ -404,53 +404,29 @@ func (s *Service) writeRecordRecycleTransaction(ctx context.Context, actor worki
 	})
 }
 
-func checkRecordDeletionReferences(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitembiz.Record, earlier []string) error {
-	var blocker string
-	err := tx.QueryRowContext(ctx, `SELECT CASE
-		WHEN EXISTS (SELECT 1 FROM tasks child JOIN records r USING (tenant_id,project_id,id)
-			WHERE (child.tenant_id,child.project_id,child.owner_id)=($1,$2,$3) AND r.deleted_at IS NULL
-			AND r.id <> ALL(COALESCE($4::uuid[], ARRAY[]::uuid[])))
-			THEN '请先删除此工作项下的子任务，包括已归档的子任务'
-		WHEN EXISTS (SELECT 1 FROM task_dependencies d JOIN records successor
-			ON (successor.tenant_id,successor.project_id,successor.id)=(d.tenant_id,d.project_id,d.task_id)
-			WHERE (d.tenant_id,d.project_id,d.predecessor_id)=($1,$2,$3) AND successor.deleted_at IS NULL
-			AND successor.id <> ALL(COALESCE($4::uuid[], ARRAY[]::uuid[])))
-			THEN '请先解除后续任务对此工作项的依赖'
-		WHEN EXISTS (SELECT 1 FROM record_plan_activity_dependencies d
-			WHERE (d.tenant_id,d.project_id)=($1,$2) AND $3 IN (d.root_record_id,d.target_record_id,d.predecessor_record_id)
-			AND (d.target_record_id<>$3 OR d.predecessor_record_id<>$3))
-			OR EXISTS (SELECT 1 FROM cross_project_plan_dependencies d WHERE d.tenant_id=$1
-			AND ((d.target_project_id=$2 AND $3 IN (d.target_root_record_id,d.target_record_id))
-			OR (d.predecessor_project_id=$2 AND $3 IN (d.predecessor_root_record_id,d.predecessor_record_id))))
-			THEN '请先解除此工作项的计划活动依赖'
+// Deletion also protects date rules, including references from an ancestor's
+// latest plan on its current flow pin, and attached deliverables and links.
+func loadDeletionBlockers(ctx context.Context, tx *sql.Tx, tenantID, projectID string, ids []string, refs map[string]removalReferences) error {
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = recordPlanRowID(id)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT target.id, CASE
 		WHEN EXISTS (SELECT 1 FROM cross_project_plan_date_rules d WHERE d.tenant_id=$1
-			AND ((d.target_project_id=$2 AND $3 IN (d.target_root_record_id,d.target_record_id))
-			OR (d.source_project_id=$2 AND $3 IN (d.source_root_record_id,d.source_record_id))))
+			AND ((d.target_project_id=$2 AND target.id IN (d.target_root_record_id,d.target_record_id))
+			OR (d.source_project_id=$2 AND target.id IN (d.source_root_record_id,d.source_record_id))))
 			THEN '请先解除涉及此工作项的跨项目日期规则'
 		WHEN EXISTS (SELECT 1 FROM cross_space_record_links edge WHERE edge.tenant_id=$1
-			AND ((edge.source_project_id,edge.source_record_id)=($2,$3) OR (edge.target_project_id,edge.target_record_id)=($2,$3)))
+			AND ((edge.source_project_id,edge.source_record_id)=($2,target.id) OR (edge.target_project_id,edge.target_record_id)=($2,target.id)))
 			THEN '请先解除此工作项的跨空间关联'
 		WHEN EXISTS (SELECT 1 FROM record_plan_generated_deliverables d
-			WHERE (d.tenant_id,d.project_id)=($1,$2) AND d.binding_state='attached' AND $3 IN (d.source_id,d.deliverable_id))
+			WHERE (d.tenant_id,d.project_id)=($1,$2) AND d.binding_state='attached' AND target.id IN (d.source_id,d.deliverable_id))
 			THEN '此工作项与生成的计划交付物仍有关联'
 		WHEN EXISTS (SELECT 1 FROM record_plan_template_date_rules d
-			WHERE (d.tenant_id,d.project_id)=($1,$2) AND $3 IN (d.parent_id,d.source_id,d.target_id))
+			WHERE (d.tenant_id,d.project_id)=($1,$2) AND target.id IN (d.parent_id,d.source_id,d.target_id))
 			THEN '此工作项仍被任务模板生成的日期规则引用'
-		ELSE '' END`, tenantID, projectID, record.ID, earlier).Scan(&blocker)
-	if err != nil {
-		return err
-	}
-	if blocker != "" {
-		return conflict("record_delete_blocked", blocker)
-	}
-	if record.OwnerID == "" {
-		return nil
-	}
-	// Any ancestor's current plan can reference a descendant, including a task
-	// that has since been archived. Only the current flow pin uses the override.
-	var planReferencesRecord bool
-	err = tx.QueryRowContext(ctx, `WITH RECURSIVE owners(id) AS (
-		SELECT $3::uuid
+		WHEN (WITH RECURSIVE owners(id) AS (
+		SELECT task.owner_id FROM tasks task WHERE (task.tenant_id,task.project_id,task.id)=($1,$2,target.id) AND task.owner_id IS NOT NULL
 		UNION
 		SELECT task.owner_id FROM owners
 		JOIN tasks task ON (task.tenant_id,task.project_id,task.id)=($1,$2,owners.id)
@@ -462,16 +438,21 @@ func checkRecordDeletionReferences(ctx context.Context, tx *sql.Tx, tenantID, pr
 			WHERE (plan.tenant_id,plan.project_id,plan.record_id)=(r.tenant_id,r.project_id,r.id)
 			ORDER BY revision DESC LIMIT 1
 		) plan ON (plan.flow_config_revision,plan.flow_key) IS NOT DISTINCT FROM (r.flow_config_revision,r.flow_key)
-		WHERE plan.date_rules @> jsonb_build_array(jsonb_build_object('sourceRowId',$4::text))
-		OR plan.date_rules @> jsonb_build_array(jsonb_build_object('targetRowId',$4::text)))`,
-		tenantID, projectID, record.OwnerID, recordPlanRowID(record.ID)).Scan(&planReferencesRecord)
-	if err != nil {
-		return err
-	}
-	if planReferencesRecord {
-		return conflict("record_delete_blocked", "请先移除此工作项在所属计划表中的日期规则")
-	}
-	return nil
+		WHERE plan.date_rules @> jsonb_build_array(jsonb_build_object('sourceRowId',target.plan_row))
+		OR plan.date_rules @> jsonb_build_array(jsonb_build_object('targetRowId',target.plan_row)))) THEN '请先移除此工作项在所属计划表中的日期规则'
+		ELSE '' END
+		FROM unnest($3::uuid[],$4::text[]) AS target(id,plan_row)`, tenantID, projectID, ids, keys)
+	_, err = scanRows(rows, err, func(row scanner) (struct{}, error) {
+		var id, blocker string
+		if err := row.Scan(&id, &blocker); err != nil {
+			return struct{}{}, err
+		}
+		ref := refs[id]
+		ref.deleteBlocker = blocker
+		refs[id] = ref
+		return struct{}{}, nil
+	})
+	return err
 }
 
 func checkRecoveredRecordReferences(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitembiz.Record, earlier []string) error {

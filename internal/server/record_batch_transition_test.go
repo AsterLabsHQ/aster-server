@@ -19,7 +19,7 @@ const (
 	batchTransitionApplyPath   = "/open/v1/projects/project/records/batch-transition:apply"
 	batchTransitionTargetsPath = "/open/v1/projects/project/records/batch-transition:targets"
 	batchTransitionHash        = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	batchTransitionBody        = `{"expectedConfigRevision":2,"items":[{"id":"issue","revision":"3333333333333333333333333333333333333333333333333333333333333333","status":"ready","transitionValues":{"amount":9007199254740993,"note":"private answer","optional":null}},{"id":"work","revision":"7777777777777777777777777777777777777777777777777777777777777777","status":"done","transitionValues":{"files":["upload-id"]}}]`
+	batchTransitionBody        = `{"expectedConfigRevision":2,"items":[{"id":"issue","revision":"3333333333333333333333333333333333333333333333333333333333333333","status":"ready","values":{"points":5},"assigneeIds":[],"transitionValues":{"amount":9007199254740993,"note":"private answer","optional":null}},{"id":"work","revision":"7777777777777777777777777777777777777777777777777777777777777777","status":"done","transitionValues":{"files":["upload-id"]}}]`
 )
 
 type batchTransitionHTTPTestStore struct {
@@ -209,7 +209,7 @@ func TestBatchTransitionMemberRoutes(t *testing.T) {
 	}
 	items := data.input.Items
 	if len(items) != 2 || items[0].ID != "issue" || items[0].Revision != "3333333333333333333333333333333333333333333333333333333333333333" || items[0].Status != "ready" ||
-		string(items[0].TransitionValues["amount"]) != "9007199254740993" || string(items[0].TransitionValues["optional"]) != "null" ||
+		items[0].AssigneeIDs == nil || string(items[0].Values["points"]) != "5" || string(items[0].TransitionValues["amount"]) != "9007199254740993" || string(items[0].TransitionValues["optional"]) != "null" ||
 		items[1].ID != "work" || items[1].Revision != "7777777777777777777777777777777777777777777777777777777777777777" || items[1].Status != "done" || string(items[1].TransitionValues["files"]) != `["upload-id"]` ||
 		strings.Contains(response.Body.String(), "private answer") || strings.Contains(response.Body.String(), "upload-id") {
 		t.Fatalf("incorrect item inputs or preview projection: %+v, %s", items, response.Body)
@@ -241,7 +241,8 @@ func TestBatchTransitionRejectsInvalidRequests(t *testing.T) {
 		keys                   []string
 	}{
 		{"hash on preview", batchTransitionPreviewPath, apply, "invalid_json", 400, nil},
-		{"unknown item property", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"done","values":{}}`), "invalid_json", 400, nil},
+		{"unknown item property", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"done","title":"unavailable"}`), "invalid_json", 400, nil},
+		{"overlap", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"done","values":{"note":null},"transitionValues":{"note":null}}`), "duplicate_transition_field", 400, nil},
 		{"duplicate status", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"open","status":"done"}`), "invalid_json", 400, nil},
 		{"null field map", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"done","transitionValues":null}`), "invalid_json", 400, nil},
 		{"duplicate field key", batchTransitionPreviewPath, bodyForItem(`{"id":"a","revision":"1111111111111111111111111111111111111111111111111111111111111111","status":"done","transitionValues":{"note":null,"note":"different"}}`), "invalid_json", 400, nil},

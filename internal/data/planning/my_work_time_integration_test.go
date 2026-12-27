@@ -75,6 +75,13 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 		return value
 	}
 	first, second := project("研发一组"), project("研发二组")
+	cfg, err := repo.Definition.Config(ctx, definitionActorForTest(admin), second.ID)
+	must(t, err)
+	_, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), second.ID, configmodel.ProjectContentInput{
+		Revision:           cfg.Revision,
+		RecordNumberSeries: []configmodel.RecordNumberSeries{{ID: "release", Prefix: "REL", TypeIDs: []string{"entry"}}},
+	})
+	must(t, err)
 	create := func(projectID, kind, title string, assignees ...string) workitemmodel.Record {
 		t.Helper()
 		value, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), projectID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: title, AssigneeIDs: assignees}, "")
@@ -83,6 +90,9 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 	}
 	firstItem := create(first.ID, "entry", "第一组事项")
 	secondItem := create(second.ID, "entry", "第二组归档事项")
+	if firstItem.DisplayCode != "" || secondItem.DisplayCode != "REL-1" {
+		t.Fatalf("expected an unnumbered item and REL-1, got %q and %q", firstItem.DisplayCode, secondItem.DisplayCode)
+	}
 	private := create(first.ID, "private", "后来撤权的事项", author.MemberID)
 	log := func(who testworld.Actor, projectID string, record workitemmodel.Record, date string, minutes int, key string) planningfixture.WorkTimeEntry {
 		t.Helper()
@@ -93,11 +103,16 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 		return value
 	}
 	const monday, sunday = "2026-12-07", "2026-12-13"
-	wanted := make(map[string]struct{ title, project string })
+	type coordinates struct{ title, project, spaceID, code string }
+	wanted := make(map[string]coordinates)
 	keep := func(entry planningfixture.WorkTimeEntry, record workitemmodel.Record, project definitionmodel.Project) {
-		wanted[entry.ID] = struct{ title, project string }{record.Title, project.Name}
+		wanted[entry.ID] = coordinates{record.Title, project.Name, project.SpaceID, record.DisplayCode}
 	}
-	keep(log(author, first.ID, firstItem, monday, 120, "monday-first"), firstItem, first)
+	original := log(author, first.ID, firstItem, monday, 120, "monday-first")
+	keep(original, firstItem, first)
+	if replay := log(author, first.ID, firstItem, monday, 120, "monday-first"); replay.ID != original.ID {
+		t.Fatalf("registration replay returned %s, want %s", replay.ID, original.ID)
+	}
 	keep(log(author, second.ID, secondItem, monday, 90, "monday-second"), secondItem, second)
 	keep(log(author, first.ID, firstItem, "2026-12-09", 30, "holiday"), firstItem, first)
 	keep(log(author, second.ID, secondItem, "2026-12-12", 60, "makeup-workday"), secondItem, second)
@@ -140,15 +155,21 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 	}
 	unchangedTotals := value.TotalActualMinutes
 	firstCursor := value.NextCursor
+	var previous planningfixture.MyWorkTimeEntry
 	for range 5 {
 		if len(value.Items) != 1 || value.TotalActualMinutes != unchangedTotals {
 			t.Fatalf("pagination changed the overall totals or page size: %+v", value)
 		}
 		entry := value.Items[0]
 		want, exists := wanted[entry.ID]
-		if !exists || entry.MemberID != author.MemberID || entry.ProjectName != want.project || entry.RecordTitle != want.title {
+		if !exists || entry.MemberID != author.MemberID || entry.ProjectName != want.project || entry.RecordTitle != want.title ||
+			entry.SpaceID != want.spaceID || entry.DisplayCode != want.code {
 			t.Fatalf("foreign or duplicate entry appeared in the personal overview: %+v", entry)
 		}
+		if previous.ID != "" && (entry.WorkDate > previous.WorkDate || entry.WorkDate == previous.WorkDate && entry.ID >= previous.ID) {
+			t.Fatalf("page out of descending date and ID order: %+v after %+v", entry, previous)
+		}
+		previous = entry
 		delete(wanted, entry.ID)
 		if value.NextCursor == "" {
 			break
@@ -194,9 +215,12 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 	if updated.TotalAvailableMinutes != 2700 || updated.AvailableSaturationPercent == nil || *updated.AvailableSaturationPercent != "10" {
 		t.Fatalf("a member without personal time does not follow the calendar: %+v", updated)
 	}
-	partTime := 300
 	_, err = repo.Planning.ReplaceMemberWorkTime(ctx, testSubject(admin), author.MemberID, planningbiz.ReplaceMemberWorkTimeInput{
-		DailyMinutes: &partTime, Absences: []planningbiz.MemberWorkTimeAbsence{
+		WorkingWeekdays: []planningbiz.MemberWorkTimeWeekday{
+			{Weekday: 1, Minutes: 300}, {Weekday: 2, Minutes: 300}, {Weekday: 3, Minutes: 600},
+			{Weekday: 5, Minutes: 600}, {Weekday: 6, Minutes: 300}, {Weekday: 7, Minutes: 900},
+		},
+		Absences: []planningbiz.MemberWorkTimeAbsence{
 			{StartDate: monday, EndDate: monday, Minutes: 150}, {StartDate: "2026-12-08", EndDate: "2026-12-08", Minutes: 0},
 		},
 	})
@@ -211,6 +235,11 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 	}
 	if day := personal.Days[1]; day.StandardMinutes != 540 || day.AvailableMinutes != 0 || day.AvailableSaturationPercent != nil || day.SaturationPercent == nil {
 		t.Fatalf("a full absence still had capacity: %+v", day)
+	}
+	for i, want := range []int64{150, 0, 0, 0, 600, 300, 0} {
+		if got := personal.Days[i].AvailableMinutes; got != want {
+			t.Errorf("available minutes on %s = %d, want %d", personal.Days[i].WorkDate, got, want)
+		}
 	}
 	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, stale)
 	requireDomainError(t, err, http.StatusConflict, "stale_work_calendar_revision")

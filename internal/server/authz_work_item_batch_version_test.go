@@ -30,7 +30,7 @@ func TestWorkItemBatchRevisionHTTPNoninterferenceOnPostgres(t *testing.T) {
 	initial := get(world.reader)
 	request := workitembiz.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision,
 		Items:  []workitembiz.RecordBatchUpdateItem{{ID: workItem.ID, Revision: initial.Revision}},
-		Values: map[string]json.RawMessage{"rank-world": json.RawMessage("2")},
+		Values: map[string]workitembiz.RecordBatchFieldChange{"rank-world": {Set: json.RawMessage("2")}},
 	}
 	preview := world.query(http.MethodPost, world.reader, "", func(string) (string, any) {
 		return batchPath + "preview", request

@@ -54,10 +54,10 @@ func (s *stubPlanningService) MemberWorkTime(_ context.Context, _ authz.Subject,
 
 func (s *stubPlanningService) ReplaceMemberWorkTime(_ context.Context, _ authz.Subject, memberID string, input planningbiz.ReplaceMemberWorkTimeInput) (planningbiz.MemberWorkTime, error) {
 	result := planningbiz.MemberWorkTime{
-		MemberID:     memberID,
-		DailyMinutes: input.DailyMinutes,
-		Absences:     input.Absences,
-		Revision:     input.ExpectedRevision + 1,
+		MemberID:        memberID,
+		WorkingWeekdays: input.WorkingWeekdays,
+		Absences:        input.Absences,
+		Revision:        input.ExpectedRevision + 1,
 	}
 	s.memberWorkTime = result
 	return result, s.err
@@ -226,22 +226,34 @@ func TestPlanningGovernanceAndWorkTimeAdapterRoutes(t *testing.T) {
 	const memberWorkTimePath = "/open/v1/tenant/members/member-a/work-time"
 	res = httptest.NewRecorder()
 	srv.ServeHTTP(res, httptest.NewRequest(http.MethodGet, memberWorkTimePath, nil))
-	if res.Code != http.StatusOK || strings.Contains(res.Body.String(), `"dailyMinutes"`) || !strings.Contains(res.Body.String(), `"absences":[]`) {
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"workingWeekdays":[]`) || !strings.Contains(res.Body.String(), `"absences":[]`) {
 		t.Fatalf("member work time GET failed: %d %s", res.Code, res.Body)
 	}
 	for _, invalid := range []string{
-		`{"absences":[]}`,
-		`{"expectedRevision":-1,"absences":[]}`,
-		`{"expectedRevision":0}`,
-		`{"expectedRevision":0,"absences":null}`,
-		`{"expectedRevision":0,"dailyMinutes":0,"absences":[]}`,
-		`{"expectedRevision":0,"dailyMinutes":1441,"absences":[]}`,
-		`{"expectedRevision":0,"dailyMinutes":420.5,"absences":[]}`,
-		`{"expectedRevision":0,"DailyMinutes":360,"absences":[]}`,
-		`{"expectedRevision":0,"dailyMinutes":360,"reason":"vacation","absences":[]}`,
-		`{"expectedRevision":0,"absences":[{"startDate":"2026-06-02","endDate":"2026-06-02"}]}`,
-		`{"expectedRevision":0,"absences":[{"startDate":"2026-06-02","endDate":"2026-06-02","minutes":0,"reason":"sick"}]}`,
-		`{"expectedRevision":0,"absences":[{"startDate":"2026-06-02","endDate":"2026-06-02","minutes":-1}]}`,
+		`{"workingWeekdays":[],"absences":[]}`,
+		`{"expectedRevision":-1,"workingWeekdays":[],"absences":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":[],"absences":null}`,
+		`{"expectedRevision":0,"absences":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":null,"absences":[]}`,
+		`{"expectedRevision":0,"dailyMinutes":360,"absences":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":[],"dailyMinutes":null,"absences":[]}`,
+		`{"expectedRevision":0,"WorkingWeekdays":[],"absences":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":[],"workingWeekdays":[],"absences":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":{},"absences":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":[null],"absences":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":[1],"absences":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":[{"weekday":1}],"absences":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":[{"minutes":1}],"absences":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":[{"weekday":1,"minutes":null}],"absences":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":[{"weekday":"1","minutes":1}],"absences":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":[{"weekday":1,"minutes":420.5}],"absences":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":[{"weekday":1,"weekday":2,"minutes":60}],"absences":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":[{"Weekday":1,"minutes":60}],"absences":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":[{"weekday":1,"minutes":60,"extra":1}],"absences":[]}`,
+		`{"expectedRevision":0,"workingWeekdays":[],"absences":[{"startDate":"2026-06-02","endDate":"2026-06-02"}]}`,
+		`{"expectedRevision":0,"workingWeekdays":[],"absences":[{"startDate":"2026-06-02","endDate":"2026-06-02","minutes":0,"reason":"sick"}]}`,
+		`{"expectedRevision":0,"workingWeekdays":[],"absences":[{"startDate":"2026-06-02","endDate":"2026-06-02","minutes":-1}]}`,
 	} {
 		req := httptest.NewRequest(http.MethodPut, memberWorkTimePath, strings.NewReader(invalid))
 		req.Header.Set("Content-Type", "application/json")
@@ -252,19 +264,19 @@ func TestPlanningGovernanceAndWorkTimeAdapterRoutes(t *testing.T) {
 		}
 	}
 	putWT := httptest.NewRequest(http.MethodPut, memberWorkTimePath,
-		strings.NewReader(`{"expectedRevision":0,"dailyMinutes":360,"absences":[{"startDate":"2026-06-02","endDate":"2026-06-03","minutes":0}]}`))
+		strings.NewReader(`{"expectedRevision":0,"workingWeekdays":[{"weekday":2,"minutes":360}],"absences":[{"startDate":"2026-06-02","endDate":"2026-06-03","minutes":0}]}`))
 	putWT.Header.Set("Content-Type", "application/json")
 	res = httptest.NewRecorder()
 	srv.ServeHTTP(res, putWT)
-	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"dailyMinutes":360`) || !strings.Contains(res.Body.String(), `"revision":1`) {
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"workingWeekdays":[{"weekday":2,"minutes":360}]`) || !strings.Contains(res.Body.String(), `"revision":1`) {
 		t.Fatalf("valid member work time PUT failed: %d %s", res.Code, res.Body)
 	}
 	resetWT := httptest.NewRequest(http.MethodPut, memberWorkTimePath,
-		strings.NewReader(`{"expectedRevision":1,"dailyMinutes":null,"absences":[]}`))
+		strings.NewReader(`{"expectedRevision":1,"workingWeekdays":[],"absences":[]}`))
 	resetWT.Header.Set("Content-Type", "application/json")
 	res = httptest.NewRecorder()
 	srv.ServeHTTP(res, resetWT)
-	if res.Code != http.StatusOK || strings.Contains(res.Body.String(), `"dailyMinutes"`) || !strings.Contains(res.Body.String(), `"revision":2`) {
-		t.Fatalf("member work time reset to null dailyMinutes failed: %d %s", res.Code, res.Body)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"workingWeekdays":[]`) || !strings.Contains(res.Body.String(), `"revision":2`) {
+		t.Fatalf("member work time reset failed: %d %s", res.Code, res.Body)
 	}
 }

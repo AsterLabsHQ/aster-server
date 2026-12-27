@@ -186,7 +186,7 @@ func TestSQLInventory(t *testing.T) {
 		t.Fatalf("unexpected schema source %s and ledger %s", inventory.SQLFile, inventory.Ledger.Name)
 	}
 	c := inventory.Counts
-	if c.Triggers != 44 || len(inventory.Triggers) != 44 || c.ForeignKeys != 450 || len(inventory.ForeignKeys) != 450 ||
+	if c.Triggers != 44 || len(inventory.Triggers) != 44 || c.ForeignKeys != 452 || len(inventory.ForeignKeys) != 452 ||
 		!maps.Equal(c.TriggerTier, map[string]int{"A": 20, "B": 24}) {
 		t.Fatalf("unexpected baseline effects: %+v", c)
 	}

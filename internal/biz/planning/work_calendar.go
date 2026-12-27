@@ -93,13 +93,19 @@ func NormalizeTenantWorkCalendar(input TenantWorkCalendar) (TenantWorkCalendar, 
 	return input, nil
 }
 
-// MemberWorkTime holds one member's personal daily working minutes and absences.
+// MemberWorkTime holds one member's weekly working hours and absences.
 type MemberWorkTime struct {
-	MemberID     string                  `json:"memberId"`
-	DailyMinutes *int                    `json:"dailyMinutes,omitempty"`
-	Absences     []MemberWorkTimeAbsence `json:"absences"`
-	Revision     int64                   `json:"revision"`
-	UpdatedAt    *time.Time              `json:"updatedAt,omitempty"`
+	MemberID        string                  `json:"memberId"`
+	WorkingWeekdays []MemberWorkTimeWeekday `json:"workingWeekdays"`
+	Absences        []MemberWorkTimeAbsence `json:"absences"`
+	Revision        int64                   `json:"revision"`
+	UpdatedAt       *time.Time              `json:"updatedAt,omitempty"`
+}
+
+// MemberWorkTimeWeekday specifies working minutes on an ISO weekday (Monday = 1).
+type MemberWorkTimeWeekday struct {
+	Weekday int `json:"weekday"`
+	Minutes int `json:"minutes"`
 }
 
 // MemberWorkTimeAbsence holds the working minutes available on each day of an inclusive date span.
@@ -112,7 +118,7 @@ type MemberWorkTimeAbsence struct {
 // ReplaceMemberWorkTimeInput replaces one member's working time document at expectedRevision.
 type ReplaceMemberWorkTimeInput struct {
 	ExpectedRevision int64                   `json:"expectedRevision"`
-	DailyMinutes     *int                    `json:"dailyMinutes"`
+	WorkingWeekdays  []MemberWorkTimeWeekday `json:"workingWeekdays"`
 	Absences         []MemberWorkTimeAbsence `json:"absences"`
 }
 
@@ -121,12 +127,23 @@ func NormalizeMemberWorkTimeInput(input ReplaceMemberWorkTimeInput) (ReplaceMemb
 	if input.ExpectedRevision < 0 {
 		return ReplaceMemberWorkTimeInput{}, errs.Invalid(CodeInvalidMemberWorkTime, "成员工作时间修订号须为非负整数")
 	}
-	if input.DailyMinutes != nil {
-		if *input.DailyMinutes < 1 || *input.DailyMinutes > 1440 {
-			return ReplaceMemberWorkTimeInput{}, errs.Invalid(CodeInvalidMemberWorkTime, "个人标准日工时须为 1 至 1440 分钟")
+	if input.WorkingWeekdays == nil || input.Absences == nil {
+		return ReplaceMemberWorkTimeInput{}, errs.Invalid(CodeInvalidMemberWorkTime, "须提供成员工作日和请假或调整时段列表")
+	}
+	if len(input.WorkingWeekdays) > 7 {
+		return ReplaceMemberWorkTimeInput{}, errs.Invalid(CodeInvalidMemberWorkTime, "每周最多设置 7 个工作日")
+	}
+	input.WorkingWeekdays = slices.Clone(input.WorkingWeekdays)
+	slices.SortFunc(input.WorkingWeekdays, func(a, b MemberWorkTimeWeekday) int {
+		return cmp.Compare(a.Weekday, b.Weekday)
+	})
+	for i, day := range input.WorkingWeekdays {
+		if day.Weekday < 1 || day.Weekday > 7 || (i > 0 && day.Weekday == input.WorkingWeekdays[i-1].Weekday) {
+			return ReplaceMemberWorkTimeInput{}, errs.Invalid(CodeInvalidMemberWorkTime, "成员工作日须为 1 至 7 的不同数字，分别表示周一至周日")
 		}
-		daily := *input.DailyMinutes
-		input.DailyMinutes = &daily
+		if day.Minutes < 1 || day.Minutes > 1440 {
+			return ReplaceMemberWorkTimeInput{}, errs.Invalid(CodeInvalidMemberWorkTime, "成员工作日工时须为 1 至 1440 分钟")
+		}
 	}
 	if len(input.Absences) > MaxMemberWorkTimeAbsences {
 		return ReplaceMemberWorkTimeInput{}, errs.Invalid(CodeInvalidMemberWorkTime, "请假或调整时段最多 200 条")
@@ -164,16 +181,30 @@ func MemberAvailableMinutes(date string, orgWorking bool, orgStandardDailyMinute
 	if !orgWorking {
 		return 0
 	}
-	daily := orgStandardDailyMinutes
-	if personal != nil && personal.DailyMinutes != nil {
-		daily = *personal.DailyMinutes
+	if personal == nil {
+		return orgStandardDailyMinutes
 	}
-	if personal != nil {
-		for _, absence := range personal.Absences {
-			if absence.StartDate <= date && date <= absence.EndDate {
-				return min(absence.Minutes, daily)
+	daily := orgStandardDailyMinutes
+	if len(personal.WorkingWeekdays) > 0 {
+		day, err := time.Parse(time.DateOnly, date)
+		if err != nil {
+			return 0
+		}
+		weekday := (int(day.Weekday())+6)%7 + 1
+		daily = 0
+		for _, entry := range personal.WorkingWeekdays {
+			if entry.Weekday == weekday {
+				daily = entry.Minutes
+				break
 			}
 		}
+	}
+	// Sorted, disjoint spans also have strictly increasing end dates.
+	i, _ := slices.BinarySearchFunc(personal.Absences, date, func(a MemberWorkTimeAbsence, date string) int {
+		return strings.Compare(a.EndDate, date)
+	})
+	if i < len(personal.Absences) && personal.Absences[i].StartDate <= date {
+		return min(personal.Absences[i].Minutes, daily)
 	}
 	return daily
 }

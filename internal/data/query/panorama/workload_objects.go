@@ -21,6 +21,7 @@ import (
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
 )
 
 const (
@@ -2245,13 +2246,13 @@ func loadPanoramaWorkloadTimelineMembers(ctx context.Context, tx *sql.Tx, tenant
 		return labels, workTimes, nil
 	}
 	type memberRecord struct {
-		id           string
-		name         string
-		dailyMinutes sql.NullInt64
-		absences     []byte
+		id       string
+		name     string
+		week     []byte
+		absences []byte
 	}
 	// Load display names and personal work time in one statement for the whole page.
-	dbRows, err := tx.QueryContext(ctx, `SELECT m.id,COALESCE(m.name, u.nickname, u.name),wt.daily_minutes,wt.absences
+	dbRows, err := tx.QueryContext(ctx, `SELECT m.id,COALESCE(m.name, u.nickname, u.name),array_to_json(wt.weekday_minutes),wt.absences
 		FROM tenant_members m
 		LEFT JOIN users u ON u.id=m.user_id
 		LEFT JOIN member_work_times wt ON (wt.tenant_id,wt.member_id)=(m.tenant_id,m.id)
@@ -2261,7 +2262,7 @@ func loadPanoramaWorkloadTimelineMembers(ctx context.Context, tx *sql.Tx, tenant
 	}
 	members, err := platformdb.ScanRows(dbRows, func(row platformdb.RowScanner) (memberRecord, error) {
 		var item memberRecord
-		err := row.Scan(&item.id, &item.name, &item.dailyMinutes, &item.absences)
+		err := row.Scan(&item.id, &item.name, &item.week, &item.absences)
 		return item, err
 	})
 	if err != nil {
@@ -2269,18 +2270,12 @@ func loadPanoramaWorkloadTimelineMembers(ctx context.Context, tx *sql.Tx, tenant
 	}
 	for _, member := range members {
 		labels[member.id] = member.name
-		if !member.dailyMinutes.Valid && len(member.absences) == 0 {
+		if member.week == nil {
 			continue
 		}
-		wt := planningbiz.MemberWorkTime{MemberID: member.id}
-		if member.dailyMinutes.Valid {
-			value := int(member.dailyMinutes.Int64)
-			wt.DailyMinutes = &value
-		}
-		if len(member.absences) != 0 {
-			if err := json.Unmarshal(member.absences, &wt.Absences); err != nil {
-				return nil, nil, err
-			}
+		wt, err := planning.DecodeMemberWorkTime(member.id, member.week, member.absences)
+		if err != nil {
+			return nil, nil, err
 		}
 		workTimes[member.id] = wt
 	}

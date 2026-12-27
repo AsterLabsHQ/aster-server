@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE, USAGE on sequences.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"91b6596ef0fa65c378b71503991ddcd38a38fd18a047b950ceb4ad58fcb822a3","aster_insights_runtime":"e0a7c99c59c754fb50075921ccb7e48aa8880f05e0763f82b2002f1d0ddd9248","aster_planning_runtime":"230231af47a83676127bbbdd2b533850b8139688560a31927924c11868849940","aster_project_runtime":"edcfe7d2b9687ac063e159a09087cb3b148eb7c44aa897411f17980fed5d2663","aster_relay_runtime":"a3d90ce4f95dba0252467a30dea1e3ff29c4a2fe98e940b5027cfbe744a01a49","aster_runtime":"1a6ab8b29677480124284cecddcdbb261ac7ba2f26988e3fedec9d072650c52a","aster_workitem_runtime":"a05eb73b658f7857205d9d73a79231c510de7cfbc5aff3809efe2e08ddccb5fe"}$checksums$::jsonb ->> grants.role_name AS role_grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"91b6596ef0fa65c378b71503991ddcd38a38fd18a047b950ceb4ad58fcb822a3","aster_insights_runtime":"6ce6899eb8cc24d9505aeb179d7df5137f245aa421b911f1ab20136ea72b64b0","aster_planning_runtime":"e011dcfa63e0c460f1180d01978da7133f0f6dbf065a9032864fe1076544b948","aster_project_runtime":"dee762876eccf861b4a1589fe4e7ad2ad238aa4dc0d839070c54398852ea1626","aster_relay_runtime":"a3d90ce4f95dba0252467a30dea1e3ff29c4a2fe98e940b5027cfbe744a01a49","aster_runtime":"f1d8dfb1cc93e722f6597e8ebd29f145150aaba362f02235cf04f94c696f8ed9","aster_workitem_runtime":"8f2ae904a099501c0a941feb022d286419d2b577e111f0a8ceb2007ef38dc44d"}$checksums$::jsonb ->> grants.role_name AS role_grants_checksum, lock_column
 FROM (VALUES
     ('aster_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -218,6 +218,7 @@ FROM (VALUES
     ('aster_runtime', 'record_related_view_settings', 'insights', 'siud', '', NULL),
     ('aster_runtime', 'record_review_issues', 'workitem', 'siud', '', NULL),
     ('aster_runtime', 'record_role_assignments', 'workitem', 'siud', '', NULL),
+    ('aster_runtime', 'record_sprint_clocks', 'workitem', 'siud', '', NULL),
     ('aster_runtime', 'record_workflow_migrations', 'workitem', 'si', '', NULL),
     ('aster_runtime', 'records', 'workitem', 'siud', '', NULL),
     ('aster_runtime', 'records_collection_position_seq', '', 'USAGE', '', NULL),
@@ -492,6 +493,7 @@ FROM (VALUES
     ('aster_insights_runtime', 'record_plan_revisions', 'planning', 's', '', NULL),
     ('aster_insights_runtime', 'record_related_view_settings', 'insights', 'siud', '', NULL),
     ('aster_insights_runtime', 'record_role_assignments', 'workitem', 's', '', NULL),
+    ('aster_insights_runtime', 'record_sprint_clocks', 'workitem', 's', '', NULL),
     ('aster_insights_runtime', 'record_workflow_migrations', 'workitem', 's', '', NULL),
     ('aster_insights_runtime', 'records', 'workitem', 'sl', 'scope-lock', 'runtime_lock'),
     ('aster_insights_runtime', 'relation_defs', 'project', 's', '', NULL),
@@ -643,6 +645,7 @@ FROM (VALUES
     ('aster_planning_runtime', 'record_related_view_settings', 'insights', 's', '', NULL),
     ('aster_planning_runtime', 'record_review_issues', 'workitem', 's', '', NULL),
     ('aster_planning_runtime', 'record_role_assignments', 'workitem', 'sid', 'C3', NULL),
+    ('aster_planning_runtime', 'record_sprint_clocks', 'workitem', 'siu', 'C3', NULL),
     ('aster_planning_runtime', 'record_workflow_migrations', 'workitem', 's', '', NULL),
     ('aster_planning_runtime', 'records', 'workitem', 'siul', 'C3 scope-lock', NULL),
     ('aster_planning_runtime', 'relation_defs', 'project', 's', '', NULL),
@@ -828,10 +831,12 @@ FROM (VALUES
     ('aster_project_runtime', 'record_plan_generated_deliverables', 'planning', 'siu', 'C3', NULL),
     ('aster_project_runtime', 'record_plan_pending_date_rules', 'planning', 's', '', NULL),
     ('aster_project_runtime', 'record_plan_revisions', 'planning', 'si', 'C3', NULL),
+    ('aster_project_runtime', 'record_plan_template_date_rules', 'planning', 's', '', NULL),
     ('aster_project_runtime', 'record_presets', 'workitem', 'sd', 'C2', NULL),
     ('aster_project_runtime', 'record_related_view_settings', 'insights', 's', '', NULL),
     ('aster_project_runtime', 'record_review_issues', 'workitem', 'su', 'C2', NULL),
     ('aster_project_runtime', 'record_role_assignments', 'workitem', 'sid', 'C1/C2', NULL),
+    ('aster_project_runtime', 'record_sprint_clocks', 'workitem', 'siu', 'C2', NULL),
     ('aster_project_runtime', 'record_workflow_migrations', 'workitem', 's', '', NULL),
     ('aster_project_runtime', 'records', 'workitem', 'siul', 'C2 scope-lock', NULL),
     ('aster_project_runtime', 'relation_defs', 'project', 'siud', '', NULL),
@@ -1021,6 +1026,7 @@ FROM (VALUES
     ('aster_workitem_runtime', 'record_related_view_settings', 'insights', 's', '', NULL),
     ('aster_workitem_runtime', 'record_review_issues', 'workitem', 'siud', '', NULL),
     ('aster_workitem_runtime', 'record_role_assignments', 'workitem', 'siud', '', NULL),
+    ('aster_workitem_runtime', 'record_sprint_clocks', 'workitem', 'siud', '', NULL),
     ('aster_workitem_runtime', 'record_workflow_migrations', 'workitem', 'si', '', NULL),
     ('aster_workitem_runtime', 'records', 'workitem', 'siudl', '', NULL),
     ('aster_workitem_runtime', 'relation_defs', 'project', 's', '', NULL),

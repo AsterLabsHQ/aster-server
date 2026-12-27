@@ -230,6 +230,11 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	archivedRoot, err := repo.WorkItems.SetRecordArchived(ctx, workItemActor(admin), project.ID, rootNow.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, rootNow.ID), true)
 	must(t, err)
+	keptPlan, err := repo.Planning.RecordPlan(ctx, planningActor(admin), project.ID, root.ID)
+	must(t, err)
+	if keptPlan.CanEdit {
+		t.Fatal("the plan of an archived work item can be edited")
+	}
 	var afterArchive int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM record_plan_baselines WHERE (tenant_id,project_id,record_id)=($1,$2,$3)`,
 		admin.TenantID, project.ID, root.ID).Scan(&afterArchive))

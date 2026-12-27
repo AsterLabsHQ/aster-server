@@ -130,12 +130,15 @@ func aggregateColumnMapping(source configmodel.ProjectDetailRelatedViewSource, a
 	return configmodel.ProjectRelatedViewColumnMapping{}
 }
 
-func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, recordID string, revision int64, viewID string) (configuredDetailLinkView, error) {
+// findConfiguredDetailLinkView resolves a related view of the anchor's detail
+// form. Reads of an archived anchor pass includeArchived; writes never do.
+func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, recordID string, revision int64, viewID string, includeArchived bool) (configuredDetailLinkView, error) {
 	config, err := loadProjectDefinition(ctx, access.tx, access.actor.TenantID(), access.projectID, revision)
 	if err != nil {
 		return configuredDetailLinkView{}, err
 	}
-	record, err := findRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
+	lifecycle := recordReadLifecycle(!includeArchived)
+	record, err := lookupLinkRecordWithLifecycle(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID, lifecycle)
 	if err != nil {
 		return configuredDetailLinkView{}, err
 	}
@@ -143,7 +146,7 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 	if err != nil {
 		return configuredDetailLinkView{}, err
 	}
-	formID, err := readRecordDetailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), record)
+	formID, err := access.facts.detailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), workitembiz.Record{ID: record.ID, BusinessLineID: record.BusinessLineID, RoleAssignments: record.RoleAssignments})
 	if err != nil {
 		return configuredDetailLinkView{}, err
 	}
@@ -162,7 +165,7 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 						return configuredDetailLinkView{}, fmt.Errorf("resolve published related view aggregate columns: %w", err)
 					}
 				}
-				anchorRevision, err := access.workItemRevision(ctx, recordID, authzsql.Active)
+				anchorRevision, err := access.workItemRevision(ctx, recordID, lifecycle)
 				if err != nil {
 					return configuredDetailLinkView{}, err
 				}
@@ -187,8 +190,8 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 	return configuredDetailLinkView{}, recordLinkViewUnavailable()
 }
 
-func resolveRecordLinkView(ctx context.Context, access recordAccess, recordID string, revision int64, viewID, sourceID string) (*recordLinkView, error) {
-	configured, err := findConfiguredDetailLinkView(ctx, access, recordID, revision, viewID)
+func resolveRecordLinkView(ctx context.Context, access recordAccess, recordID string, revision int64, viewID, sourceID string, includeArchived bool) (*recordLinkView, error) {
+	configured, err := findConfiguredDetailLinkView(ctx, access, recordID, revision, viewID, includeArchived)
 	if err != nil {
 		return nil, err
 	}

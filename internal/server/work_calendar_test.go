@@ -76,11 +76,38 @@ func (s *workCalendarHTTPStore) MemberWorkTime(_ context.Context, _ authz.Subjec
 
 func (s *workCalendarHTTPStore) ReplaceMemberWorkTime(_ context.Context, _ authz.Subject, memberID string, input planningbiz.ReplaceMemberWorkTimeInput) (planningbiz.MemberWorkTime, error) {
 	return planningbiz.MemberWorkTime{
-		MemberID:     memberID,
-		DailyMinutes: input.DailyMinutes,
-		Absences:     input.Absences,
-		Revision:     input.ExpectedRevision + 1,
+		MemberID:        memberID,
+		WorkingWeekdays: input.WorkingWeekdays,
+		Absences:        input.Absences,
+		Revision:        input.ExpectedRevision + 1,
 	}, nil
+}
+
+func TestMemberWorkTimeCredentials(t *testing.T) {
+	server := testServer(t, &struct {
+		workCalendarHTTPStore
+		applicationHTTPTestStore
+	}{})
+	const path = "/open/v1/tenant/members/member/work-time"
+	for _, method := range []string{http.MethodGet, http.MethodPut} {
+		body := ""
+		if method == http.MethodPut {
+			body = `{"expectedRevision":0,"workingWeekdays":[],"absences":[]}`
+		}
+		for _, tc := range []struct {
+			token  string
+			status int
+			code   string
+		}{
+			{"", http.StatusUnauthorized, "unauthenticated"},
+			{oauthTestAccessToken, http.StatusForbidden, "application_operation_forbidden"},
+		} {
+			res := serveBusinessLineRequest(server, method, path, tc.token, body)
+			if res.Code != tc.status || !strings.Contains(res.Body.String(), `"code":"`+tc.code+`"`) {
+				t.Errorf("%s returned %d, want %d %s", method, res.Code, tc.status, tc.code)
+			}
+		}
+	}
 }
 
 func TestWorkCalendarStandardMinutesTransport(t *testing.T) {

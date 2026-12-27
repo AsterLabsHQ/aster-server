@@ -15,6 +15,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filtersql"
+	"github.com/AsterLabsHQ/aster-server/internal/data/statussql"
 )
 
 type treeLevelSpec struct {
@@ -1595,6 +1596,7 @@ func scanProjectedRecordRow(row platformdb.RowScanner, includeProjectMetadata bo
 }
 
 type workItemRevisionFacts struct {
+	sprint             json.RawMessage
 	recordID           string
 	headerGeneration   int64
 	fields             json.RawMessage
@@ -1614,8 +1616,10 @@ func (facts workItemRevisionFacts) revision(access readAccess) (viewsquery.WorkI
 		HeaderGeneration                                                       int64
 		AssigneeGeneration                                                     int64
 		Fields, Roles                                                          json.RawMessage
+		Sprint                                                                 json.RawMessage
 	}{
 		Domain:             "work-item-mutation-v1",
+		Sprint:             facts.sprint,
 		TenantID:           subject.TenantID(),
 		ProjectID:          access.projectID,
 		RecordID:           facts.recordID,
@@ -1655,7 +1659,8 @@ func (access readAccess) loadWorkItemRevisions(ctx context.Context, ids []string
 			LEFT JOIN record_assignment_clocks role_clock ON (role_clock.tenant_id,role_clock.project_id,role_clock.record_id,role_clock.role_id)
 				=(r.tenant_id,r.project_id,r.id,role.item->>'id')
 			WHERE NOT (COALESCE(r.inactive_role_ids,'[]'::jsonb) ? (role.item->>'id'))
-		), '[]'::jsonb) ELSE '[]'::jsonb END
+		), '[]'::jsonb) ELSE '[]'::jsonb END,
+		` + statussql.SprintClocks + authzsql.RowVisible(authzsql.Table("sprint"), authzsql.Param(4), authzsql.Param(5), authzsql.Active) + statussql.SprintClocksEnd + `
 		FROM unnest($3::uuid[]) AS target(id)
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,target.id)
 		JOIN project_record_flows pinned ON (pinned.tenant_id,pinned.project_id,pinned.config_revision,pinned.type_id,pinned.flow_key)
@@ -1669,7 +1674,7 @@ func (access readAccess) loadWorkItemRevisions(ctx context.Context, ids []string
 	}
 	scanned, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (workItemRevisionFacts, error) {
 		var facts workItemRevisionFacts
-		err := row.Scan(&facts.recordID, &facts.headerGeneration, &facts.fields, &facts.assigneeGeneration, &facts.roles)
+		err := row.Scan(&facts.recordID, &facts.headerGeneration, &facts.fields, &facts.assigneeGeneration, &facts.roles, &facts.sprint)
 		return facts, err
 	})
 	if err != nil {

@@ -10,7 +10,6 @@ import (
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
 
 type recordManualNodeAccess struct {
@@ -85,7 +84,8 @@ func AuthorizeRecordNodePersonalPlanTx(ctx context.Context, tx *sql.Tx, actor pl
 	if err != nil {
 		return planningmodel.PersonalPlanAuthority{}, err
 	}
-	scope, err := loadRecordManualNodeAccess(ctx, access, recordID, nodeID, false)
+	includeArchived := !write && !principal.IsApplication()
+	scope, err := loadRecordManualNodeAccess(ctx, access, recordID, nodeID, includeArchived)
 	if err != nil {
 		return planningmodel.PersonalPlanAuthority{}, err
 	}
@@ -96,7 +96,7 @@ func AuthorizeRecordNodePersonalPlanTx(ctx context.Context, tx *sql.Tx, actor pl
 		}
 	}
 	isOwner := scope.eligible[access.memberID()]
-	revision, err := access.workItemRevision(ctx, recordID, authzsql.Active)
+	revision, err := access.workItemRevision(ctx, recordID, recordReadLifecycle(!includeArchived))
 	if err != nil {
 		return planningmodel.PersonalPlanAuthority{}, err
 	}
@@ -109,7 +109,7 @@ func AuthorizeRecordNodePersonalPlanTx(ctx context.Context, tx *sql.Tx, actor pl
 		ProjectAdmin:     access.admin,
 		CanChangeMode: func(ctx context.Context, phase string) (bool, error) {
 			if access.actor.IsApplication() || (!access.admin && !access.projectEditor) || (!access.admin && !isOwner) ||
-				record.Termination != nil || record.Freeze != nil ||
+				record.ArchivedAt != nil || record.Termination != nil || record.Freeze != nil ||
 				!workitemmodel.RecordNodeAssigneePhaseEditable(node, record, *flow, phase, true) {
 				return false, nil
 			}

@@ -45,7 +45,7 @@ func TestMetricSnapshotStorageOnPostgres(t *testing.T) {
 		ChartID: chartID, ViewID: viewID}, ProjectID: projectID, SpaceID: spaceID}
 	capture := viewsmodel.SnapshotCalculation{ChartRevision: chartRevision, SourceScope: "scope", QueryScope: "query",
 		Result:    metricsquery.MetricChartSnapshotResult{Display: metricsquery.MetricChartDisplay{Type: "table"}},
-		ProofJSON: []byte(`{"projectIds":["` + projectID + `"],"fields":[],"records":[],"nodes":[]}`)}
+		ProofJSON: []byte(`{"projectIds":["` + projectID + `"],"fields":[],"keys":[],"records":[],"nodes":[]}`)}
 	streamID, err := id.NewString()
 	requireMetricSnapshotStorageOK(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO metric_chart_snapshot_streams (tenant_id,id,owner_kind,saved_chart_id,write_revision)

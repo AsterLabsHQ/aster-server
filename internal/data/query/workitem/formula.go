@@ -330,30 +330,31 @@ func (access readAccess) projectedFormulaRollups(ctx context.Context, rows []for
 		MemberID:  access.memberID(),
 		Admin:     access.admin,
 	}
-	values := make(map[string]map[formulaRollupRef]formulaValue)
+	requests := make([]authzread.RollupRequest, 0, len(targets))
 	for _, id := range slices.Sorted(maps.Keys(targets)) {
-		definition, exists := definitions[id]
-		if !exists {
-			continue
+		if definition, exists := definitions[id]; exists {
+			requests = append(requests, authzread.RollupRequest{Definition: definition, IDs: slices.Sorted(maps.Keys(targets[id]))})
 		}
-		byRecord := targets[id]
-		for ids := range slices.Chunk(slices.Sorted(maps.Keys(byRecord)), workitemquery.FormulaRollupProjectionPageSize) {
-			results, err := authzread.CalculateRecordRollups(ctx, access.tx, scope, ids, definition, true)
-			if err != nil {
-				return nil, err
+	}
+	batch, err := authzread.CalculateRollups(ctx, access.tx, scope, requests, true)
+	if err != nil {
+		return nil, err
+	}
+	values := make(map[string]map[formulaRollupRef]formulaValue)
+	for i, results := range batch {
+		definition := requests[i].Definition
+		byRecord := targets[definition.ID]
+		for _, result := range results {
+			if result.Overflow || result.Withheld {
+				continue
 			}
-			for _, result := range results {
-				if result.Overflow || result.Withheld {
-					continue
-				}
-				for _, ref := range byRecord[result.ID] {
-					value, available := formulaexpr.DecodeProjectedRollupJSON(definition.Operation, ref, result.Value)
-					if available {
-						if values[result.ID] == nil {
-							values[result.ID] = make(map[formulaRollupRef]formulaValue)
-						}
-						values[result.ID][ref] = value
+			for _, ref := range byRecord[result.ID] {
+				value, available := formulaexpr.DecodeProjectedRollupJSON(definition.Operation, ref, result.Value)
+				if available {
+					if values[result.ID] == nil {
+						values[result.ID] = make(map[formulaRollupRef]formulaValue)
 					}
+					values[result.ID][ref] = value
 				}
 			}
 		}
@@ -394,30 +395,28 @@ func (plan *formulaQueryPlan) formulaOperands(ctx context.Context, access readAc
 	}
 	var encoded bytes.Buffer
 	encoded.WriteByte('[')
-	for batch := range slices.Chunk(ids, workitemquery.FormulaQueryBatchSize) {
-		rows, err := readProjectedRowsByIDs(ctx, access, batch, &dependencyIDs, formulaTypeIDs, false)
+	rows, err := readProjectedRowsByIDs(ctx, access, ids, &dependencyIDs, formulaTypeIDs, operandProjection)
+	if err != nil {
+		return "", err
+	}
+	if err := access.projectQueryFormulaOperands(ctx, rows, eligible, &plan.ids); err != nil {
+		return "", err
+	}
+	for _, row := range rows {
+		entry, err := json.Marshal(struct {
+			ID     string                     `json:"id"`
+			Values map[string]json.RawMessage `json:"values"`
+		}{row.ID, row.Values})
 		if err != nil {
 			return "", err
 		}
-		if err := access.projectQueryFormulaOperands(ctx, rows, eligible, &plan.ids); err != nil {
-			return "", err
+		if encoded.Len()+len(entry)+2 > workitemquery.MaxFormulaQueryBytes {
+			return "", formulaQueryLimit()
 		}
-		for _, row := range rows {
-			entry, err := json.Marshal(struct {
-				ID     string                     `json:"id"`
-				Values map[string]json.RawMessage `json:"values"`
-			}{row.ID, row.Values})
-			if err != nil {
-				return "", err
-			}
-			if encoded.Len()+len(entry)+2 > workitemquery.MaxFormulaQueryBytes {
-				return "", formulaQueryLimit()
-			}
-			if encoded.Len() > 1 {
-				encoded.WriteByte(',')
-			}
-			encoded.Write(entry)
+		if encoded.Len() > 1 {
+			encoded.WriteByte(',')
 		}
+		encoded.Write(entry)
 	}
 	encoded.WriteByte(']')
 	return encoded.String(), nil

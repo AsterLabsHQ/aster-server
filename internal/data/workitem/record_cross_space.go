@@ -91,7 +91,7 @@ func (view crossSpaceResolvedRelatedView) checkGuard(anchor crossSpaceLinkReadAn
 
 func resolveCrossSpaceRelatedView(ctx context.Context, anchor crossSpaceLinkReadAnchor, viewID, sourceID string) (crossSpaceResolvedRelatedView, error) {
 	access := anchor.access
-	view, err := findConfiguredDetailLinkView(ctx, access, anchor.ID, anchor.configRevision, viewID)
+	view, err := findConfiguredDetailLinkView(ctx, access, anchor.ID, anchor.configRevision, viewID, anchor.archived)
 	if err != nil {
 		return crossSpaceResolvedRelatedView{}, err
 	}
@@ -135,13 +135,13 @@ func writableCrossSpaceLinkRecord(ctx context.Context, tx *sql.Tx, actor workite
 	if fresh {
 		// New anchors have no update check. Include their stored values in
 		// the existing endpoint read.
-		return queryCrossSpaceLinkRecord(ctx, tx, actor.TenantID(), projectID, recordID, true)
+		return queryCrossSpaceLinkRecord(ctx, tx, actor.TenantID(), projectID, recordID, true, false)
 	}
 	record, err := crossSpaceUpdateRecord(ctx, access, recordID)
 	if err != nil {
 		return crossSpaceLinkRecord{}, err
 	}
-	endpoint, err := loadCrossSpaceLinkRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+	endpoint, err := loadCrossSpaceLinkRecord(ctx, tx, actor.TenantID(), projectID, recordID, false)
 	endpoint.values = record.Values
 	return endpoint, err
 }
@@ -153,7 +153,7 @@ func resolveCrossSpaceViewAttachment(ctx context.Context, access recordAccess, _
 	if _, _, err := authorizeRecordForm(ctx, tx, actor, input.AnchorProjectID, true); err != nil {
 		return nil, maskCrossSpaceLinkMissing(err)
 	}
-	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, input.AnchorProjectID, input.AnchorRecordID)
+	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, input.AnchorProjectID, input.AnchorRecordID, true)
 	if err != nil {
 		return nil, maskCrossSpaceLinkMissing(err)
 	}
@@ -486,12 +486,12 @@ func crossSpaceRelatedViewFilterMatches(ctx context.Context, access recordAccess
 }
 
 func requireCrossSpaceRelatedViewWriteFilter(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, recordID, viewID string, targets []workitembiz.RelatedViewAttachTarget) error {
-	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID)
+	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID, true)
 	if err != nil {
 		return err
 	}
 	anchor.access.writing = true
-	view, err := findConfiguredDetailLinkView(ctx, anchor.access, recordID, anchor.configRevision, viewID)
+	view, err := findConfiguredDetailLinkView(ctx, anchor.access, recordID, anchor.configRevision, viewID, false)
 	if err != nil {
 		return err
 	}
@@ -579,12 +579,50 @@ func checkCrossSpaceFlowPrerequisites(ctx context.Context, access recordAccess, 
 func checkCrossSpaceFlowPrerequisitesForFlow(ctx context.Context, access recordAccess, recordID, targetFlowKey string, target crossspacemodel.CrossSpaceFlowTarget,
 	collectCause bool,
 ) (automationmodel.Cause, error) {
+	key := gateKey(recordID, target)
+	if !collectCause && targetFlowKey == "" && access.facts != nil && access.facts.gates != nil {
+		return access.facts.gates[key].result()
+	}
+	gates, err := access.readFlowGates(ctx, []string{recordID}, targetFlowKey, &target, collectCause)
+	if err != nil {
+		return automationmodel.Cause{}, err
+	}
+	return gates[key].result()
+}
+
+type flowGateKey struct{ record, from, to, node string }
+
+func gateKey(id string, target crossspacemodel.CrossSpaceFlowTarget) flowGateKey {
+	if target.NodeID != "" {
+		return flowGateKey{record: id, node: target.NodeID}
+	}
+	return flowGateKey{record: id, from: target.FromStatusID, to: target.ToStatusID}
+}
+
+type flowGate struct {
+	gated, linked, blocked bool
+	cause                  automationmodel.Cause
+}
+
+func (gate flowGate) result() (automationmodel.Cause, error) {
+	if gate.blocked || gate.gated && !gate.linked {
+		return automationmodel.Cause{}, crossSpaceFlowPrerequisiteUnmet()
+	}
+	return gate.cause, nil
+}
+
+// A nil target selects all pinned transitions and nodes in the read set.
+func (access recordAccess) readFlowGates(ctx context.Context, ids []string, targetFlowKey string, target *crossspacemodel.CrossSpaceFlowTarget, collectCause bool) (map[flowGateKey]flowGate, error) {
+	all := target == nil
+	if all {
+		target = &crossspacemodel.CrossSpaceFlowTarget{}
+	}
 	rows, err := access.tx.QueryContext(ctx, `WITH receiver AS MATERIALIZED (
 	SELECT r.project_id, r.id, r.type_id, COALESCE(NULLIF($8::text, ''), r.flow_key) AS flow_key, project.space_id, project.current_config_revision, flow.snapshot AS pinned_flow
 	FROM records r JOIN projects project ON (project.tenant_id,project.id)=(r.tenant_id,r.project_id)
 	LEFT JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 		=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
-WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND r.archived_at IS NULL AND r.deleted_at IS NULL
+	WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[]) AND r.archived_at IS NULL AND r.deleted_at IS NULL
 ), gates AS MATERIALIZED (
 	SELECT receiver.*, relation.id AS relation_id, relation.state, direction.direction, direction.grant_enabled,
 		direction.grant_revision, direction.grant_workflow_ids, direction.grant_workflows, direction.rule_grant_revision,
@@ -605,11 +643,11 @@ WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND r.archived_at IS NULL AND r
 	WHERE (ep.target_space,ep.target_project,ep.target_type)=(receiver.space_id,receiver.project_id,receiver.type_id)
 	AND direction.rule_enabled AND configured.rule->>'mode'='prerequisite'
 	AND configured.rule#>>'{target,workflowId}'=receiver.flow_key
-	AND (($6 <> '' AND configured.rule#>>'{target,nodeId}'=$6)
+	AND ($9::boolean OR ($6 <> '' AND configured.rule#>>'{target,nodeId}'=$6)
 		OR ($6='' AND COALESCE(configured.rule#>>'{target,nodeId}','')=''
 			AND (configured.rule#>>'{target,fromStatusId}',configured.rule#>>'{target,toStatusId}')=($4,$5)))
 )
-SELECT jsonb_build_object(
+SELECT gate.id, jsonb_build_object(
 	'state', gate.state, 'rule', gate.rule, 'ruleGrantRevision', gate.rule_grant_revision,
 	'grant', jsonb_build_object('enabled',gate.grant_enabled,'revision',gate.grant_revision,'workflowIds',gate.grant_workflow_ids),
 	'grantWorkflows', gate.grant_workflows,
@@ -648,11 +686,11 @@ CROSS JOIN LATERAL (
 	FROM (
 		SELECT edge.source_project_id AS project_id, edge.source_record_id AS record_id
 		FROM cross_space_record_links edge WHERE gate.direction='source_to_target'
-		AND (edge.tenant_id,edge.relation_id,edge.target_project_id,edge.target_record_id)=($1,gate.relation_id,$2,$3)
+		AND (edge.tenant_id,edge.relation_id,edge.target_project_id,edge.target_record_id)=($1,gate.relation_id,$2,gate.id)
 		UNION ALL
 		SELECT edge.target_project_id, edge.target_record_id
 		FROM cross_space_record_links edge WHERE gate.direction='target_to_source'
-		AND (edge.tenant_id,edge.relation_id,edge.source_project_id,edge.source_record_id)=($1,gate.relation_id,$2,$3)
+		AND (edge.tenant_id,edge.relation_id,edge.source_project_id,edge.source_record_id)=($1,gate.relation_id,$2,gate.id)
 	) edge
 	LEFT JOIN records origin ON (origin.tenant_id,origin.project_id,origin.id)=($1,edge.project_id,edge.record_id)
 	LEFT JOIN projects source_project ON (source_project.tenant_id,source_project.id)=($1,edge.project_id)
@@ -715,41 +753,35 @@ CROSS JOIN LATERAL (
 			ELSE false END, false) AS ready) proof
 	WHERE origin.id IS NULL OR origin.flow_key=gate.rule#>>'{source,workflowId}'
 ) origins`, access.actor.TenantID(), access.projectID,
-		recordID, target.FromStatusID, target.ToStatusID, target.NodeID, collectCause, targetFlowKey)
+		ids, target.FromStatusID, target.ToStatusID, target.NodeID, collectCause, targetFlowKey, all)
 	if err != nil {
-		return automationmodel.Cause{}, err
+		return nil, err
 	}
 	defer rows.Close()
-	var cause automationmodel.Cause
-	gated, linked := false, false
+	gates := make(map[flowGateKey]flowGate)
 	for rows.Next() {
+		var id string
 		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			return automationmodel.Cause{}, err
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
 		}
 		var snapshot crossSpacePrerequisiteSnapshot
 		if err := json.Unmarshal(raw, &snapshot); err != nil {
-			return automationmodel.Cause{}, err
+			return nil, err
 		}
-		gated = true
-		if len(snapshot.Origins) == 0 {
-			continue
-		}
-		linked = true
-		if !snapshot.satisfied() {
-			return automationmodel.Cause{}, crossSpaceFlowPrerequisiteUnmet()
-		}
-		if collectCause {
-			for _, origin := range snapshot.Origins {
-				cause = automationmodel.MergeCause(cause, automationmodel.Cause{ProjectID: origin.AutomationProjectID, RunID: origin.AutomationRunID})
+		key := gateKey(id, snapshot.Rule.Target)
+		gate := gates[key]
+		gate.gated = true
+		if len(snapshot.Origins) > 0 {
+			gate.linked = true
+			gate.blocked = gate.blocked || !snapshot.satisfied()
+			if collectCause {
+				for _, origin := range snapshot.Origins {
+					gate.cause = automationmodel.MergeCause(gate.cause, automationmodel.Cause{ProjectID: origin.AutomationProjectID, RunID: origin.AutomationRunID})
+				}
 			}
 		}
+		gates[key] = gate
 	}
-	if err := rows.Err(); err != nil {
-		return automationmodel.Cause{}, err
-	}
-	if gated && !linked {
-		return automationmodel.Cause{}, crossSpaceFlowPrerequisiteUnmet()
-	}
-	return cause, nil
+	return gates, rows.Err()
 }

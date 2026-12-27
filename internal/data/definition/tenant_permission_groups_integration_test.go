@@ -369,6 +369,10 @@ func exerciseGroupDataWriteRevocationOverlap(t *testing.T, db *sql.DB, repo *pro
 		Name: "并发撤销字段写入", MemberIDs: []string{editor.MemberID},
 	})
 	must(t, err)
+	batchGroup, err := repo.Identity.CreateTenantPermissionGroup(ctx, testSubject(admin), admin.RequestID, identitybiz.CreateTenantPermissionGroupInput{
+		Name: "并发撤销批量字段写入", MemberIDs: []string{editor.MemberID},
+	})
+	must(t, err)
 	typeGroup, err := repo.Identity.CreateTenantPermissionGroup(ctx, testSubject(admin), admin.RequestID, identitybiz.CreateTenantPermissionGroupInput{
 		Name: "并发撤销工作项访问", MemberIDs: []string{editor.MemberID},
 	})
@@ -380,10 +384,14 @@ func exerciseGroupDataWriteRevocationOverlap(t *testing.T, db *sql.DB, repo *pro
 		Types: []configmodel.ProjectWorkItemType{
 			{ID: "field-restricted", Key: "field-restricted", Name: "字段受限", FieldBindings: []configmodel.ProjectFieldBinding{
 				{FieldID: "amount", WriteGroupIDs: []string{fieldGroup.ID}},
+				{FieldID: "cost", WriteGroupIDs: []string{batchGroup.ID}},
 			}},
 			{ID: "type-restricted", Key: "type-restricted", Name: "类型受限", ReadGroupIDs: []string{typeGroup.ID}},
 		},
-		Fields: []configmodel.ProjectField{{ID: "amount", Key: "amount", Name: "金额", Kind: "number"}},
+		Fields: []configmodel.ProjectField{
+			{ID: "amount", Key: "amount", Name: "金额", Kind: "number"},
+			{ID: "cost", Key: "cost", Name: "成本", Kind: "number"},
+		},
 	}
 	release := publishDefinitionTemplate(t, repo, admin, space.ID, draft)
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{Name: "数据授权撤权并发", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
@@ -394,6 +402,36 @@ func exerciseGroupDataWriteRevocationOverlap(t *testing.T, db *sql.DB, repo *pro
 		TypeID: "field-restricted", Title: "可编辑金额", Values: map[string]json.RawMessage{"amount": json.RawMessage("10")},
 	}, "")
 	must(t, err)
+	config, err := repo.Definition.Config(ctx, definitionActorForTest(admin), project.ID)
+	must(t, err)
+	second, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "field-restricted", Title: "另一条可编辑金额",
+	}, "")
+	must(t, err)
+	input := workitemmodel.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, IdempotencyKey: "revoke-cost"}
+	for _, id := range []string{record.ID, second.ID} {
+		current, err := repo.WorkItems.Record(ctx, workItemActor(editor), project.ID, id)
+		must(t, err)
+		input.Items = append(input.Items, workitemmodel.RecordBatchUpdateItem{ID: id, Revision: current.WorkItemRevision,
+			Values: map[string]workitemmodel.RecordBatchFieldChange{"cost": {Set: json.RawMessage("15")}}})
+	}
+	preview, err := repo.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActor(editor), project.ID, input)
+	must(t, err)
+	if !preview.CanApply {
+		t.Fatalf("batch denied before revocation: %+v", preview)
+	}
+	input.PreviewHash = preview.PreviewHash
+	assertPermissionGroupRevocationOverlap(t, db, editor, project.ID, batchGroup.ID, http.StatusForbidden, "field_write_forbidden", func(ctx context.Context) error {
+		_, err := repo.WorkItems.ApplyRecordBatchUpdate(ctx, workItemActor(editor), project.ID, input)
+		return err
+	})
+	for _, row := range input.Items {
+		current, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, row.ID)
+		must(t, err)
+		if current.Values["cost"] != nil {
+			t.Fatalf("revoked batch changed %s", row.ID)
+		}
+	}
 	assertPermissionGroupRevocationOverlap(t, db, editor, project.ID, fieldGroup.ID, http.StatusForbidden, "field_write_forbidden", func(ctx context.Context) error {
 		_, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, record.ID, workitemtx.UpdateRecordTxInput{
 			Revision: record.Revision, Values: map[string]json.RawMessage{"amount": json.RawMessage("20")},

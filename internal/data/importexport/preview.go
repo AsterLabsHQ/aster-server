@@ -437,6 +437,43 @@ func loadImportUpdateBatch(ctx context.Context, access recordAccess, idCol impor
 	return batch, nil
 }
 
+// Resolve all cell values before checking the proposed audiences. Keep the
+// input positions so duplicate targets and invalid rows retain their errors.
+func prepareImportUpdates(ctx context.Context, targets importexportmodel.UpdateBatch, revision int64, source recordImportSource,
+	schema recordImportSchemaContext, columns []importexportbiz.RecordImportColumn, members recordImportMemberDirectory, rows []queuedImportRow,
+) error {
+	var inputs []UpdateRecordInput
+	var positions []int
+	for i := range rows {
+		item := &rows[i]
+		if item.previewValid.Valid && !item.previewValid.Bool {
+			continue
+		}
+		schema.current = item.current
+		item.parsed = source.ParseRow(schema, columns, members, item.rowNumber, item.rawCells)
+		if item.current == nil || len(item.parsed.errors) > 0 {
+			continue
+		}
+		item.parsed.updateInput.RecordID = item.current.ID
+		inputs = append(inputs, item.parsed.updateInput)
+		positions = append(positions, i)
+	}
+	if len(inputs) == 0 {
+		return nil
+	}
+	results, err := targets.PrepareUpdates(ctx, revision, inputs)
+	if err != nil {
+		return err
+	}
+	if len(results) != len(positions) {
+		return errors.New("incomplete import update decisions")
+	}
+	for i, pos := range positions {
+		rows[pos].prepared = results[i]
+	}
+	return nil
+}
+
 func (s *Service) previewUpdateRecordImportTx(ctx context.Context, tx *sql.Tx, actor importexportbiz.Actor,
 	projectID, importID string, revision int64, row recordImportSessionRow, access recordAccess,
 	source recordImportSource, schema recordImportSchemaContext, columns, columnErrors []importexportbiz.RecordImportColumn,
@@ -463,10 +500,12 @@ func (s *Service) previewUpdateRecordImportTx(ctx context.Context, tx *sql.Tx, a
 				return importexportbiz.RecordImportPreviewResult{}, err
 			}
 		}
+		if err := prepareImportUpdates(ctx, targets, revision, source, schema, columns, members, batch); err != nil {
+			return importexportbiz.RecordImportPreviewResult{}, err
+		}
 		for _, item := range batch {
 			lastRowIndex = item.rowIndex
-			schema.current = item.current
-			parsed := source.ParseRow(schema, columns, members, item.rowNumber, item.rawCells)
+			parsed := item.parsed
 			update := previewRowUpdatePayload{RowNumber: item.rowNumber}
 			inputOnly := len(parsed.errors) > 0 && item.current != nil
 			if hasIDCol && !parsed.erroredColumns[idCol.Target] {
@@ -476,13 +515,8 @@ func (s *Service) previewUpdateRecordImportTx(ctx context.Context, tx *sql.Tx, a
 					update.PreviewTargetID = item.current.ID
 					targetCount[item.current.ID]++
 					if len(parsed.errors) == 0 {
-						parsed.updateInput.RecordID = item.current.ID
-						result, err := targets.PrepareUpdate(ctx, revision, parsed.updateInput)
-						if err != nil {
-							var domain *Error
-							if !errors.As(err, &domain) || domain.Status < 400 || domain.Status >= 500 {
-								return importexportbiz.RecordImportPreviewResult{}, err
-							}
+						result := item.prepared
+						if err := result.Rejected; err != nil {
 							parsed.addErr(mapUpdateErrorColumn(err, idCol.Target), err)
 						} else {
 							update.PreviewDigest = result.Digest

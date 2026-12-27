@@ -81,6 +81,16 @@ func TestProjectScheduleViewRoute(t *testing.T) {
 	}
 }
 
+func TestScheduleZoomInProjectAndTemplateSettings(t *testing.T) {
+	for _, template := range []bool{false, true} {
+		for _, zoom := range []string{"two_months", "half_year"} {
+			if err := validateProjectViewScheduleSettingsJSON([]byte(`{"zoom":"`+zoom+`"}`), template); err != nil {
+				t.Errorf("template=%t zoom=%s: %v", template, zoom, err)
+			}
+		}
+	}
+}
+
 func TestScheduleViewSettingsRejectMalformedNestedProperties(t *testing.T) {
 	for _, raw := range []string{
 		`{"columns":null}`,

@@ -26,11 +26,19 @@ func TestRecordBatchGroupProjectsOnlyAcceptedItemsOnPostgres(t *testing.T) {
 	before := f.snapshot(t, rejected)
 	job, err := f.WorkItems.CreateRecordBatch(ctx, f.actor, f.project, workitemmodel.RecordBatchInput{
 		Action: workitemmodel.RecordBatchUpdate, ExpectedConfigRevision: f.revision, Items: items,
-		RecordBatchChanges: workitemmodel.RecordBatchChanges{Values: map[string]json.RawMessage{
-			"notes": json.RawMessage(`"新备注"`), "launch": json.RawMessage(`"2030-02-03"`),
-		}},
+		RecordBatchChanges: workitemmodel.RecordBatchChanges{Values: map[string]workitemmodel.RecordBatchFieldChange{
+			"notes": {Set: json.RawMessage(`"新备注"`)}, "launch": {Set: json.RawMessage(`"2030-02-03"`)},
+			"labels": {Add: []string{"blue", "green"}, Remove: []string{"red"}},
+		}, AssigneeIDs: &workitemmodel.RecordBatchAssigneeChange{Add: []string{"zhou"}}, SprintID: workitemmodel.RecordBatchSprint{Clear: true}},
 	})
 	mustWI(t, err)
+	var stored bool
+	mustWI(t, f.DB().QueryRowContext(ctx, `SELECT changes->'sprintId'='null'::jsonb AND changes#>>'{values,notes,set}'='新备注'
+		AND changes#>'{values,labels,add}'='["blue","green"]'::jsonb AND changes#>'{assigneeIds,add}'='["zhou"]'::jsonb
+		FROM record_batches WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, f.actor.TenantID(), f.project, job.ID).Scan(&stored))
+	if !stored {
+		t.Fatal("stored job lost explicit operations")
+	}
 	statements, err := f.trace.Capture(func() error {
 		_, err := f.WorkItems.RunNextRecordBatch(ctx)
 		return err
@@ -40,6 +48,15 @@ func TestRecordBatchGroupProjectsOnlyAcceptedItemsOnPostgres(t *testing.T) {
 	mustWI(t, err)
 	if done.Status != workitemmodel.RecordBatchCompleted || done.ChangedItems != 2 || done.RejectedItems != 1 || f.snapshot(t, rejected) != before {
 		t.Fatalf("unexpected partial update: %+v", done)
+	}
+	for _, i := range []int{0, 2} {
+		after, err := f.WorkItems.Record(ctx, f.actor, f.project, items[i].ID)
+		mustWI(t, err)
+		var labels []string
+		mustWI(t, json.Unmarshal(after.Values["labels"], &labels))
+		if !slices.Equal(after.AssigneeIDs, []string{"zhou"}) || !slices.Equal(labels, []string{"blue", "green"}) || after.SprintID != "" {
+			t.Fatalf("worker did not resolve stored operations for %s", after.ID)
+		}
 	}
 	var dates, texts int
 	for _, statement := range statements {

@@ -59,8 +59,8 @@ func TestRecordBatchRoutes(t *testing.T) {
 	}
 	member := signedInTestServer(t, data)
 	for body, status := range map[string]int{
-		`{"action":"update",` + items + `,"values":{"amount":9007199254740993},"assigneeIds":[],"schedule":{"dueDate":"2027-01-29"}}`: http.StatusAccepted,
-		`{"action":"transition",` + items + `,"status":"done","transitionValues":{"note":null}}`:                                      http.StatusAccepted,
+		`{"action":"update",` + items + `,"values":{"amount":{"set":9007199254740993}},"assigneeIds":{"set":[]},"sprintId":null,"schedule":{"dueDate":"2027-01-29"}}`: http.StatusAccepted,
+		`{"action":"transition",` + items + `,"status":"done","transitionValues":{"note":null}}`:                                                                      http.StatusAccepted,
 		`{"action":"delete",` + items + `}`:                                                    http.StatusAccepted,
 		`{"action":"delete",` + items + `,"previewHash":"x"}`:                                  http.StatusBadRequest,
 		`{"action":"update",` + items + `,"schedule":{"end":"2027-01-29"}}`:                    http.StatusBadRequest,
@@ -79,7 +79,7 @@ func TestRecordBatchRoutes(t *testing.T) {
 		if data.input.ExpectedConfigRevision != 2 || len(data.input.Items) != 1 || !strings.Contains(response.Body.String(), `"totalItems":1`) {
 			t.Errorf("%s was read as %+v and answered %s", body, data.input, response.Body)
 		}
-		if data.input.Action == "update" && (string(data.input.Values["amount"]) != "9007199254740993" || data.input.AssigneeIDs == nil || data.input.Schedule.DueDate != "2027-01-29") {
+		if data.input.Action == "update" && (!data.input.SprintID.Clear || string(data.input.Values["amount"].Set) != "9007199254740993" || data.input.AssigneeIDs == nil || data.input.AssigneeIDs.Set == nil || data.input.Schedule.DueDate != "2027-01-29") {
 			t.Errorf("the changes were read as %+v", data.input.RecordBatchChanges)
 		}
 	}

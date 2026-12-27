@@ -389,6 +389,14 @@ func TestMemberInvitationAcceptBoundariesOnPostgres(t *testing.T) {
 	if memberAuditCount != 1 || identityAuditCount != 1 {
 		t.Fatalf("audit counts member=%d identity=%d, want 1 and 1", memberAuditCount, identityAuditCount)
 	}
+	var masked, readable int
+	mustIdentity(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE details->>'target'='a***@accept.example'),
+		count(*) FILTER (WHERE details::text LIKE '%alice@%')
+		FROM identity_audit_events WHERE tenant_id=$1 AND details->>'invitationId'=$2`,
+		org.TenantID, invitations[0].ID).Scan(&masked, &readable))
+	if masked != 2 || readable != 0 {
+		t.Fatalf("invitation audit has %d masked and %d readable addresses, want 2 and 0", masked, readable)
+	}
 
 	// Active member accepting a second invitation via another verified email gets 409 already_tenant_member.
 	var aliceUserID string

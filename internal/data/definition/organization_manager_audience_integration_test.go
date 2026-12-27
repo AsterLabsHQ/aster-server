@@ -201,7 +201,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	config, err := repo.Definition.Config(ctx, definitionActorForTest(owner), project.ID)
 	must(t, err)
 	creatorPreview, err := repo.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActor(head), project.ID, workitemfixture.RecordBatchUpdateInput{
-		ExpectedConfigRevision: config.Revision, AssigneeIDs: []string{head.MemberID, lead.MemberID},
+		ExpectedConfigRevision: config.Revision, AssigneeIDs: &workitemmodel.RecordBatchAssigneeChange{Set: []string{head.MemberID, lead.MemberID}},
 		Items: []workitemmodel.RecordBatchUpdateItem{{ID: created.ID, Revision: currentWorkItemRevision(t, repo, head, project.ID, created.ID)}},
 	})
 	must(t, err)
@@ -209,7 +209,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 		t.Fatalf("batch preview lost the actual creator when the manager is also assigned: %+v", creatorPreview)
 	}
 	preview, err := repo.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActor(lead), project.ID, workitemfixture.RecordBatchUpdateInput{
-		ExpectedConfigRevision: config.Revision, AssigneeIDs: []string{head.MemberID},
+		ExpectedConfigRevision: config.Revision, AssigneeIDs: &workitemmodel.RecordBatchAssigneeChange{Set: []string{head.MemberID}},
 		Items: []workitemmodel.RecordBatchUpdateItem{{ID: assigned.ID, Revision: currentWorkItemRevision(t, repo, lead, project.ID, assigned.ID)}},
 	})
 	must(t, err)

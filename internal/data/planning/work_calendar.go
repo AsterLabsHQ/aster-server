@@ -287,13 +287,6 @@ func staleMemberWorkTimeRevision() error {
 	return errs.Conflict(planningbiz.CodeStaleMemberWorkTimeRevision, "成员工作时间已更新，请重新加载后再保存")
 }
 
-func equalIntPtr(a, b *int) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
 // Members can read or replace their own work time; tenant administrators can
 // act for any active member; everybody else receives the unknown-member denial.
 func authorizeMemberWorkTimeTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, memberID, permissionID string, lock bool) error {
@@ -346,8 +339,8 @@ func authorizeMemberWorkTimeTx(ctx context.Context, tx *sql.Tx, subject authz.Su
 		return memberWorkTimeNotFound()
 	}
 	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_members
-		WHERE tenant_id = $1 AND id = $2 AND disabled_at IS NULL)`,
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
+		WHERE m.tenant_id = $1 AND m.id = $2 AND m.disabled_at IS NULL AND (m.user_id IS NULL OR u.status = 'active'))`,
 		subject.TenantID(), memberID).Scan(&exists); err != nil {
 		return err
 	}
@@ -358,29 +351,49 @@ func authorizeMemberWorkTimeTx(ctx context.Context, tx *sql.Tx, subject authz.Su
 }
 
 func loadMemberWorkTimeTx(ctx context.Context, tx *sql.Tx, tenantID, memberID string, forUpdate bool) (planningbiz.MemberWorkTime, error) {
-	var dailyMinutes sql.NullInt64
-	var rawAbsences []byte
+	const query = `SELECT array_to_json(weekday_minutes), absences, revision, updated_at
+		FROM member_work_times WHERE tenant_id = $1 AND member_id = $2`
+	var rawWeek, rawAbsences []byte
 	var revision int64
 	var updatedAt time.Time
-	var err error
+	var row *sql.Row
 	if forUpdate {
-		err = tx.QueryRowContext(ctx, `SELECT daily_minutes, absences, revision, updated_at
-			FROM member_work_times WHERE tenant_id = $1 AND member_id = $2 FOR UPDATE`,
-			tenantID, memberID).Scan(&dailyMinutes, &rawAbsences, &revision, &updatedAt)
+		row = tx.QueryRowContext(ctx, query+` FOR UPDATE`, tenantID, memberID)
 	} else {
-		err = tx.QueryRowContext(ctx, `SELECT daily_minutes, absences, revision, updated_at
-			FROM member_work_times WHERE tenant_id = $1 AND member_id = $2`,
-			tenantID, memberID).Scan(&dailyMinutes, &rawAbsences, &revision, &updatedAt)
+		row = tx.QueryRowContext(ctx, query, tenantID, memberID)
 	}
+	err := row.Scan(&rawWeek, &rawAbsences, &revision, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return planningbiz.MemberWorkTime{
-			MemberID: memberID,
-			Absences: []planningbiz.MemberWorkTimeAbsence{},
-			Revision: 0,
+			MemberID:        memberID,
+			WorkingWeekdays: []planningbiz.MemberWorkTimeWeekday{},
+			Absences:        []planningbiz.MemberWorkTimeAbsence{},
+			Revision:        0,
 		}, nil
 	}
 	if err != nil {
 		return planningbiz.MemberWorkTime{}, err
+	}
+	workTime, err := DecodeMemberWorkTime(memberID, rawWeek, rawAbsences)
+	if err != nil {
+		return planningbiz.MemberWorkTime{}, err
+	}
+	utc := updatedAt.UTC()
+	workTime.Revision, workTime.UpdatedAt = revision, &utc
+	return workTime, nil
+}
+
+// DecodeMemberWorkTime reads the same weekly schedule for personal reports and workload timelines.
+func DecodeMemberWorkTime(memberID string, rawWeek, rawAbsences []byte) (planningbiz.MemberWorkTime, error) {
+	var week [7]int
+	if err := json.Unmarshal(rawWeek, &week); err != nil {
+		return planningbiz.MemberWorkTime{}, err
+	}
+	weekdays := make([]planningbiz.MemberWorkTimeWeekday, 0, len(week))
+	for i, minutes := range week {
+		if minutes > 0 {
+			weekdays = append(weekdays, planningbiz.MemberWorkTimeWeekday{Weekday: i + 1, Minutes: minutes})
+		}
 	}
 	var absences []planningbiz.MemberWorkTimeAbsence
 	if err := json.Unmarshal(rawAbsences, &absences); err != nil {
@@ -390,18 +403,10 @@ func loadMemberWorkTimeTx(ctx context.Context, tx *sql.Tx, tenantID, memberID st
 	slices.SortFunc(absences, func(a, b planningbiz.MemberWorkTimeAbsence) int {
 		return cmp.Or(strings.Compare(a.StartDate, b.StartDate), strings.Compare(a.EndDate, b.EndDate))
 	})
-	var daily *int
-	if dailyMinutes.Valid {
-		value := int(dailyMinutes.Int64)
-		daily = &value
-	}
-	utc := updatedAt.UTC()
 	return planningbiz.MemberWorkTime{
-		MemberID:     memberID,
-		DailyMinutes: daily,
-		Absences:     absences,
-		Revision:     revision,
-		UpdatedAt:    &utc,
+		MemberID:        memberID,
+		WorkingWeekdays: weekdays,
+		Absences:        absences,
 	}, nil
 }
 
@@ -446,7 +451,8 @@ func (s *Service) ReplaceMemberWorkTime(ctx context.Context, subject authz.Subje
 		if current.Revision != input.ExpectedRevision {
 			return staleMemberWorkTimeRevision()
 		}
-		if equalIntPtr(current.DailyMinutes, input.DailyMinutes) && slices.Equal(current.Absences, input.Absences) {
+		// The first save persists a revision even when both lists are empty.
+		if current.Revision > 0 && slices.Equal(current.WorkingWeekdays, input.WorkingWeekdays) && slices.Equal(current.Absences, input.Absences) {
 			updated = current
 			return nil
 		}
@@ -454,26 +460,26 @@ func (s *Service) ReplaceMemberWorkTime(ctx context.Context, subject authz.Subje
 		if err != nil {
 			return err
 		}
-		var dailyArg any
-		if input.DailyMinutes != nil {
-			dailyArg = *input.DailyMinutes
+		week := make([]int, 7)
+		for _, day := range input.WorkingWeekdays {
+			week[day.Weekday-1] = day.Minutes
 		}
 		var revision int64
 		var updatedAt time.Time
 		if current.Revision == 0 {
 			// ON CONFLICT DO NOTHING serializes concurrent first-time creates for the same member.
 			err = tx.QueryRowContext(ctx, `INSERT INTO member_work_times
-				(tenant_id, member_id, daily_minutes, absences, revision, updated_at)
-				VALUES ($1, $2, $3, $4::jsonb, 1, statement_timestamp())
+				(tenant_id, member_id, weekday_minutes, absences, revision, updated_at)
+				VALUES ($1, $2, $3::integer[], $4::jsonb, 1, statement_timestamp())
 				ON CONFLICT (tenant_id, member_id) DO NOTHING
 				RETURNING revision, updated_at`,
-				subject.TenantID(), memberID, dailyArg, string(rawAbsences)).Scan(&revision, &updatedAt)
+				subject.TenantID(), memberID, week, string(rawAbsences)).Scan(&revision, &updatedAt)
 		} else {
 			err = tx.QueryRowContext(ctx, `UPDATE member_work_times
-				SET daily_minutes = $3, absences = $4::jsonb, revision = revision + 1, updated_at = statement_timestamp()
+				SET weekday_minutes = $3::integer[], absences = $4::jsonb, revision = revision + 1, updated_at = statement_timestamp()
 				WHERE tenant_id = $1 AND member_id = $2 AND revision = $5
 				RETURNING revision, updated_at`,
-				subject.TenantID(), memberID, dailyArg, string(rawAbsences), current.Revision).Scan(&revision, &updatedAt)
+				subject.TenantID(), memberID, week, string(rawAbsences), current.Revision).Scan(&revision, &updatedAt)
 		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return staleMemberWorkTimeRevision()
@@ -483,11 +489,11 @@ func (s *Service) ReplaceMemberWorkTime(ctx context.Context, subject authz.Subje
 		}
 		utc := updatedAt.UTC()
 		updated = planningbiz.MemberWorkTime{
-			MemberID:     memberID,
-			DailyMinutes: input.DailyMinutes,
-			Absences:     input.Absences,
-			Revision:     revision,
-			UpdatedAt:    &utc,
+			MemberID:        memberID,
+			WorkingWeekdays: input.WorkingWeekdays,
+			Absences:        input.Absences,
+			Revision:        revision,
+			UpdatedAt:       &utc,
 		}
 		return nil
 	})

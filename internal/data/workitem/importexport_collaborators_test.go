@@ -20,11 +20,11 @@ func TestImportUpdateRequiresBothActions(t *testing.T) {
 	access := recordAccess{
 		actor: workitembiz.Actor{Subject: subject}, projectEditor: true,
 		projectDefinitions: recordProjectDefinitions{1: {Types: []configmodel.ProjectWorkItemType{{ID: before.TypeID}}}},
-		checking: &recordBatchState{
-			revisions:     map[string]workitembiz.WorkItemRevision{before.ID: ""},
-			records:       map[string]workitembiz.Record{before.ID: before},
-			actions:       make(map[string]recordActionAccess),
-			importMembers: map[string]bool{},
+		facts: &recordFacts{
+			revisions: map[string]workitembiz.WorkItemRevision{before.ID: ""},
+			records:   map[string]workitembiz.Record{before.ID: before},
+			actions:   make(map[string]recordActionAccess),
+			members:   map[string]bool{},
 		},
 	}
 	allow := &configmodel.WorkItemActionRule{ProjectEditors: true}
@@ -37,10 +37,14 @@ func TestImportUpdateRequiresBothActions(t *testing.T) {
 			{Update: allow, BatchUpdate: deny},
 			{Update: deny, BatchUpdate: allow},
 		} {
-			access.checking.actions[before.ID] = recordActionAccess{policy: policy, projectVisible: true}
+			access.facts.actions[before.ID] = recordActionAccess{policy: policy, projectVisible: true}
 			for _, value := range []*string{nil, &title} {
 				input := importexportmodel.UpdateRecordInput{RecordID: before.ID, TypeID: before.TypeID, Title: value}
-				_, err := service.applyImportExportRecordUpdate(t.Context(), access, 1, "", input, !writing)
+				var proposed *workitembiz.Record
+				if !writing {
+					proposed = &workitembiz.Record{}
+				}
+				_, err := service.applyImportExportRecordUpdate(t.Context(), access, 1, "", input, proposed)
 				if domain, ok := errs.As(err); !ok || domain.Code != "record_action_forbidden" {
 					t.Fatalf("writing=%v, title=%v, policy=%+v, got %v", writing, value, policy, err)
 				}

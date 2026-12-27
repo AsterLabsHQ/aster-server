@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"unicode/utf8"
+
+	metricsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/metrics"
 )
 
 const (
@@ -344,9 +346,50 @@ func (s *Service) ProjectViewMetricChart(ctx context.Context, actor Actor, proje
 	})
 }
 
+func validateNewMetricChart(input MetricChartInput) error {
+	if input.Revision != 0 || input.RebindFields {
+		return invalid("invalid_metric_chart", "新建图表时请省略修订号和重新绑定选项")
+	}
+	return nil
+}
+
+func (s *Service) PreviewProjectViewMetricChart(ctx context.Context, actor Actor, projectID, viewID string, input MetricChartInput) (metricsquery.ProjectViewMetricResult, error) {
+	if err := validateNewMetricChart(input); err != nil {
+		return metricsquery.ProjectViewMetricResult{}, err
+	}
+	if actor.IsApplication() {
+		return metricsquery.ProjectViewMetricResult{}, applicationOperationForbidden()
+	}
+	chart, err := s.collaborators.Metrics.NormalizeMetricChart(input)
+	if err != nil {
+		return metricsquery.ProjectViewMetricResult{}, err
+	}
+	return readValue(ctx, s, func(tx *sql.Tx) (metricsquery.ProjectViewMetricResult, error) {
+		if _, err := tenantAuthContext(tx, actor, "metric_chart.preview"); err != nil {
+			return metricsquery.ProjectViewMetricResult{}, err
+		}
+		chart.Owner = projectViewMetricChartOwner(projectID, viewID)
+		result, err := s.collaborators.Metrics.PreviewProjectViewChart(ctx, tx, actor, projectID, viewID, chart)
+		if err != nil {
+			return metricsquery.ProjectViewMetricResult{}, err
+		}
+		if err := checkPreviewChart(ctx, tx, actor, chart); err != nil {
+			return metricsquery.ProjectViewMetricResult{}, err
+		}
+		return result, nil
+	})
+}
+
+func checkPreviewChart(ctx context.Context, tx *sql.Tx, actor Actor, chart MetricChart) error {
+	if _, err := encodeMetricChartQuery(*chart.Query, chart.PanoramaPublication); err != nil {
+		return err
+	}
+	return checkMetricChartCapacity(ctx, tx, actor.TenantID(), chart.Owner)
+}
+
 func (s *Service) CreateProjectViewMetricChart(ctx context.Context, actor Actor, projectID, viewID string, input MetricChartInput) (MetricChart, error) {
-	if input.Revision != 0 {
-		return MetricChart{}, invalid("invalid_metric_chart", "新建图表时请省略修订号")
+	if err := validateNewMetricChart(input); err != nil {
+		return MetricChart{}, err
 	}
 	return s.saveProjectViewMetricChart(ctx, actor, projectID, viewID, "", input)
 }
@@ -539,9 +582,44 @@ func (s *Service) MetricBoardChart(ctx context.Context, actor Actor, boardID, ch
 	})
 }
 
+func (s *Service) PreviewMetricBoardChart(ctx context.Context, actor Actor, boardID string, input MetricBoardChartInput) (metricsquery.MetricBoardChartResult, error) {
+	if err := validateNewMetricChart(input.MetricChartInput); err != nil {
+		return metricsquery.MetricBoardChartResult{}, err
+	}
+	chart, err := s.normalizeBoardChart(actor, input)
+	if err != nil {
+		return metricsquery.MetricBoardChartResult{}, err
+	}
+	return readValue(ctx, s, func(tx *sql.Tx) (metricsquery.MetricBoardChartResult, error) {
+		if _, err := tenantAuthContext(tx, actor, "metric_chart.preview"); err != nil {
+			return metricsquery.MetricBoardChartResult{}, err
+		}
+		board, err := s.editableChartBoard(ctx, tx, actor, boardID)
+		if err != nil {
+			return metricsquery.MetricBoardChartResult{}, err
+		}
+		chart.Owner = metricBoardChartOwner(board.ID)
+		chart.BoardSettings.Layout, err = canonicalMetricBoardChartLayout(ctx, tx, chart.BoardSettings.Layout)
+		if err != nil {
+			return metricsquery.MetricBoardChartResult{}, err
+		}
+		if _, err := encodeMetricBoardChartSettings(chart.BoardSettings); err != nil {
+			return metricsquery.MetricBoardChartResult{}, err
+		}
+		result, err := s.collaborators.Metrics.PreviewBoardChart(ctx, tx, actor, board, &chart)
+		if err != nil {
+			return metricsquery.MetricBoardChartResult{}, err
+		}
+		if err := checkPreviewChart(ctx, tx, actor, chart); err != nil {
+			return metricsquery.MetricBoardChartResult{}, err
+		}
+		return result, nil
+	})
+}
+
 func (s *Service) CreateMetricBoardChart(ctx context.Context, actor Actor, boardID string, input MetricBoardChartInput) (MetricBoardChart, error) {
-	if input.Revision != 0 {
-		return MetricBoardChart{}, invalid("invalid_metric_chart", "新建图表时请省略修订号")
+	if err := validateNewMetricChart(input.MetricChartInput); err != nil {
+		return MetricBoardChart{}, err
 	}
 	return s.saveMetricBoardChart(ctx, actor, boardID, "", input)
 }
@@ -553,32 +631,50 @@ func (s *Service) UpdateMetricBoardChart(ctx context.Context, actor Actor, board
 	return s.saveMetricBoardChart(ctx, actor, boardID, chartID, input)
 }
 
-func (s *Service) saveMetricBoardChart(ctx context.Context, actor Actor, boardID, chartID string, input MetricBoardChartInput) (MetricBoardChart, error) {
+func (s *Service) normalizeBoardChart(actor Actor, input MetricBoardChartInput) (MetricChart, error) {
 	if actor.IsApplication() {
-		return MetricBoardChart{}, applicationOperationForbidden()
+		return MetricChart{}, applicationOperationForbidden()
 	}
 	chart, err := s.collaborators.Metrics.NormalizeMetricChart(input.MetricChartInput)
 	if err != nil {
-		return MetricBoardChart{}, err
+		return MetricChart{}, err
 	}
 	source, err := s.collaborators.Metrics.NormalizeBoardChartSource(input.Source)
 	if err != nil {
-		return MetricBoardChart{}, err
+		return MetricChart{}, err
 	}
 	layout, err := normalizeMetricBoardChartLayout(input.Layout)
 	if err != nil {
+		return MetricChart{}, err
+	}
+	chart.BoardSettings = &MetricBoardChartSettings{Source: source, Layout: layout}
+	return chart, nil
+}
+
+func (s *Service) editableChartBoard(ctx context.Context, tx *sql.Tx, actor Actor, boardID string) (MetricBoard, error) {
+	board, err := s.findMetricBoard(ctx, tx, actor, boardID, false)
+	if err != nil {
+		return MetricBoard{}, err
+	}
+	if !board.CanEdit {
+		return MetricBoard{}, metricBoardChartEditForbidden()
+	}
+	return board, nil
+}
+
+func (s *Service) saveMetricBoardChart(ctx context.Context, actor Actor, boardID, chartID string, input MetricBoardChartInput) (MetricBoardChart, error) {
+	chart, err := s.normalizeBoardChart(actor, input)
+	if err != nil {
 		return MetricBoardChart{}, err
 	}
+	source := chart.BoardSettings.Source
 	return writeValue(ctx, s, func(tx *sql.Tx) (MetricBoardChart, error) {
 		if err := lockTenantDirectory(ctx, tx, actor.TenantID()); err != nil {
 			return MetricBoardChart{}, err
 		}
-		board, err := s.findMetricBoard(ctx, tx, actor, boardID, false)
+		board, err := s.editableChartBoard(ctx, tx, actor, boardID)
 		if err != nil {
 			return MetricBoardChart{}, err
-		}
-		if !board.CanEdit {
-			return MetricBoardChart{}, metricBoardChartEditForbidden()
 		}
 		chart.PanoramaPublication, err = s.collaborators.Metrics.LockMetricBoardChartSourceProjects(ctx, tx, actor, board, source)
 		if err != nil {
@@ -588,12 +684,12 @@ func (s *Service) saveMetricBoardChart(ctx context.Context, actor Actor, boardID
 		if err != nil {
 			return MetricBoardChart{}, err
 		}
-		layout, err = canonicalMetricBoardChartLayout(ctx, tx, layout)
+		layout, err := canonicalMetricBoardChartLayout(ctx, tx, chart.BoardSettings.Layout)
 		if err != nil {
 			return MetricBoardChart{}, err
 		}
 		chart.ID, chart.Owner = chartID, metricBoardChartOwner(board.ID)
-		chart.BoardSettings = &MetricBoardChartSettings{Source: source, Layout: layout}
+		chart.BoardSettings.Layout = layout
 		action, err := s.persistMetricChart(ctx, tx, actor.TenantID(), &chart, input.Revision, input.RebindFields, func() error {
 			return s.collaborators.Metrics.ValidateMetricBoardChartPlan(ctx, tx, actor, board, source, chart.PanoramaPublication, chart.Query)
 		})

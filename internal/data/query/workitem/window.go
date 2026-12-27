@@ -3,18 +3,22 @@ package workitem
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"slices"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/statussql"
+	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
 const (
-	maxRecordQueryOffset = 1_000_000
+	maxRecordQueryOffset = workitemquery.MaxRecordQueryOffset
 	maxRecordSelection   = 5000
 )
 
@@ -37,20 +41,29 @@ func (plan projectRecordQuery) windowPage(ctx context.Context, input workitemque
 	if err != nil {
 		return workitemquery.RecordQueryPage{}, err
 	}
-	rows, err := readFormulaQueryRows(ctx, plan.access, window.ids, recordQueryFields(input, plan.view), true)
+	items, err := plan.windowItems(ctx, window.ids, input)
 	if err != nil {
 		return workitemquery.RecordQueryPage{}, err
 	}
-	page := workitemquery.RecordQueryPage{Items: make([]workitemquery.RecordQueryItem, 0, len(rows)),
+	page := workitemquery.RecordQueryPage{Items: items,
 		ConfigRevision: configRevision, ViewRevision: plan.viewRevision, Position: window.position}
 	if input.IncludeTotal {
 		page.Total = window.total
 	}
-	for _, row := range rows {
-		row.CanEdit = plan.access.canEdit
-		page.Items = append(page.Items, row.RecordQueryItem)
-	}
 	return page, nil
+}
+
+func (plan projectRecordQuery) windowItems(ctx context.Context, ids []string, input workitemquery.RecordQueryInput) ([]workitemquery.RecordQueryItem, error) {
+	rows, err := readFormulaQueryRows(ctx, plan.access, ids, recordQueryFields(input, plan.view), true)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]workitemquery.RecordQueryItem, len(rows))
+	for i, row := range rows {
+		row.CanEdit = plan.access.canEdit
+		items[i] = row.RecordQueryItem
+	}
+	return items, nil
 }
 
 func (plan projectRecordQuery) window(ctx context.Context, offset, limit int, positionOf string) (recordWindow, error) {
@@ -123,7 +136,7 @@ func (order recordQueryOrder) sortKeys() []recordSortKey {
 	}
 }
 
-// GroupRecords counts the records of each group of a query.
+// GroupRecords reads summaries and the requested cards in one snapshot.
 func (s *Service) GroupRecords(ctx context.Context, caller workitemquery.Caller, projectID string, input workitemquery.RecordGroupInput) (workitemquery.RecordGroupResult, error) {
 	var result workitemquery.RecordGroupResult
 	if caller.Subject.Kind() == authz.Installation || caller.Subject.Kind() == authz.Delegated {
@@ -134,6 +147,9 @@ func (s *Service) GroupRecords(ctx context.Context, caller workitemquery.Caller,
 	}
 	if !input.ValidSwimlane() {
 		return result, errs.Invalid("invalid_record_group", "仅状态列可按负责人或单选字段划分泳道")
+	}
+	if !input.ValidWindows() {
+		return result, errs.Invalid("invalid_record_group", "请按状态指定有效且不重复的看板窗口，最多 25 个窗口，每个最多 50 条，合计最多 200 条")
 	}
 	var query workitemquery.RecordQueryInput
 	if input.Query != nil {
@@ -147,9 +163,11 @@ func (s *Service) GroupRecords(ctx context.Context, caller workitemquery.Caller,
 	if !valid || limit < 1 || limit > workitemquery.MaxRecordGroups {
 		return result, errs.Invalid("invalid_record_group", "搜索词最多 200 字，分组数量须为 1 至 1000")
 	}
-	// A basic order replaces the sorts of the query and of its saved view. A
-	// formula sort would limit the number of items without changing a count.
-	query.Sort, query.FieldSorts, query.FormulaSort = workitemquery.RecordQueryCreatedDesc, nil, nil
+	// Counts alone need no sort, including a saved formula sort with a candidate cap.
+	if len(input.Windows) == 0 {
+		query.Sort, query.FieldSorts, query.FormulaSort = workitemquery.RecordQueryCreatedDesc, nil, nil
+	}
+	query.FieldIDs = input.FieldIDs
 	err := s.readRecordSet(ctx, caller, projectID, &query, func(plan projectRecordQuery, configRevision int64) error {
 		result = workitemquery.RecordGroupResult{ConfigRevision: configRevision, ViewRevision: plan.viewRevision, Groups: []workitemquery.RecordGroup{}}
 		key, err := plan.groupKey(ctx, input.GroupBy, false)
@@ -160,7 +178,12 @@ func (s *Service) GroupRecords(ctx context.Context, caller workitemquery.Caller,
 			return errs.Invalid("invalid_record_group", "只有标签字段的分组可以搜索")
 		}
 		keys := []recordSortKey{key}
-		grouping := recordSortRange{groups: true, limit: limit, search: search}
+		grouping := recordSortRange{groups: true, limit: limit, search: search, windows: input.Windows}
+		for _, window := range input.Windows {
+			result.Windows = append(result.Windows, workitemquery.RecordGroupPage{
+				StatusID: window.StatusID, LaneKey: window.LaneKey, Offset: window.Offset, Items: []workitemquery.RecordGroupCard{},
+			})
+		}
 		if input.SwimlaneBy != nil {
 			lane, err := plan.groupKey(ctx, *input.SwimlaneBy, true)
 			if err != nil {
@@ -188,12 +211,67 @@ func (s *Service) GroupRecords(ctx context.Context, caller workitemquery.Caller,
 		if key.Kind != "record.status" {
 			return nil
 		}
-		return plan.nameStatusGroups(ctx, result.Groups)
+		if err := plan.nameStatusGroups(ctx, result.Groups); err != nil {
+			return err
+		}
+		return s.fillWindows(ctx, plan, query, result)
 	})
 	if err != nil {
 		return workitemquery.RecordGroupResult{}, err
 	}
 	return result, nil
+}
+
+func (s *Service) fillWindows(ctx context.Context, plan projectRecordQuery, query workitemquery.RecordQueryInput, result workitemquery.RecordGroupResult) error {
+	index := make(map[string]int)
+	var ids []string
+	for _, page := range result.Windows {
+		for _, card := range page.Items {
+			id := card.Record.ID
+			if _, found := index[id]; !found {
+				index[id] = len(ids)
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if s.cards == nil {
+		return errors.New("board card reader is not configured")
+	}
+	items, err := plan.windowItems(ctx, ids, query)
+	if err != nil {
+		return err
+	}
+	access := plan.access
+	if err := access.completeRecords(ctx, items); err != nil {
+		return err
+	}
+	scope := workitemtx.CardScope{
+		Subject: access.caller.Subject, ProjectID: access.projectID, ConfigRevision: result.ConfigRevision,
+		Admin: access.admin, Editor: access.projectEditor, GroupIDs: *access.groupAccess, Revisions: make(map[string]workitemmodel.WorkItemRevision, len(ids)),
+	}
+	for _, item := range items {
+		scope.Revisions[item.ID] = workitemmodel.WorkItemRevision(item.WorkItemRevision)
+	}
+	actions, err := s.cards(ctx, access.tx, scope, ids)
+	if err != nil {
+		return err
+	}
+	for _, page := range result.Windows {
+		for i := range page.Items {
+			card := &page.Items[i]
+			id := card.Record.ID
+			action, ok := actions[id]
+			if !ok {
+				return invisibleRecord()
+			}
+			card.Record = items[index[id]]
+			card.Capabilities, card.TransitionTargets = action.Capabilities, action.TransitionTargets
+		}
+	}
+	return nil
 }
 
 // readRecordSet plans a query without paging members in a read transaction.
@@ -307,6 +385,11 @@ func (plan projectRecordQuery) countGroups(ctx context.Context, grouping recordS
 			return err
 		}
 		grouping.ids = ids
+	} else if len(grouping.windows) != 0 {
+		grouping.cardOrder = plan.sortKeys
+		if len(grouping.cardOrder) == 0 {
+			grouping.cardOrder = plan.order.sortKeys()
+		}
 	}
 	plan.sortKeys = keys
 	rows, err := plan.queryMatches(ctx, &grouping)
@@ -336,8 +419,9 @@ func scanBoardGroups(rows *sql.Rows, result *workitemquery.RecordGroupResult) er
 	_, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (struct{}, error) {
 		var part string
 		var status, lane *string
-		var count, unreadable int64
-		if err := row.Scan(&part, &status, &lane, &count, &unreadable); err != nil {
+		var count, unreadable, columnPos, lanePos int64
+		var raw []byte
+		if err := row.Scan(&part, &status, &lane, &count, &unreadable, &raw, &columnPos, &lanePos); err != nil {
 			return struct{}{}, err
 		}
 		switch part {
@@ -349,6 +433,18 @@ func scanBoardGroups(rows *sql.Rows, result *workitemquery.RecordGroupResult) er
 			result.Swimlanes = append(result.Swimlanes, workitemquery.RecordGroup{Key: lane, Count: count})
 		case "cell":
 			result.Cells = append(result.Cells, workitemquery.RecordGroupCell{StatusID: *status, LaneKey: lane, Count: count})
+		case "window":
+			page := &result.Windows[columnPos-1]
+			page.Count = count
+			if raw != nil {
+				var ids []string
+				if err := json.Unmarshal(raw, &ids); err != nil {
+					return struct{}{}, err
+				}
+				for _, id := range ids {
+					page.Items = append(page.Items, workitemquery.RecordGroupCard{Record: workitemquery.RecordQueryItem{ID: id}})
+				}
+			}
 		}
 		return struct{}{}, nil
 	})

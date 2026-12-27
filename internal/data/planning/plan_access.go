@@ -112,11 +112,6 @@ type recordFieldAccess struct {
 	write recordFieldGrant
 }
 
-type recordGroupAccess struct {
-	loaded bool
-	ids    []string
-}
-
 type planAccess struct {
 	automationDates automationtx.Writer
 	tx              *sql.Tx
@@ -127,11 +122,12 @@ type planAccess struct {
 	projectEditor   bool
 	writing         bool
 	// visibleOnly limits scheduling to the rows that the caller can see.
-	visibleOnly bool
-	fieldCache  *authzread.FieldPolicyCache
-	groupAccess *recordGroupAccess
-	workItem    workitemtx.Writer
-	events      planningtx.ProjectEventWriter
+	visibleOnly  bool
+	fieldCache   *authzread.FieldPolicyCache
+	groupAccess  *authzread.ProjectGroups
+	publications *publicationFacts
+	workItem     workitemtx.Writer
+	events       planningtx.ProjectEventWriter
 }
 
 func newPlanAccess(tx *sql.Tx, actor planningbiz.Actor, projectID string, workItem workitemtx.Writer, events planningtx.ProjectEventWriter, automationDates automationtx.Writer) planAccess {
@@ -140,7 +136,7 @@ func newPlanAccess(tx *sql.Tx, actor planningbiz.Actor, projectID string, workIt
 		actor:           actor,
 		projectID:       projectID,
 		fieldCache:      authzread.NewFieldPolicyCache(),
-		groupAccess:     &recordGroupAccess{},
+		groupAccess:     new(authzread.ProjectGroups),
 		workItem:        workItem,
 		events:          events,
 		automationDates: automationDates,
@@ -155,7 +151,7 @@ func newSystemPlanAccess(tx *sql.Tx, tenantID, projectID string, workItem workit
 		projectID:       projectID,
 		admin:           true,
 		fieldCache:      authzread.NewFieldPolicyCache(),
-		groupAccess:     &recordGroupAccess{},
+		groupAccess:     new(authzread.ProjectGroups),
 		workItem:        workItem,
 		events:          events,
 		automationDates: automationDates,
@@ -642,10 +638,6 @@ func (access planAccess) lockRecordVisibilityGroups(ctx context.Context, groups 
 	return err
 }
 
-func activePermissionGroupIDs(ctx context.Context, tx *sql.Tx, actor planningbiz.Actor, projectID, spaceID string) ([]string, error) {
-	return authzread.ActivePermissionGroupIDs(ctx, tx, actor.Subject, projectID, spaceID)
-}
-
 func matchesPermissionGroup(ctx context.Context, tx *sql.Tx, actor planningbiz.Actor, projectID, spaceID string, ids []string, lock bool) (bool, error) {
 	return authzread.MatchesPermissionGroup(ctx, tx, actor.Subject, projectID, spaceID, ids, lock)
 }
@@ -658,16 +650,9 @@ func (access planAccess) matchesGroups(ctx context.Context, groups []string, loc
 		return matchesPermissionGroup(ctx, access.tx, access.actor, access.projectID, "", groups, true)
 	}
 	if access.groupAccess == nil {
-		access.groupAccess = &recordGroupAccess{}
+		access.groupAccess = new(authzread.ProjectGroups)
 	}
-	if !access.groupAccess.loaded {
-		ids, err := activePermissionGroupIDs(ctx, access.tx, access.actor, access.projectID, "")
-		if err != nil {
-			return false, err
-		}
-		access.groupAccess.ids, access.groupAccess.loaded = ids, true
-	}
-	return slices.ContainsFunc(groups, func(id string) bool { return slices.Contains(access.groupAccess.ids, id) }), nil
+	return access.groupAccess.Matches(ctx, access.tx, access.actor.Subject, access.projectID, groups)
 }
 
 func convertPlanFieldPolicies(raw map[string]authzread.FieldPolicy) map[string]recordFieldAccess {
@@ -971,10 +956,14 @@ func missingCrossProjectPlanDependency() error {
 }
 
 func requireCrossProjectPlanEndpoint(ctx context.Context, access planAccess, rootID string, endpoint planningmodel.PlanActivityEndpoint) error {
+	return requireCrossProjectPlanEndpointWithArchive(ctx, access, rootID, endpoint, false)
+}
+
+func requireCrossProjectPlanEndpointWithArchive(ctx context.Context, access planAccess, rootID string, endpoint planningmodel.PlanActivityEndpoint, allowArchivedRoot bool) error {
 	if !validWorkItemID(rootID) {
 		return missingCrossProjectPlanDependency()
 	}
-	if err := access.requireRecordVisibility(ctx, rootID, true); err != nil {
+	if err := access.requireRecordVisibility(ctx, rootID, !allowArchivedRoot); err != nil {
 		return err
 	}
 	var rootHasOwner bool
@@ -1008,11 +997,12 @@ func requireCrossProjectPlanEndpoint(ctx context.Context, access planAccess, roo
 }
 
 type crossProjectPlanEndpointReader struct {
-	tx         *sql.Tx
-	actor      planningbiz.Actor
-	workItem   workitemtx.Writer
-	events     planningtx.ProjectEventWriter
-	visibility map[CrossProjectPlanEndpoint]bool
+	tx                            *sql.Tx
+	actor                         planningbiz.Actor
+	workItem                      workitemtx.Writer
+	events                        planningtx.ProjectEventWriter
+	anchorProjectID, anchorRootID string
+	visibility                    map[CrossProjectPlanEndpoint]bool
 }
 
 func (reader crossProjectPlanEndpointReader) visible(ctx context.Context, ref CrossProjectPlanEndpoint, endpoint planningmodel.PlanActivityEndpoint, admin bool) (bool, error) {
@@ -1021,7 +1011,9 @@ func (reader crossProjectPlanEndpointReader) visible(ctx context.Context, ref Cr
 	}
 	access := newPlanAccess(reader.tx, reader.actor, ref.ProjectID, reader.workItem, reader.events, nil)
 	access.admin = admin
-	err := requireCrossProjectPlanEndpoint(ctx, access, ref.RootRecordID, endpoint)
+	allowArchivedRoot := !reader.actor.IsApplication() &&
+		ref.ProjectID == reader.anchorProjectID && ref.RootRecordID == reader.anchorRootID
+	err := requireCrossProjectPlanEndpointWithArchive(ctx, access, ref.RootRecordID, endpoint, allowArchivedRoot)
 	var domain *errs.Error
 	if err != nil && (!errors.As(err, &domain) || domain.Status != http.StatusNotFound) {
 		return false, err
@@ -1071,11 +1063,7 @@ func requirePinnedRecordPlanLivePublication(ctx context.Context, access planAcce
 	if !root.HasNodeFlow || access.admin {
 		return nil
 	}
-	reader, err := access.requireWorkItemNodeReads()
-	if err != nil {
-		return err
-	}
-	flow, err := reader.RecordNodeFlowTx(ctx, access.tx, access.actor.TenantID(), access.projectID, root.ID)
+	flow, err := access.publicationFlow(ctx, root.ID)
 	if err != nil {
 		return err
 	}
@@ -1200,7 +1188,7 @@ func memberNotificationNodeLinkVisible(ctx context.Context, access planAccess, r
 	if !access.projectEditor {
 		return false, nil
 	}
-	record, err := findRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
+	record, err := lookupRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID, !access.writing && !access.actor.IsApplication())
 	if err != nil {
 		return false, err
 	}
@@ -1302,37 +1290,72 @@ func requireRecordSchedulePublication(ctx context.Context, access planAccess, re
 	if record.OwnerID == "" {
 		return nil
 	}
-	actor, projectID, tx := access.actor, access.projectID, access.tx
-	_qRows, _qErr := tx.QueryContext(ctx, `WITH RECURSIVE parents(id,owner_id) AS (
-		SELECT t.id,t.owner_id FROM tasks t WHERE (t.tenant_id,t.project_id,t.id)=($1,$2,$3)
+	var denied map[string]bool
+	if access.publications != nil {
+		denied = access.publications.denied
+	} else {
+		var err error
+		denied, err = access.readPublicationAncestors(ctx, []string{record.ID})
+		if err != nil {
+			return err
+		}
+	}
+	if denied[record.ID] {
+		return recordPlanDraftPublishForbidden()
+	}
+	return nil
+}
+
+func (access planAccess) readPublicationAncestors(ctx context.Context, ids []string) (map[string]bool, error) {
+	denied := make(map[string]bool)
+	if access.admin || len(ids) == 0 {
+		return denied, nil
+	}
+	rows, err := access.tx.QueryContext(ctx, `WITH RECURSIVE parents(root,id,owner_id) AS (
+		SELECT t.id,t.id,t.owner_id FROM tasks t WHERE (t.tenant_id,t.project_id)=($1,$2) AND t.id=ANY($3::uuid[])
 		UNION
-		SELECT r.id,t.owner_id
+		SELECT p.root,r.id,t.owner_id
 		FROM parents p JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,p.owner_id)
 		LEFT JOIN tasks t ON (t.tenant_id,t.project_id,t.id)=(r.tenant_id,r.project_id,r.id)
 		WHERE r.archived_at IS NULL
 	)
-	SELECT r.id FROM parents p JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,p.id)
+	SELECT p.root, f.snapshot, r.inactive_role_ids, `+actorRecordActionRolesSQL+`
+	FROM parents p JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,p.id)
 	JOIN project_record_flows f ON (f.tenant_id,f.project_id,f.config_revision,f.type_id,f.flow_key)
 		=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
-	WHERE r.id<>$3 AND jsonb_typeof(f.snapshot #> '{nodeFlow,planDraftPermissions}')='object'`, actor.TenantID(), projectID, record.ID)
-	parents, err := scanRows(_qRows, _qErr, func(row scanner) (string, error) {
+	WHERE r.id<>p.root AND jsonb_typeof(f.snapshot #> '{nodeFlow,planDraftPermissions}')='object'`,
+		access.tenantID(), access.projectID, ids, access.memberID())
+	_, err = scanRows(rows, err, func(row scanner) (struct{}, error) {
 		var id string
-		err := row.Scan(&id)
-		return id, err
+		var raw, inactive, roles []byte
+		if err := row.Scan(&id, &raw, &inactive, &roles); err != nil {
+			return struct{}{}, err
+		}
+		var flow workitemmodel.RecordFlowSnapshot
+		var retired, assigned []string
+		if err := json.Unmarshal(raw, &flow); err != nil {
+			return struct{}{}, err
+		}
+		if len(inactive) > 0 {
+			if err := json.Unmarshal(inactive, &retired); err != nil {
+				return struct{}{}, err
+			}
+		}
+		if err := json.Unmarshal(roles, &assigned); err != nil {
+			return struct{}{}, err
+		}
+		parent := workitemmodel.Record{RoleAssignments: make(map[string][]string)}
+		parent.SetInactiveRoleIDs(retired)
+		for _, role := range assigned {
+			parent.RoleAssignments[role] = []string{access.memberID()}
+		}
+		_, canPublish, err := recordPlanDraftPermissions(ctx, access, parent, &flow)
+		if !canPublish {
+			denied[id] = true
+		}
+		return struct{}{}, err
 	})
-	if err != nil {
-		return err
-	}
-	for _, id := range parents {
-		parent, err := findRecord(ctx, tx, actor.TenantID(), projectID, id)
-		if err != nil {
-			return err
-		}
-		if err := requirePinnedRecordPlanLivePublication(ctx, access, parent); err != nil {
-			return err
-		}
-	}
-	return nil
+	return denied, err
 }
 
 func validateRecordMilestoneTaskDue(ctx context.Context, access planAccess, taskID, dueDate string) error {
@@ -1344,19 +1367,40 @@ func validateRecordMilestoneTaskDue(ctx context.Context, access planAccess, task
 
 func validateRecordMilestoneTaskDates(ctx context.Context, access planAccess, dueByTaskID map[string]string) error {
 	ids := make([]string, 0, len(dueByTaskID))
-	dates := make([]string, 0, len(dueByTaskID))
 	for id, due := range dueByTaskID {
 		if due != "" {
 			ids = append(ids, id)
-			dates = append(dates, due)
 		}
 	}
 	if len(ids) == 0 {
 		return nil
 	}
-	var overdue bool
-	err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM unnest($3::uuid[], $4::text[]) proposed(task_id,due_date)
+	var limits map[string]string
+	if access.publications != nil {
+		limits = access.publications.deadlines
+	} else {
+		var err error
+		limits, err = access.readMilestoneDeadlines(ctx, ids)
+		if err != nil {
+			return err
+		}
+	}
+	for _, id := range ids {
+		if limit := limits[id]; limit != "" && dueByTaskID[id] > limit {
+			return recordMilestoneDateConflict()
+		}
+	}
+	return nil
+}
+
+func (access planAccess) readMilestoneDeadlines(ctx context.Context, ids []string) (map[string]string, error) {
+	limits := make(map[string]string)
+	if len(ids) == 0 {
+		return limits, nil
+	}
+	rows, err := access.tx.QueryContext(ctx, `SELECT proposed.task_id,
+		to_char(min(NULLIF(item.schedule #>> '{schedule,dueDate}', '')::date),'YYYY-MM-DD')
+		FROM unnest($3::uuid[]) proposed(task_id)
 		JOIN record_node_task_bindings binding
 			ON (binding.tenant_id,binding.project_id,binding.task_id)=($1,$2,proposed.task_id)
 		JOIN records r ON `+planningtx.CurrentRecordTaskNodeScopeSQL+`
@@ -1372,15 +1416,17 @@ func validateRecordMilestoneTaskDates(ctx context.Context, access planAccess, du
 		WHERE item.schedule->>'nodeId'=binding.owner_node_id
 			AND (flow.snapshot #> '{nodeFlow,nodes}') @> jsonb_build_array(
 				jsonb_build_object('id',binding.owner_node_id,'milestone',true))
-			AND NULLIF(item.schedule #>> '{schedule,dueDate}', '')::date < proposed.due_date::date
-	)`, access.tenantID(), access.projectID, ids, dates).Scan(&overdue)
-	if err != nil {
-		return err
-	}
-	if overdue {
-		return recordMilestoneDateConflict()
-	}
-	return nil
+			AND NULLIF(item.schedule #>> '{schedule,dueDate}', '') IS NOT NULL
+		GROUP BY proposed.task_id`, access.tenantID(), access.projectID, ids)
+	_, err = scanRows(rows, err, func(row scanner) (struct{}, error) {
+		var id, limit string
+		if err := row.Scan(&id, &limit); err != nil {
+			return struct{}{}, err
+		}
+		limits[id] = limit
+		return struct{}{}, nil
+	})
+	return limits, err
 }
 
 func restrictedRecordPlanScheduleNodeIDs(flow *workitemmodel.RecordFlowSnapshot, rowIDs []string) []string {

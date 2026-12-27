@@ -26,6 +26,8 @@ type queuedImportRow struct {
 	rowIndex         int
 	rawCells         []string
 	current          *Record
+	parsed           parsedImportRow
+	prepared         importexportmodel.UpdateRecordResult
 	previewTargetID  string
 	previewDigest    string
 	previewValid     sql.NullBool
@@ -481,6 +483,9 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, store *jobs.Stor
 			if err != nil {
 				return err
 			}
+			if err := prepareImportUpdates(ctx, targets, configRevision, source, schema, columns, members, batch); err != nil {
+				return err
+			}
 		}
 		outcomes := make([]importRowOutcome, 0, len(batch))
 		var createdDelta, updatedDelta, unchangedDelta, failedDelta, skippedDelta int
@@ -530,7 +535,7 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, store *jobs.Stor
 				if isUpdate {
 					var changed bool
 					changed, outcome.ErrorColumn, rowErr = executeSingleUpdateImportRow(
-						ctx, targets, importID, configRevision, source, schema, columns, members, idCol.Target, item,
+						ctx, targets, importID, configRevision, idCol.Target, item,
 					)
 					outcome.ExecutionStatus = "unchanged"
 					if changed {
@@ -819,9 +824,7 @@ func importRowChanged() *Error {
 }
 
 func executeSingleUpdateImportRow(ctx context.Context, targets importexportmodel.UpdateBatch,
-	importID string, configRevision int64,
-	source recordImportSource, schema recordImportSchemaContext, columns []importexportbiz.RecordImportColumn, members recordImportMemberDirectory,
-	idCol string, item queuedImportRow,
+	importID string, configRevision int64, idCol string, item queuedImportRow,
 ) (bool, string, error) {
 	if item.current == nil {
 		return false, idCol, invisibleRecord()
@@ -829,15 +832,13 @@ func executeSingleUpdateImportRow(ctx context.Context, targets importexportmodel
 	if !item.previewValid.Valid || item.previewDigest == "" || item.current.ID != item.previewTargetID {
 		return false, idCol, importRowChanged()
 	}
-	schema.current = item.current
-	parsed := source.ParseRow(schema, columns, members, item.rowNumber, item.rawCells)
+	parsed := item.parsed
 	if len(parsed.errors) > 0 {
 		// A previously valid login or option may no longer resolve.
 		return false, parsed.errors[0].Column, importRowChanged()
 	}
-	parsed.updateInput.RecordID = item.current.ID
-	prepared, err := targets.PrepareUpdate(ctx, configRevision, parsed.updateInput)
-	if err != nil {
+	prepared := item.prepared
+	if err := prepared.Rejected; err != nil {
 		return false, mapUpdateErrorColumn(err, idCol), err
 	}
 	if prepared.Digest != item.previewDigest || prepared.RecordID != item.previewTargetID {

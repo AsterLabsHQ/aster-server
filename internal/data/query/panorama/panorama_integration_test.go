@@ -788,11 +788,11 @@ func TestPanoramaWorkloadTimelineSpaceNavigationSourceOptionsAndTwoWorldNonInter
 		tenantID, projVis, viewerTask, parentVis)
 	execSQL(t, ctx, db, `INSERT INTO record_assignees (tenant_id, project_id, record_id, member_id) VALUES ($1, $2, $3::uuid, $4)`,
 		tenantID, projVis, viewerTask, viewerID)
-	execSQL(t, ctx, db, `INSERT INTO member_work_times (tenant_id, member_id, daily_minutes, absences, revision)
-		VALUES ($1, $2, 360, '[{"startDate":"2026-06-02","endDate":"2026-06-03","minutes":0}]'::jsonb, 1)`,
+	execSQL(t, ctx, db, `INSERT INTO member_work_times (tenant_id, member_id, weekday_minutes, absences, revision)
+		VALUES ($1, $2, ARRAY[0,120,480,360,0,0,0], '[{"startDate":"2026-06-02","endDate":"2026-06-04","minutes":240}]'::jsonb, 1)`,
 		tenantID, workerID)
 
-	wantWorkerAvail := []int{0, 0, 360}
+	wantWorkerAvail := []int{120, 0, 240}
 	checkPersonalMembers := func(label string, days []panoramaquery.WorkloadTimelineDay, members []panoramaquery.WorkloadTimelineMember) {
 		t.Helper()
 		if len(days) != 3 || days[0].AvailableMinutes != 480 || days[1].AvailableMinutes != 0 || days[2].AvailableMinutes != 480 {
@@ -853,14 +853,40 @@ func TestPanoramaWorkloadTimelineSpaceNavigationSourceOptionsAndTwoWorldNonInter
 	if err != nil || firstPersonalPage.NextCursor == "" {
 		t.Fatalf("expected paginated timeline cursor: %+v, err=%v", firstPersonalPage, err)
 	}
-	execSQL(t, ctx, db, `INSERT INTO member_work_times (tenant_id, member_id, daily_minutes, absences, revision)
-		VALUES ($1, $2, 240, '[]'::jsonb, 1)`, tenantID, outsiderID)
+	execSQL(t, ctx, db, `INSERT INTO member_work_times (tenant_id, member_id, weekday_minutes, absences, revision)
+		VALUES ($1, $2, ARRAY[0,240,0,0,0,0,0], '[]'::jsonb, 1)`, tenantID, outsiderID)
 	pagedInput.Cursor = firstPersonalPage.NextCursor
 	if _, err := svc.QueryPanoramaWorkloadTimeline(ctx, viewer, viewPubID, pagedInput); err != nil {
 		t.Fatalf("outsider member_work_times change invalidated viewer cursor: %v", err)
 	}
-	execSQL(t, ctx, db, `UPDATE member_work_times SET daily_minutes = 300, revision = 2 WHERE tenant_id = $1 AND member_id = $2`,
+	execSQL(t, ctx, db, `UPDATE member_work_times SET weekday_minutes[4] = 0, revision = 2 WHERE tenant_id = $1 AND member_id = $2`,
 		tenantID, workerID)
 	_, err = svc.QueryPanoramaWorkloadTimeline(ctx, viewer, viewPubID, pagedInput)
 	requireErrStatusCode(t, err, http.StatusConflict, "stale_query_cursor")
+
+	// Empty weeks still apply leave. A change in capacity does not redistribute planned minutes.
+	execSQL(t, ctx, db, `INSERT INTO member_work_times (tenant_id, member_id, weekday_minutes, absences)
+		VALUES ($1, $2, ARRAY[0,0,0,0,0,0,0], '[{"startDate":"2026-06-02","endDate":"2026-06-03","minutes":60}]'::jsonb)`,
+		tenantID, viewerID)
+	pagedInput.Cursor, pagedInput.Limit = "", 10
+	after, err := svc.QueryPanoramaWorkloadTimeline(ctx, viewer, viewPubID, pagedInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAvailability := map[string][]int{viewerID: {60, 0, 480}, workerID: {120, 0, 0}}
+	for _, member := range after.Members {
+		want, ok := wantAvailability[member.MemberID]
+		if !ok || !slices.Equal(member.AvailableMinutes, want) {
+			t.Fatalf("unexpected member availability: %+v", member)
+		}
+		delete(wantAvailability, member.MemberID)
+		for _, original := range personalPanorama.Members {
+			if original.MemberID == member.MemberID && !slices.Equal(original.DailyMinutes, member.DailyMinutes) {
+				t.Fatalf("planned minutes changed with availability: %v to %v", original.DailyMinutes, member.DailyMinutes)
+			}
+		}
+	}
+	if len(wantAvailability) != 0 {
+		t.Fatalf("missing timeline members: %v", wantAvailability)
+	}
 }

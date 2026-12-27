@@ -32,7 +32,7 @@ function psql {
         if ($auditTargets.Count -eq $driftAt) { return '{}' }
         return ($audit | ConvertTo-Json -Depth 5 -Compress)
     }
-    if ($sql -match 'pg_get_functiondef') { return 'public_tables=232', 'public_functions=50' }
+    if ($sql -match 'pg_get_functiondef') { return 'public_tables=233', 'public_functions=50' }
 }
 
 function Invoke-CheckFixture([string]$ExpectedError = '', [int]$DriftAt = 0, [string]$Failure = '') {
@@ -91,7 +91,7 @@ try {
         [IO.File]::WriteAllText($file, $sql)
         $row = @{ name = $name; checksum = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
         [IO.File]::WriteAllText($file, ($sql -replace "`n", "`r`n"))
-        $audit = @{ schemaExists = $true; tables = @(1..232); routines = @(1..50); views = @(); ledger = @($row) }
+        $audit = @{ schemaExists = $true; tables = @(1..233); routines = @(1..50); views = @(); ledger = @($row) }
         Invoke-CheckFixture
         if ($entry -eq './cmd/server') {
             Invoke-CheckFixture 'aster_runtime already exists' -Failure 'existing role'

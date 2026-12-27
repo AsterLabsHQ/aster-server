@@ -132,14 +132,15 @@ type UpdateRecordResult struct {
 	RecordID string
 	Changed  bool
 	Digest   string
+	Rejected error
 }
 
 // UpdateBatch binds visible targets and their commands to one transaction.
 type UpdateBatch struct {
-	Records       map[string]Record
-	Codes         map[string]string
-	PrepareUpdate func(context.Context, int64, UpdateRecordInput) (UpdateRecordResult, error)
-	UpdateRecord  func(context.Context, int64, string, UpdateRecordInput) (UpdateRecordResult, error)
+	Records        map[string]Record
+	Codes          map[string]string
+	PrepareUpdates func(context.Context, int64, []UpdateRecordInput) ([]UpdateRecordResult, error)
+	UpdateRecord   func(context.Context, int64, string, UpdateRecordInput) (UpdateRecordResult, error)
 }
 
 type Member struct {

@@ -5,9 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"maps"
-	"slices"
-	"strconv"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
@@ -23,7 +20,6 @@ const (
 	rollupStatusCount    = "status_counts"
 	rollupChildrenHop    = "children"
 	rollupDescendantsHop = "descendants"
-	rollupReverse        = "reverse"
 	maxRollupHopRecords  = 10000
 
 	rollupCandidateColumns = `candidate.id, candidate.tenant_id, candidate.project_id, candidate.type_id,
@@ -51,9 +47,10 @@ type CalculatedRollup struct {
 	TraversalOverflow bool
 }
 
-type rollupPair struct {
-	originID  string
-	currentID string
+// RollupRequest groups the origins that need one configured calculation.
+type RollupRequest struct {
+	Definition configmodel.ProjectRollup `json:"definition"`
+	IDs        []string                  `json:"ids,omitempty"`
 }
 
 // LoadProjectFormulaFields loads field specs for all types in a project that contain at least one formula field.
@@ -116,319 +113,191 @@ func LoadProjectRollups(ctx context.Context, tx *sql.Tx, tenantID, projectID str
 	return validate.IndexBy(def.Rollups, func(rollup configmodel.ProjectRollup) string { return rollup.ID }), nil
 }
 
-// CalculateRecordRollups evaluates a configured rollup path for recordIDs under scope's visibility rules.
+// CalculateRecordRollups evaluates one rollup under scope's visibility rules.
 func CalculateRecordRollups(ctx context.Context, tx *sql.Tx, scope RollupScope, recordIDs []string, definition configmodel.ProjectRollup, strictMeasure bool) ([]CalculatedRollup, error) {
-	originQuery := `SELECT r.id FROM unnest($3::uuid[]) requested(id)
-		JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = ($1, $2, $4, requested.id)
-		WHERE (($7::boolean AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
-		OR (NOT $7::boolean AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.Active) + `))`
-	rows, err := tx.QueryContext(ctx, originQuery, scope.TenantID, scope.ProjectID, recordIDs, definition.SourceTypeID, scope.MemberID, scope.Admin, scope.Public)
+	results, err := CalculateRollups(ctx, tx, scope, []RollupRequest{{Definition: definition, IDs: recordIDs}}, strictMeasure)
 	if err != nil {
 		return nil, err
 	}
-	origins, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (string, error) {
-		var id string
-		err := row.Scan(&id)
-		return id, err
-	})
-	if err != nil || len(origins) == 0 {
-		return nil, err
-	}
-	overflow := make(map[string]bool, len(origins))
-	var traversal map[string]map[string]bool
-	var traversalOverflow map[string]bool
-	if scope.CaptureTraversal {
-		traversal = make(map[string]map[string]bool, len(origins))
-		traversalOverflow = make(map[string]bool)
-	}
-	pairs := make([]rollupPair, 0, len(origins))
-	for _, id := range origins {
-		pairs = append(pairs, rollupPair{originID: id, currentID: id})
-		if scope.CaptureTraversal {
-			traversal[id] = map[string]bool{id: true}
-		}
-	}
-	for _, hop := range definition.Path {
-		if len(pairs) == 0 {
-			break
-		}
-		nextPairs, err := runRollupHop(ctx, tx, scope, pairs, hop)
-		if err != nil {
-			return nil, err
-		}
-		counts := make(map[string]int, len(origins))
-		for _, pair := range nextPairs {
-			counts[pair.originID]++
-		}
-		filtered := nextPairs[:0]
-		for _, pair := range nextPairs {
-			if counts[pair.originID] > maxRollupHopRecords {
-				overflow[pair.originID] = true
-				continue
-			}
-			filtered = append(filtered, pair)
-			if scope.CaptureTraversal && !traversalOverflow[pair.originID] {
-				visited := traversal[pair.originID]
-				visited[pair.currentID] = true
-				if len(visited) > maxRollupHopRecords {
-					delete(traversal, pair.originID)
-					traversalOverflow[pair.originID] = true
-				}
-			}
-		}
-		pairs = filtered
-	}
-	activeOrigins := make([]string, 0, len(origins))
-	for _, id := range origins {
-		if !overflow[id] {
-			activeOrigins = append(activeOrigins, id)
-		}
-	}
-	aggByOrigin, err := aggregateRollupTerminals(ctx, tx, scope, activeOrigins, pairs, definition, strictMeasure)
-	if err != nil {
-		return nil, err
-	}
-	results := make([]CalculatedRollup, 0, len(origins))
-	for _, id := range origins {
-		if overflow[id] {
-			results = append(results, CalculatedRollup{ID: id, Overflow: true})
-			continue
-		}
-		result := aggByOrigin[id]
-		if scope.CaptureTraversal {
-			result.TraversalOverflow = traversalOverflow[id]
-			result.TraversedIDs = slices.Sorted(maps.Keys(traversal[id]))
-		}
-		results = append(results, result)
-	}
-	return results, nil
+	return results[0], nil
 }
 
-func runRollupHop(ctx context.Context, tx *sql.Tx, scope RollupScope, pairs []rollupPair, hop configmodel.ProjectRollupHop) ([]rollupPair, error) {
-	originIDs := make([]string, len(pairs))
-	currentIDs := make([]string, len(pairs))
-	for i, pair := range pairs {
-		originIDs[i] = pair.originID
-		currentIDs[i] = pair.currentID
+// CalculateRollups evaluates all requested paths in one statement. Each visible
+// origin has an independent frontier and overflow budget, even when several
+// calculations follow the same path. Intermediate records stay in PostgreSQL.
+func CalculateRollups(ctx context.Context, tx *sql.Tx, scope RollupScope, requests []RollupRequest, strictMeasure bool) ([][]CalculatedRollup, error) {
+	results := make([][]CalculatedRollup, len(requests))
+	if len(requests) == 0 {
+		return results, nil
 	}
-	limit := maxRollupHopRecords + 1
-	var rows *sql.Rows
-	var err error
-	switch hop.Kind {
-	case rollupChildrenHop:
-		query := `WITH inputs AS (
-			SELECT origin_id, current_id FROM unnest($3::uuid[], $4::uuid[]) AS t(origin_id, current_id)
-		)
-		SELECT origin.origin_id, reached.id
-		FROM (SELECT DISTINCT origin_id FROM inputs) origin
-		CROSS JOIN LATERAL (
-			SELECT r.id FROM (
-				SELECT DISTINCT edge.id
-				FROM inputs previous
-				JOIN tasks edge ON (edge.tenant_id, edge.project_id, edge.owner_id) = ($1, $2, previous.current_id)
-				WHERE previous.origin_id = origin.origin_id
-			) reachable
-			JOIN LATERAL (
-				SELECT ` + rollupCandidateColumns + `
-				FROM records candidate
-				WHERE (candidate.tenant_id, candidate.project_id, candidate.type_id, candidate.id) = ($1, $2, $5, reachable.id)
-				LIMIT 1
-			) r ON true
-			WHERE (($9::boolean AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
-			OR (NOT $9::boolean AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Param(7), authzsql.Active) + `))
-			LIMIT $8
-		) reached`
-		rows, err = tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, originIDs, currentIDs, hop.TypeID, scope.MemberID, scope.Admin, limit, scope.Public)
-	case rollupDescendantsHop:
-		query := `WITH inputs AS (
-			SELECT origin_id, current_id FROM unnest($3::uuid[], $4::uuid[]) AS t(origin_id, current_id)
-		)
-		SELECT origin.origin_id, reached.id
-		FROM (SELECT DISTINCT origin_id FROM inputs) origin
-		CROSS JOIN LATERAL (
-			WITH RECURSIVE walk(frontier, seen, depth) AS (
-				SELECT ARRAY(SELECT current_id FROM inputs WHERE origin_id = origin.origin_id), ARRAY[]::uuid[], 0
-				UNION ALL
-				SELECT next.ids, walk.seen || next.ids, walk.depth + 1
-				FROM walk CROSS JOIN LATERAL (
-					SELECT ARRAY(
-						SELECT r.id FROM record_links edge
-						JOIN LATERAL (
-							SELECT ` + rollupCandidateColumns + ` FROM records candidate
-							WHERE (candidate.tenant_id, candidate.project_id) = ($1, $2)
-								AND candidate.id >= edge.target_id
-							ORDER BY candidate.id
-							LIMIT 1
-						) r ON (r.id, r.type_id) = (edge.target_id, edge.target_type_id)
-						LEFT JOIN unnest(walk.seen) visited(id) ON visited.id = r.id
-						WHERE (edge.tenant_id, edge.project_id) = ($1, $2)
-							AND edge.hierarchy AND edge.source_id = ANY(walk.frontier)
-							AND edge.relation_id COLLATE "C" = ANY($5::text[])
-							AND visited.id IS NULL AND (($9::boolean AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
-			OR (NOT $9::boolean AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Param(7), authzsql.Active) + `))
-						LIMIT ($8::integer - cardinality(walk.seen))
-					) AS ids OFFSET 0
-				) next
-				WHERE walk.depth < 10 AND cardinality(walk.seen) < $8 AND cardinality(next.ids) > 0
-			)
-			SELECT unnest(deepest.seen) AS id FROM (SELECT seen FROM walk ORDER BY depth DESC LIMIT 1) deepest
-		) reached`
-		rows, err = tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, originIDs, currentIDs, hop.RelationIDs, scope.MemberID, scope.Admin, limit, scope.Public)
-	default:
-		if hop.Direction == rollupReverse {
-			query := `WITH inputs AS (
-				SELECT origin_id, current_id FROM unnest($3::uuid[], $4::uuid[]) AS t(origin_id, current_id)
-			)
-			SELECT origin.origin_id, reached.id
-			FROM (SELECT DISTINCT origin_id FROM inputs) origin
-			CROSS JOIN LATERAL (
-				SELECT r.id FROM (
-					SELECT DISTINCT edge.source_id AS id, edge.source_type_id AS type_id
-					FROM inputs previous
-					JOIN record_links edge ON (edge.tenant_id, edge.project_id, edge.relation_id, edge.target_id) = ($1, $2, $5, previous.current_id)
-					WHERE previous.origin_id = origin.origin_id
-				) reachable
-				JOIN LATERAL (
-					SELECT ` + rollupCandidateColumns + `
-					FROM records candidate
-					WHERE (candidate.tenant_id, candidate.project_id, candidate.type_id, candidate.id) = ($1, $2, reachable.type_id, reachable.id)
-					LIMIT 1
-				) r ON true
-				WHERE (($9::boolean AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
-			OR (NOT $9::boolean AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Param(7), authzsql.Active) + `))
-				LIMIT $8
-			) reached`
-			rows, err = tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, originIDs, currentIDs, hop.RelationID, scope.MemberID, scope.Admin, limit, scope.Public)
-		} else {
-			query := `WITH inputs AS (
-				SELECT origin_id, current_id FROM unnest($3::uuid[], $4::uuid[]) AS t(origin_id, current_id)
-			)
-			SELECT origin.origin_id, reached.id
-			FROM (SELECT DISTINCT origin_id FROM inputs) origin
-			CROSS JOIN LATERAL (
-				SELECT r.id FROM (
-					SELECT DISTINCT edge.target_id AS id, edge.target_type_id AS type_id
-					FROM inputs previous
-					JOIN record_links edge ON (edge.tenant_id, edge.project_id, edge.relation_id, edge.source_id) = ($1, $2, $5, previous.current_id)
-					WHERE previous.origin_id = origin.origin_id
-				) reachable
-				JOIN LATERAL (
-					SELECT ` + rollupCandidateColumns + `
-					FROM records candidate
-					WHERE (candidate.tenant_id, candidate.project_id, candidate.type_id, candidate.id) = ($1, $2, reachable.type_id, reachable.id)
-					LIMIT 1
-				) r ON true
-				WHERE (($9::boolean AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
-			OR (NOT $9::boolean AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Param(7), authzsql.Active) + `))
-				LIMIT $8
-			) reached`
-			rows, err = tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, originIDs, currentIDs, hop.RelationID, scope.MemberID, scope.Admin, limit, scope.Public)
+	for _, request := range requests {
+		switch request.Definition.Operation {
+		case rollupCount, rollupSum, rollupStatusCount:
+		default:
+			return nil, errors.New("unsupported record rollup operation")
 		}
 	}
+	raw, err := json.Marshal(requests)
 	if err != nil {
 		return nil, err
 	}
-	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (rollupPair, error) {
-		var pair rollupPair
-		err := row.Scan(&pair.originID, &pair.currentID)
-		return pair, err
-	})
-}
-
-func aggregateRollupTerminals(ctx context.Context, tx *sql.Tx, scope RollupScope, origins []string, pairs []rollupPair, definition configmodel.ProjectRollup, strictMeasure bool) (map[string]CalculatedRollup, error) {
-	results := make(map[string]CalculatedRollup, len(origins))
-	if len(origins) == 0 {
-		return results, nil
-	}
-	pairOrigins := make([]string, len(pairs))
-	pairTargets := make([]string, len(pairs))
-	for i, pair := range pairs {
-		pairOrigins[i] = pair.originID
-		pairTargets[i] = pair.currentID
-	}
-	var rows *sql.Rows
-	var err error
-	switch definition.Operation {
-	case rollupCount:
-		for _, id := range origins {
-			results[id] = CalculatedRollup{ID: id, Value: json.RawMessage("0")}
-		}
-		counts := make(map[string]int64, len(origins))
-		for _, pair := range pairs {
-			counts[pair.originID]++
-		}
-		for id, count := range counts {
-			results[id] = CalculatedRollup{ID: id, Value: json.RawMessage(strconv.FormatInt(count, 10))}
-		}
-		return results, nil
-	case rollupSum:
-		query := `WITH terminal AS (
-			SELECT origin_id, target_id FROM unnest($4::uuid[], $5::uuid[]) AS t(origin_id, target_id)
+	visible := `(($6::boolean AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
+		OR (NOT $6::boolean AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.Active) + `))`
+	query := `SELECT request.idx, r.id, terminal.overflow, measure_sum.withheld,
+		CASE spec.op
+			WHEN 'count' THEN cardinality(terminal.ids)::text
+			WHEN 'sum' THEN measure_sum.value
+			WHEN 'status_counts' THEN categories.value
+		END, terminal.visited
+	FROM jsonb_array_elements($3::jsonb) WITH ORDINALITY request(item,idx)
+	CROSS JOIN LATERAL (SELECT request.item#>'{definition,path}' AS path,
+		request.item#>>'{definition,operation}' AS op,request.item#>>'{definition,fieldId}' AS field_id) spec
+	CROSS JOIN LATERAL jsonb_array_elements_text(request.item->'ids') WITH ORDINALITY wanted(id,pos)
+	JOIN records r ON (r.tenant_id,r.project_id,r.type_id,r.id)=($1,$2,request.item#>>'{definition,sourceTypeId}',wanted.id::uuid)
+	CROSS JOIN LATERAL (
+		WITH RECURSIVE path_step(depth,ids) AS (
+			SELECT 0, ARRAY[r.id]
+			UNION ALL
+			SELECT path_step.depth+1, reached.ids
+			FROM path_step
+			CROSS JOIN LATERAL (SELECT spec.path->path_step.depth AS hop, path_step.ids AS frontier) current_step
+			CROSS JOIN LATERAL (` + rollupDescendants + visible + rollupNeighbours + visible + rollupHopEnd + `) reached
+			WHERE current_step.hop IS NOT NULL AND cardinality(path_step.ids) BETWEEN 1 AND $7::integer
 		)
-		SELECT origin.id,
-			CASE WHEN $9::boolean THEN COALESCE(bool_or(NOT grant_check.readable), false) ELSE false END AS withheld,
-			CASE WHEN NOT (CASE WHEN $9::boolean THEN COALESCE(bool_or(NOT grant_check.readable), false) ELSE false END) THEN
-				to_jsonb(sum(CASE WHEN grant_check.readable AND jsonb_typeof(r.attributes->$6::text) = 'number'
-					THEN (r.attributes->>$6::text)::numeric END))::text
-			END AS value
-		FROM unnest($3::uuid[]) AS origin(id)
-		LEFT JOIN terminal ON terminal.origin_id = origin.id
-		LEFT JOIN records r ON (r.tenant_id, r.project_id, r.id) = ($1, $2, terminal.target_id)
-		LEFT JOIN field_defs measure ON (measure.tenant_id, measure.project_id, measure.type_id, measure.id)
-			= (r.tenant_id, r.project_id, r.type_id, $6::text) AND measure.kind = 'number'
-		LEFT JOIN LATERAL (
-			SELECT (measure.id IS NOT NULL AND (($10::boolean AND project_public_field_allows(measure.read_role_ids, measure.read_group_ids))
-				OR (NOT $10::boolean AND ` + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("measure"), authzsql.Param(7), authzsql.Param(8)) + `))) AS readable
-		) grant_check ON r.id IS NOT NULL
-		GROUP BY origin.id`
-		rows, err = tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, origins, pairOrigins, pairTargets, definition.FieldID, scope.MemberID, scope.Admin, strictMeasure, scope.Public)
-	case rollupStatusCount:
-		query := `WITH terminal AS (
-			SELECT origin_id, target_id FROM unnest($4::uuid[], $5::uuid[]) AS t(origin_id, target_id)
-		)
-		SELECT origin.id, false AS withheld,
-			jsonb_build_object(
-				'todo', count(*) FILTER (WHERE pinned_status.category = 'todo'),
-				'inProgress', count(*) FILTER (WHERE pinned_status.category = 'in_progress'),
-				'done', count(*) FILTER (WHERE pinned_status.category = 'done')
-			)::text AS value
-		FROM unnest($3::uuid[]) AS origin(id)
-		LEFT JOIN terminal ON terminal.origin_id = origin.id
-		LEFT JOIN records r ON (r.tenant_id, r.project_id, r.id) = ($1, $2, terminal.target_id)
-		LEFT JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
-			= (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)
-		LEFT JOIN LATERAL (
-			SELECT candidates.definition->>'category' AS category
-			FROM jsonb_array_elements(flow.snapshot->'statuses') AS candidates(definition)
-			WHERE candidates.definition->>'id' = r.status LIMIT 1
-		) pinned_status ON flow.tenant_id IS NOT NULL
-		GROUP BY origin.id`
-		rows, err = tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, origins, pairOrigins, pairTargets)
-	default:
-		return nil, errors.New("unsupported record rollup operation")
-	}
+		SELECT last_step.ids,cardinality(last_step.ids)>$7 AS overflow,
+			CASE WHEN $9::boolean AND cardinality(last_step.ids)<=$7 THEN (
+				SELECT jsonb_agg(visited.id ORDER BY visited.id)
+				FROM (SELECT DISTINCT unnest(ids) AS id FROM path_step LIMIT ($7+1)) visited
+			) END AS visited
+		FROM path_step last_step ORDER BY last_step.depth DESC LIMIT 1
+	) terminal ` + rollupMeasure + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("measure"), authzsql.Param(4), authzsql.Param(5)) + rollupCategories + `
+	WHERE ` + visible + ` ORDER BY request.idx,wanted.pos`
+	rows, err := tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, string(raw), scope.MemberID, scope.Admin, scope.Public,
+		maxRollupHopRecords, strictMeasure, scope.CaptureTraversal)
 	if err != nil {
 		return nil, err
 	}
-	scanned, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (CalculatedRollup, error) {
-		var item CalculatedRollup
+	_, err = platformdb.ScanRows(rows, func(row platformdb.RowScanner) (struct{}, error) {
+		var idx int
 		var value sql.NullString
-		if err := row.Scan(&item.ID, &item.Withheld, &value); err != nil {
-			return CalculatedRollup{}, err
+		var withheld sql.NullBool
+		var item CalculatedRollup
+		var visited []byte
+		if err := row.Scan(&idx, &item.ID, &item.Overflow, &withheld, &value, &visited); err != nil {
+			return struct{}{}, err
 		}
-		if !item.Withheld {
+		item.Withheld = withheld.Bool
+		if !item.Overflow && !item.Withheld {
 			item.Value = json.RawMessage("null")
 			if value.Valid {
 				item.Value = json.RawMessage(value.String)
 			}
 		}
-		return item, nil
+		if visited != nil {
+			if err := json.Unmarshal(visited, &item.TraversedIDs); err != nil {
+				return struct{}{}, err
+			}
+			if len(item.TraversedIDs) > maxRollupHopRecords {
+				item.TraversedIDs = nil
+				item.TraversalOverflow = true
+			}
+		}
+		results[idx-1] = append(results[idx-1], item)
+		return struct{}{}, nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	for _, item := range scanned {
-		results[item.ID] = item
-	}
-	return results, nil
+	return results, err
 }
+
+// Follow only visible records at every step. Keep one excess identifier to
+// distinguish an overflowing path from an exact match at the limit.
+// One hop of a rollup path. The visibility condition of the actor follows
+// rollupDescendants and rollupNeighbours.
+const (
+	rollupDescendants = `SELECT CASE WHEN current_step.hop->>'kind'='descendants' THEN ARRAY(
+		WITH RECURSIVE walk(frontier,seen,depth) AS (
+			SELECT current_step.frontier,ARRAY[]::uuid[],0
+			UNION ALL
+			SELECT next.ids,walk.seen||next.ids,walk.depth+1
+			FROM walk CROSS JOIN LATERAL (
+				SELECT ARRAY(
+					SELECT r.id FROM record_links edge
+					JOIN LATERAL (
+						SELECT ` + rollupCandidateColumns + ` FROM records candidate
+						WHERE (candidate.tenant_id,candidate.project_id)=($1,$2) AND candidate.id>=edge.target_id
+						ORDER BY candidate.id LIMIT 1
+					) r ON (r.id,r.type_id)=(edge.target_id,edge.target_type_id)
+					LEFT JOIN unnest(walk.seen) visited(id) ON visited.id=r.id
+					WHERE (edge.tenant_id,edge.project_id)=($1,$2) AND edge.hierarchy
+						AND edge.source_id=ANY(walk.frontier)
+						AND (current_step.hop->'relationIds') ? edge.relation_id
+						AND visited.id IS NULL AND `
+	rollupNeighbours = `
+					LIMIT ($7+1-cardinality(walk.seen))
+				) AS ids OFFSET 0
+			) next
+			WHERE walk.depth<10 AND cardinality(walk.seen)<=$7 AND cardinality(next.ids)>0
+		)
+		SELECT unnest(deepest.seen) FROM (SELECT seen FROM walk ORDER BY depth DESC LIMIT 1) deepest
+	) ELSE ARRAY(
+		SELECT r.id FROM (
+			SELECT edge.id, current_step.hop->>'typeId' AS type_id
+			FROM tasks edge
+			WHERE current_step.hop->>'kind'='children'
+				AND (edge.tenant_id,edge.project_id)=($1,$2) AND edge.owner_id=ANY(current_step.frontier)
+			UNION
+			SELECT edge.source_id,edge.source_type_id FROM record_links edge
+			WHERE current_step.hop->>'direction'='reverse'
+				AND (edge.tenant_id,edge.project_id,edge.relation_id)=($1,$2,current_step.hop->>'relationId')
+				AND edge.target_id=ANY(current_step.frontier)
+			UNION
+			SELECT edge.target_id,edge.target_type_id FROM record_links edge
+			WHERE current_step.hop->>'direction' IS DISTINCT FROM 'reverse'
+				AND (edge.tenant_id,edge.project_id,edge.relation_id)=($1,$2,current_step.hop->>'relationId')
+				AND edge.source_id=ANY(current_step.frontier)
+		) reachable
+		JOIN LATERAL (
+			SELECT ` + rollupCandidateColumns + ` FROM records candidate
+			WHERE (candidate.tenant_id,candidate.project_id,candidate.type_id,candidate.id)=($1,$2,reachable.type_id,reachable.id)
+			LIMIT 1
+		) r ON true
+		WHERE `
+	rollupHopEnd = ` LIMIT ($7+1)
+	) END AS ids OFFSET 0`
+)
+
+// The result of the terminal records. The field condition of the actor follows
+// rollupMeasure.
+const (
+	rollupMeasure = `LEFT JOIN LATERAL (
+		SELECT $8::boolean AND COALESCE(bool_or(NOT grant_check.readable),false) AS withheld,
+			to_jsonb(sum(CASE WHEN grant_check.readable AND jsonb_typeof(r.attributes->spec.field_id)='number'
+				THEN (r.attributes->>spec.field_id)::numeric END))::text AS value
+		FROM unnest(terminal.ids) target(id)
+		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,target.id)
+		LEFT JOIN field_defs measure ON (measure.tenant_id,measure.project_id,measure.type_id,measure.id)
+			=(r.tenant_id,r.project_id,r.type_id,spec.field_id) AND measure.kind='number'
+		CROSS JOIN LATERAL (
+			SELECT (measure.id IS NOT NULL AND (($6::boolean AND project_public_field_allows(measure.read_role_ids,measure.read_group_ids))
+				OR (NOT $6::boolean AND `
+	rollupCategories = `))) AS readable
+		) grant_check
+		WHERE spec.op='sum' AND NOT terminal.overflow
+	) measure_sum ON true
+	LEFT JOIN LATERAL (
+		SELECT jsonb_build_object(
+			'todo', count(*) FILTER (WHERE pinned_status.category='todo'),
+			'inProgress', count(*) FILTER (WHERE pinned_status.category='in_progress'),
+			'done', count(*) FILTER (WHERE pinned_status.category='done')
+		)::text AS value
+		FROM unnest(terminal.ids) target(id)
+		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,target.id)
+		JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
+			=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
+		JOIN LATERAL (
+			SELECT candidates.definition->>'category' AS category
+			FROM jsonb_array_elements(flow.snapshot->'statuses') candidates(definition)
+			WHERE candidates.definition->>'id'=r.status LIMIT 1
+		) pinned_status ON true
+		WHERE spec.op='status_counts' AND NOT terminal.overflow
+	) categories ON true`
+)

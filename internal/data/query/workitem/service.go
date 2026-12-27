@@ -14,17 +14,19 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
 // Service provides read-only single-project work-item queries, cross-project
 // work-item queries, and CSV/XLSX record exports.
 type Service struct {
-	tx *platformdb.TxManager
+	tx    *platformdb.TxManager
+	cards workitemtx.CardReader
 }
 
 // NewService constructs a read-only work-item query service backed by tx.
-func NewService(tx *platformdb.TxManager) *Service {
-	return &Service{tx: tx}
+func NewService(tx *platformdb.TxManager, cards workitemtx.CardReader) *Service {
+	return &Service{tx: tx, cards: cards}
 }
 
 const tenantMemberActiveSQL = authzsql.TenantMemberActiveSQL
@@ -36,14 +38,9 @@ type readAccess struct {
 	admin         bool
 	projectEditor bool
 	canEdit       bool
-	groupAccess   *groupAccessCache
+	groupAccess   *authzread.ProjectGroups
 	formulaAccess *formulaAccessCache
 	fieldCache    *authzread.FieldPolicyCache
-}
-
-type groupAccessCache struct {
-	loaded bool
-	ids    []string
 }
 
 type formulaAccessCache struct {
@@ -62,7 +59,7 @@ func newReadAccess(tx *sql.Tx, caller workitemquery.Caller, projectID string) re
 		tx:            tx,
 		caller:        caller,
 		projectID:     projectID,
-		groupAccess:   &groupAccessCache{},
+		groupAccess:   new(authzread.ProjectGroups),
 		formulaAccess: &formulaAccessCache{},
 		fieldCache:    authzread.NewFieldPolicyCache(),
 	}
@@ -174,18 +171,7 @@ func liveApplicationScopes(ctx context.Context, tx *sql.Tx, caller workitemquery
 }
 
 func (access readAccess) matchesGroups(ctx context.Context, groups []string) (bool, error) {
-	if len(groups) == 0 || access.memberID() == "" {
-		return false, nil
-	}
-	if !access.groupAccess.loaded {
-		ids, err := authzread.ActivePermissionGroupIDs(ctx, access.tx, access.caller.Subject, access.projectID, "")
-		if err != nil {
-			return false, err
-		}
-		access.groupAccess.ids = ids
-		access.groupAccess.loaded = true
-	}
-	return slices.ContainsFunc(groups, func(id string) bool { return slices.Contains(access.groupAccess.ids, id) }), nil
+	return access.groupAccess.Matches(ctx, access.tx, access.caller.Subject, access.projectID, groups)
 }
 
 func (access readAccess) canReadTypeGroups(ctx context.Context, groups []string) (bool, error) {

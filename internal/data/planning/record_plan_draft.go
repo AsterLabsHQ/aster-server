@@ -31,7 +31,7 @@ type recordPlanDraftAccess struct {
 func (s *Service) RecordPlanDraft(ctx context.Context, actor planningbiz.Actor, projectID, recordID string) (planningbiz.RecordPlanDraft, error) {
 	ctx = planningtx.WithWriter(ctx, s.Writer())
 	var result planningbiz.RecordPlanDraft
-	err := s.readRecordPlanDraft(ctx, actor, projectID, recordID, func(draft recordPlanDraftAccess) error {
+	err := s.readRecordPlanDraft(ctx, actor, projectID, recordID, !actor.IsApplication(), func(draft recordPlanDraftAccess) error {
 		if !draft.canEdit {
 			var err error
 			result, err = draft.response(nil, nil)
@@ -120,7 +120,7 @@ func (s *Service) PreviewRecordPlanDraft(ctx context.Context, actor planningbiz.
 		return planningbiz.RecordPlanDraftPreview{}, planningbiz.InvalidRecordPlanDraft()
 	}
 	var result planningbiz.RecordPlanDraftPreview
-	err := s.readRecordPlanDraft(ctx, actor, projectID, recordID, func(draft recordPlanDraftAccess) error {
+	err := s.readRecordPlanDraft(ctx, actor, projectID, recordID, false, func(draft recordPlanDraftAccess) error {
 		if err := draft.requireDraftAdminCommand("record_plan_draft.preview", recordPlanDraftEditForbidden()); err != nil {
 			return err
 		}

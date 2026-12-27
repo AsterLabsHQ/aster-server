@@ -33,7 +33,8 @@ func newBatchUpdateFixture(t *testing.T) batchUpdateFixture {
 	actor := configmodel.Actor{Subject: owner}
 	space, err := world.Definition.CreateSpace(ctx, actor, "批量更新对照")
 	mustWI(t, err)
-	fields := []configmodel.ProjectFieldBinding{{FieldID: "notes"}, {FieldID: "launch"}, {FieldID: "body"}}
+	fields := []configmodel.ProjectFieldBinding{{FieldID: "notes"}, {FieldID: "launch"}, {FieldID: "body"}, {FieldID: "labels"}, {FieldID: "reviewers"}, {FieldID: "channels"}}
+	one := 1
 	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, actor,
 		configmodel.CreateProjectInput{Name: "批量更新对照", SpaceID: space.ID}, configmodel.ProjectDefinition{
 			Revision: 1,
@@ -41,10 +42,24 @@ func newBatchUpdateFixture(t *testing.T) batchUpdateFixture {
 				{ID: "notes", Key: "notes", Name: "备注", Kind: "text"},
 				{ID: "launch", Key: "launch", Name: "上线日期", Kind: "date"},
 				{ID: "body", Key: "body", Name: "说明", Kind: "rich_text"},
+				{ID: "labels", Key: "labels", Name: "标签", Kind: "tags"},
+				{ID: "reviewers", Key: "reviewers", Name: "评审员", Kind: "multi_member"},
+				{ID: "channels", Key: "channels", Name: "渠道", Kind: "multi_select", Options: []configmodel.Option{{ID: "web", Label: "网页"}, {ID: "mobile", Label: "移动端"}}},
 			},
 			Types: []configmodel.ProjectWorkItemType{
 				{ID: "story", Key: "story", Name: "需求", FieldBindings: fields},
 				{ID: "bug", Key: "bug", Name: "缺陷", FieldBindings: fields},
+				{ID: "iteration", Key: "iteration", Name: "迭代", WorkflowIDs: []string{"iter-flow"}, DefaultWorkflowID: "iter-flow",
+					Sprint: &configmodel.SprintSettings{ItemRelationIDs: []string{"stories", "issues"}}},
+			},
+			Workflows: []configmodel.ProjectWorkflow{{
+				ID: "iter-flow", Key: "iter-flow", Name: "迭代流程", InitialStatusID: "planned",
+				Statuses:    []configmodel.WorkflowStatus{{ID: "planned", Name: "计划", Category: "todo"}, {ID: "active", Name: "执行", Category: "in_progress"}, {ID: "done", Name: "结束", Category: "done"}},
+				Transitions: []configmodel.ProjectWorkflowTransition{{From: "planned", To: "active"}, {From: "active", To: "done"}},
+			}},
+			Relations: []configmodel.Relation{
+				{ID: "stories", Name: "迭代需求", ReverseName: "所属迭代", SourceTypeID: "iteration", TargetTypeID: "story", TargetMax: &one},
+				{ID: "issues", Name: "缺陷迭代", ReverseName: "迭代缺陷", SourceTypeID: "bug", TargetTypeID: "iteration", SourceMax: &one, TargetMax: &one},
 			},
 		})
 	mustWI(t, err)
@@ -105,11 +120,11 @@ func TestRecordBatchUpdateMatchesSingleUpdatesOnPostgres(t *testing.T) {
 	f := newBatchUpdateFixture(t)
 	title := "更新后的标题"
 	rows := []workitemmodel.RecordBatchUpdateItem{
-		{Title: &title, AssigneeIDs: []string{"zhou"}, Schedule: &workitemmodel.Schedule{DueDate: "2030-02-01"},
-			Values: map[string]json.RawMessage{"notes": json.RawMessage(`"新值"`), "launch": json.RawMessage(`"2030-01-31"`)}},
-		{Values: map[string]json.RawMessage{"notes": json.RawMessage(`null`), "body": json.RawMessage(`"**新内容**"`), "launch": json.RawMessage(`null`)}},
+		{Title: &title, AssigneeIDs: &workitemmodel.RecordBatchAssigneeChange{Set: []string{"zhou"}}, Schedule: &workitemmodel.Schedule{DueDate: "2030-02-01"},
+			Values: map[string]workitemmodel.RecordBatchFieldChange{"notes": {Set: json.RawMessage(`"新值"`)}, "launch": {Set: json.RawMessage(`"2030-01-31"`)}}},
+		{Values: map[string]workitemmodel.RecordBatchFieldChange{"notes": {Set: json.RawMessage(`null`)}, "body": {Set: json.RawMessage(`"**新内容**"`)}, "launch": {Set: json.RawMessage(`null`)}}},
 		{Title: &title},
-		{Values: map[string]json.RawMessage{"notes": json.RawMessage(`"原值"`)}},
+		{Values: map[string]workitemmodel.RecordBatchFieldChange{"notes": {Set: json.RawMessage(`"原值"`)}}},
 	}
 	singles := make(map[string]workitemmodel.WorkItemBatchItem)
 	for i, kind := range []string{"story", "bug", "story", "bug"} {
@@ -121,9 +136,20 @@ func TestRecordBatchUpdateMatchesSingleUpdatesOnPostgres(t *testing.T) {
 	var batchIDs, singleIDs []string
 	for _, row := range rows {
 		item := singles[row.ID]
+		var values map[string]json.RawMessage
+		if row.Values != nil {
+			values = make(map[string]json.RawMessage)
+			for id, change := range row.Values {
+				values[id] = change.Set
+			}
+		}
+		var assigned []string
+		if row.AssigneeIDs != nil {
+			assigned = row.AssigneeIDs.Set
+		}
 		_, err := f.WorkItems.UpdateWorkItem(ctx, f.actor, f.project, item.ID, workitemmodel.UpdateWorkItemInput{
-			Revision: item.Revision, ExpectedConfigRevision: &f.revision, Title: row.Title, Values: row.Values,
-			AssigneeIDs: row.AssigneeIDs, Schedule: row.Schedule,
+			Revision: item.Revision, ExpectedConfigRevision: &f.revision, Title: row.Title, Values: values,
+			AssigneeIDs: assigned, Schedule: row.Schedule,
 		})
 		mustWI(t, err)
 		batchIDs, singleIDs = append(batchIDs, row.ID), append(singleIDs, item.ID)
@@ -167,5 +193,59 @@ func TestRecordBatchUpdateMatchesSingleUpdatesOnPostgres(t *testing.T) {
 	}
 	if got, want := f.snapshot(t, batchIDs), f.snapshot(t, singleIDs); got != want {
 		t.Fatalf("batch = %s\nsingles = %s", got, want)
+	}
+}
+
+func TestBatchPreviewReadsMixedTypesTogetherOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	f := newBatchUpdateFixture(t)
+	subject, err := authz.NewMemberSubject(schema.DemoTenantID, "zhou")
+	mustWI(t, err)
+	editor := workitemmodel.Actor{Subject: subject}
+	var rows []workitemmodel.RecordBatchUpdateItem
+	for _, kind := range []string{"story", "bug", "bug", "story", "story", "bug"} {
+		item := f.create(t, kind)
+		current, err := f.WorkItems.Record(ctx, editor, f.project, item.ID)
+		mustWI(t, err)
+		rows = append(rows, workitemmodel.RecordBatchUpdateItem{
+			ID: item.ID, Revision: current.WorkItemRevision,
+			Values: map[string]workitemmodel.RecordBatchFieldChange{
+				"reviewers": {Add: []string{"zhou"}},
+				"notes":     {Set: json.RawMessage(`"修订"`)},
+			},
+		})
+	}
+	preview := func(n int, allowed bool) int {
+		t.Helper()
+		queries, err := f.trace.Capture(func() error {
+			result, err := f.WorkItems.PreviewRecordBatchUpdate(ctx, editor, f.project,
+				workitemmodel.RecordBatchUpdateInput{ExpectedConfigRevision: f.revision, Items: rows[:n]})
+			if err == nil && (result.CanApply != allowed || len(result.Items) != n) {
+				t.Fatalf("unexpected preview for %d rows: %+v", n, result)
+			}
+			return err
+		})
+		mustWI(t, err)
+		actions := 0
+		for _, query := range queries {
+			if strings.Contains(query.SQL, "SELECT r.id, kind.action_policy") {
+				actions++
+			}
+		}
+		if actions != 1 {
+			t.Fatalf("read action policies %d times for %d rows", actions, n)
+		}
+		return len(queries)
+	}
+	if one, many := preview(1, true), preview(len(rows), true); one != many {
+		t.Fatalf("preview grew from %d statements to %d", one, many)
+	}
+	rows[1].Values["reviewers"] = workitemmodel.RecordBatchFieldChange{Add: []string{"missing"}}
+	preview(len(rows), false)
+	for i := range rows {
+		rows[i].Values = map[string]workitemmodel.RecordBatchFieldChange{"missing-field": {Set: json.RawMessage("null")}}
+	}
+	if one, many := preview(1, false), preview(len(rows), false); one != many {
+		t.Fatalf("missing policy lookups grew from %d statements to %d", one, many)
 	}
 }

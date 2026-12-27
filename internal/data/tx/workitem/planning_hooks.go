@@ -46,9 +46,6 @@ type PlanDeliverableAndScheduleHooks struct {
 	ValidateAutomationDeliverables               func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, source workitemmodel.DeliverableSource) error
 	RequirePlanDeliverablesCompleted             func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitemmodel.Record, nodeID string, taskDeliverables *configmodel.ProjectPlanDeliverables) error
 	CheckTaskPlanDeliverablesCompleted           func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before workitemmodel.Record, collectCause bool) (workitemmodel.AutomationCause, error)
-	RequireDeliverableFieldPublication           func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, configRevision int64, before workitemmodel.Record, changedIDs []string) error
-	RequireRecordSchedulePublication             func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, before workitemmodel.Record) error
-	ValidateRecordMilestoneTaskDue               func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, before workitemmodel.Record, due string) error
 	CheckRecordTransitionPredecessors            func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, before workitemmodel.Record, targetStatus string, collectCause bool) (workitemmodel.AutomationCause, error)
 	RecoverTrimmedReviewElement                  func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, deliverableID string) error
 	WakePlanNodeStartsForCompletedTask           func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, before, after workitemmodel.Record, collectCause, internal bool) error
@@ -71,11 +68,29 @@ type PlanDeliverableAndScheduleHooks struct {
 	ApplyCrossSpaceNodeSchedule                  func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, record workitemmodel.Record, nodeID string, expectedPlanRevision int64, schedule *workitemmodel.Schedule, audit CrossSpaceEventAudit) error
 }
 
-// PlanningHooks groups ONLY the 5 narrow cross-domain write hooks pointing to
-// unextracted planning tables (tasks, pending cross-project date rules, node
-// preset dependencies, deleted-record plan cleanup, and plan deliverables /
-// schedule / task templates).
+// TransitionGateReader prepares read-only predecessor and deliverable checks for a set of records.
+type TransitionGateReader func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, ids []string,
+	flows map[string]workitemmodel.RecordFlowSnapshot) (PlanDeliverableAndScheduleHooks, error)
+
+// PublicationSelection borrows the records and their pinned workflows from
+// the work item transaction. Planning resolves their parent and date limits.
+type PublicationSelection struct {
+	Records    map[string]workitemmodel.Record
+	Flows      map[string]workitemmodel.RecordFlowSnapshot
+	Definition configmodel.ProjectDefinition
+}
+
+type PublicationChecks interface {
+	RequireFields(context.Context, int64, workitemmodel.Record, []string) error
+	RequireSchedule(context.Context, workitemmodel.Record) error
+	ValidateDue(context.Context, workitemmodel.Record, string) error
+	RequireLink(context.Context, int64, workitemmodel.Link) error
+}
+
+// PlanningHooks binds planning operations used by the work item service.
 type PlanningHooks struct {
+	Publications                  func(context.Context, *sql.Tx, workitemmodel.Actor, string, bool, bool, *PublicationSelection) (PublicationChecks, error)
+	ReadTransitionGates           TransitionGateReader
 	InsertTaskOnCreate            TaskOnCreateHooks
 	RecordPendingDateRuleOnCreate PendingDateRuleOnCreateHooks
 	InsertNodePresetDependencies  func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, flow configmodel.ProjectNodeFlow) error

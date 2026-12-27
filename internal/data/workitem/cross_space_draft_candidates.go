@@ -190,7 +190,7 @@ func checkCrossSpaceDraftPathWitness(ctx context.Context, access recordAccess, a
 	if !editor || revision == 0 {
 		return crossSpaceLinkUnavailable()
 	}
-	peer, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, input.ProjectID, input.RecordID)
+	peer, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, input.ProjectID, input.RecordID, true)
 	if err != nil {
 		return err
 	}

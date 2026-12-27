@@ -232,6 +232,9 @@ func (h *Handler) groupRecords(ctx kratoshttp.Context, caller workitemquery.Call
 	if !h.readJSON(ctx, validateRecordGroupJSON, &input) {
 		return nil
 	}
+	if !input.ValidWindows() {
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_record_group", "请按状态指定有效且不重复的看板窗口，最多 25 个窗口，每个最多 50 条，合计最多 200 条", nil)
+	}
 	projectID := ctx.Vars().Get("projectId")
 	if !validIdentifier(projectID) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier", nil)
@@ -346,7 +349,7 @@ func validateRecordSetJSON(raw json.RawMessage) error {
 }
 
 func validateRecordGroupJSON(raw []byte) error {
-	if err := validateObjectProperties(raw, "query", "groupBy", "swimlaneBy", "search", "limit"); err != nil {
+	if err := validateObjectProperties(raw, "query", "groupBy", "swimlaneBy", "search", "limit", "windows", "fieldIds"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
@@ -358,6 +361,20 @@ func validateRecordGroupJSON(raw []byte) error {
 	}
 	if err := validateRangeJSON(fields, "limit", 1, workitemquery.MaxRecordGroups); err != nil {
 		return err
+	}
+	if value := fields["windows"]; value != nil {
+		var windows []json.RawMessage
+		if err := json.Unmarshal(value, &windows); err != nil {
+			return err
+		}
+		for _, window := range windows {
+			if err := validateObjectProperties(window, "statusId", "laneKey", "offset", "limit"); err != nil {
+				return err
+			}
+		}
+		if fields["search"] != nil {
+			return errs.Invalid("invalid_record_group", "看板窗口不能与标签搜索一起使用")
+		}
 	}
 	var search *string
 	if value := fields["search"]; value != nil &&
@@ -470,7 +487,11 @@ func (h *Handler) readJSON(ctx kratoshttp.Context, validate func([]byte) error, 
 		return false
 	}
 	if err := validate(raw); err != nil {
-		h.writeJSONError(ctx, err)
+		if domain, ok := errs.As(err); ok {
+			_ = h.writeError(ctx, domain.Status, domain.Code, domain.Message, domain.Details)
+		} else {
+			h.writeJSONError(ctx, err)
+		}
 		return false
 	}
 	if err := routeauth.DecodeJSON(ctx, raw, target); err != nil {

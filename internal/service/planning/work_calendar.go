@@ -1,7 +1,6 @@
 package planning
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -186,10 +185,7 @@ func (h *Handler) memberWorkTime(ctx kratoshttp.Context, subject authz.Subject, 
 	if err != nil {
 		return h.handleError(ctx, requestID, err)
 	}
-	if workTime.Absences == nil {
-		workTime.Absences = []planningbiz.MemberWorkTimeAbsence{}
-	}
-	return ctx.JSON(http.StatusOK, workTime)
+	return writeMemberWorkTime(ctx, workTime)
 }
 
 func (h *Handler) replaceMemberWorkTime(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
@@ -204,6 +200,13 @@ func (h *Handler) replaceMemberWorkTime(ctx kratoshttp.Context, subject authz.Su
 	if err != nil {
 		return h.handleError(ctx, requestID, err)
 	}
+	return writeMemberWorkTime(ctx, workTime)
+}
+
+func writeMemberWorkTime(ctx kratoshttp.Context, workTime planningbiz.MemberWorkTime) error {
+	if workTime.WorkingWeekdays == nil {
+		workTime.WorkingWeekdays = []planningbiz.MemberWorkTimeWeekday{}
+	}
 	if workTime.Absences == nil {
 		workTime.Absences = []planningbiz.MemberWorkTimeAbsence{}
 	}
@@ -211,28 +214,30 @@ func (h *Handler) replaceMemberWorkTime(ctx kratoshttp.Context, subject authz.Su
 }
 
 func validateMemberWorkTimeJSON(raw []byte) error {
-	// Folded check uses lowercase name so dailyMinutes may be explicitly null to reset to org standard.
-	if err := validateObjectMembers(raw, true, nil, "dailyminutes"); err != nil {
+	if err := validateObjectProperties(raw, "expectedRevision", "workingWeekdays", "absences"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	for key := range fields {
-		switch key {
-		case "expectedRevision", "dailyMinutes", "absences":
-		default:
-			return errors.New("unknown member work time property")
-		}
-	}
 	if !nonnegativeJSONRevision(fields["expectedRevision"]) {
 		return errors.New("member work time requires a nonnegative expectedRevision")
 	}
-	if value, ok := fields["dailyMinutes"]; ok && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-		var minutes int
-		if json.Unmarshal(value, &minutes) != nil || minutes < 1 || minutes > 1440 {
-			return errors.New("dailyMinutes must be null or an integer between 1 and 1440")
+	var weekdays []json.RawMessage
+	if json.Unmarshal(fields["workingWeekdays"], &weekdays) != nil || weekdays == nil {
+		return errors.New("member work time requires a workingWeekdays array")
+	}
+	for _, entry := range weekdays {
+		if err := validateObjectProperties(entry, "weekday", "minutes"); err != nil {
+			return err
+		}
+		var day struct {
+			Weekday *int `json:"weekday"`
+			Minutes *int `json:"minutes"`
+		}
+		if json.Unmarshal(entry, &day) != nil || day.Weekday == nil || day.Minutes == nil {
+			return errors.New("working weekday requires integer weekday and minutes")
 		}
 	}
 	rawAbsences, ok := fields["absences"]

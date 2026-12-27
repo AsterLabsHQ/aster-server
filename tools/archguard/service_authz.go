@@ -161,7 +161,7 @@ func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry
 				// PostgreSQL set-returning functions used by the predicates
 				// have no migration entry and do not read application tables.
 				switch strings.TrimPrefix(call, "pg_catalog.") {
-				case "jsonb_array_elements", "jsonb_array_elements_text", "unnest":
+				case "jsonb_array_elements", "jsonb_array_elements_text", "jsonb_each", "unnest":
 					continue
 				}
 				if !registry.routines[archmap.SQLReadName(call)] {

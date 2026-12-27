@@ -167,6 +167,24 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	}
 	visible, err := create("public-task", "里程碑同日完成的工序", "ship", storedDue.DueDate)
 	must(t, err)
+	batchConfig, err := repo.Definition.Config(ctx, definitionActorForTest(admin), project.ID)
+	must(t, err)
+	batch, err := repo.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActor(admin), project.ID, workitemmodel.RecordBatchUpdateInput{
+		ExpectedConfigRevision: batchConfig.Revision,
+		Items: []workitemmodel.RecordBatchUpdateItem{
+			{ID: visible.ID, Revision: lifecycleFixtureRevision(t, repo, admin, project.ID, visible.ID), Schedule: &workitemmodel.Schedule{DueDate: "2026-12-14"}},
+			{ID: unbound.ID, Revision: lifecycleFixtureRevision(t, repo, admin, project.ID, unbound.ID), Schedule: &workitemmodel.Schedule{DueDate: "2026-12-15"}},
+		},
+	})
+	must(t, err)
+	if batch.CanApply || len(batch.Items) != 2 {
+		t.Fatalf("unexpected milestone preview: %+v", batch)
+	}
+	for _, row := range batch.Items {
+		if row.ID == visible.ID && row.Code != "record_milestone_date_conflict" || row.ID == unbound.ID && !row.Allowed {
+			t.Fatalf("deadline applied to the wrong task: %+v", row)
+		}
+	}
 	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, visible.ID, workitemtx.UpdateRecordTxInput{
 		Revision: visible.Revision, Schedule: &workitemmodel.Schedule{DueDate: "2026-12-14"},
 	})

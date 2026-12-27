@@ -77,6 +77,23 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_settings_admin_required")
 	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, child.ID, workitemtx.UpdateRecordTxInput{Revision: child.Revision, Schedule: (*workitemmodel.Schedule)(&schedule)})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
+	batchConfig, err := repo.Definition.Config(ctx, definitionActorForTest(admin), project.ID)
+	must(t, err)
+	for _, trial := range []struct {
+		actor   testworld.Actor
+		allowed bool
+	}{{editor, false}, {publisher, true}} {
+		preview, err := repo.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActor(trial.actor), project.ID, workitemmodel.RecordBatchUpdateInput{
+			ExpectedConfigRevision: batchConfig.Revision,
+			Items: []workitemmodel.RecordBatchUpdateItem{{
+				ID: child.ID, Revision: lifecycleFixtureRevision(t, repo, trial.actor, project.ID, child.ID), Schedule: (*workitemmodel.Schedule)(&schedule),
+			}},
+		})
+		must(t, err)
+		if preview.CanApply != trial.allowed || len(preview.Items) != 1 || !trial.allowed && preview.Items[0].Code != "record_plan_draft_publish_forbidden" {
+			t.Fatalf("parent publication permission for %s: %+v", trial.actor.MemberID, preview)
+		}
+	}
 	workdays := 3
 	duration := planningbiz.RecordPlanScheduleInput{Direction: "forward", Change: &planning.RecordPlanScheduleChange{RowID: "record:" + child.ID,
 		PlannedDuration: &planningbiz.RecordPlanPlannedDuration{Workdays: &workdays}}}

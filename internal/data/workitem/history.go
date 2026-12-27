@@ -1016,7 +1016,7 @@ func memberNotificationNodeLinkVisible(ctx context.Context, access recordAccess,
 	if !access.projectEditor {
 		return false, nil
 	}
-	record, err := findFullRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
+	record, err := findFullRecordIncludingArchived(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
 	if err != nil {
 		return false, err
 	}
@@ -1046,7 +1046,7 @@ func canManageRestrictedRecordNode(ctx context.Context, access recordAccess, rec
 }
 
 func resolveBusinessLineNodeGrant(ctx context.Context, access recordAccess, record workitembiz.Record) (string, error) {
-	if record.BusinessLineID == "" || record.ArchivedAt != nil || (!access.admin && !access.projectEditor) || access.actor.IsApplication() {
+	if record.BusinessLineID == "" || (!access.admin && !access.projectEditor) || access.actor.IsApplication() {
 		return "", nil
 	}
 	if access.writing {
@@ -1063,58 +1063,57 @@ func resolveBusinessLineNodeGrant(ctx context.Context, access recordAccess, reco
 			return "", err
 		}
 	}
-	var role string
-	err := access.tx.QueryRowContext(ctx, `WITH RECURSIVE ancestors(space_id, id, parent_id, active, depth) AS (
+	if node := access.targetNode(record.ID); node != nil {
+		return node.delegation, nil
+	}
+	roles, err := access.businessLineNodeGrants(ctx, []string{record.ID}, []string{record.BusinessLineID})
+	return roles[record.ID], err
+}
+
+func (access recordAccess) businessLineNodeGrants(ctx context.Context, ids, lines []string) (map[string]string, error) {
+	rows, err := access.tx.QueryContext(ctx, `SELECT wanted.id, grant_role.name
+	FROM unnest($3::uuid[], $6::text[]) AS wanted(id, line)
+	CROSS JOIN LATERAL (WITH RECURSIVE ancestors(space_id, id, parent_id, active, depth) AS (
 		SELECT line.space_id, line.id, line.parent_id, line.active, 1
 		FROM records record
 		JOIN projects project ON (project.tenant_id, project.id, project.space_id)
 			= (record.tenant_id, record.project_id, record.business_line_space_id)
 		JOIN space_business_lines line ON (line.tenant_id, line.space_id, line.id)
 			= (record.tenant_id, project.space_id, record.business_line_id)
-		WHERE (record.tenant_id, record.project_id, record.id, record.business_line_id) = ($1, $2, $3, $4)
-			AND record.archived_at IS NULL
+		WHERE (record.tenant_id, record.project_id, record.id, record.business_line_id) = ($1, $2, wanted.id, wanted.line)
+			AND record.deleted_at IS NULL
 		UNION ALL
 		SELECT parent.space_id, parent.id, parent.parent_id, parent.active, child.depth + 1
 		FROM ancestors child
 		JOIN space_business_lines parent ON (parent.tenant_id, parent.space_id, parent.id) = ($1, child.space_id, child.parent_id)
-		WHERE child.depth < $6
+		WHERE child.depth < $5
 	)
 	SELECT COALESCE((
 		SELECT grant_entry.role FROM ancestors line
 		JOIN space_business_line_node_grants grant_entry ON (grant_entry.tenant_id, grant_entry.space_id, grant_entry.business_line_id, grant_entry.member_id)
-			= ($1, line.space_id, line.id, $5)
+			= ($1, line.space_id, line.id, $4)
 		JOIN tenant_members member ON (member.tenant_id, member.id) = (grant_entry.tenant_id, grant_entry.member_id)
 		WHERE (line.depth = 1 OR grant_entry.include_descendants) AND member.disabled_at IS NULL
 			AND (SELECT bool_and(active) AND bool_or(parent_id IS NULL) FROM ancestors)
 		ORDER BY (grant_entry.role = 'super_admin') DESC LIMIT 1
-	), '')`, access.actor.TenantID(), access.projectID, record.ID, record.BusinessLineID, access.memberID(), definitionmodel.MaxBusinessLineDepth).Scan(&role)
-	return role, err
+	), '')) AS grant_role(name)`,
+		access.actor.TenantID(), access.projectID, ids, access.memberID(), definitionmodel.MaxBusinessLineDepth, lines)
+	result := make(map[string]string, len(ids))
+	_, err = scanRows(rows, err, func(row scanner) (struct{}, error) {
+		var id, role string
+		err := row.Scan(&id, &role)
+		result[id] = role
+		return struct{}{}, err
+	})
+	return result, err
 }
 
 const activeRecordNodeEditorSQL = `pm.role IN ('admin','editor') AND m.disabled_at IS NULL`
 
 func loadRecordNodeAssigneeSets(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (map[string][]string, error) {
-	type assignment struct{ nodeID, memberID string }
-	rows, err := tx.QueryContext(ctx, `SELECT owner.node_id,owner.member_id FROM record_node_assignees owner JOIN records r
-		ON (r.tenant_id,r.project_id,r.id,r.type_id,r.flow_config_revision,r.flow_key)
-		 = (owner.tenant_id,owner.project_id,owner.record_id,owner.type_id,owner.flow_config_revision,owner.flow_key)
-		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`, tenantID, projectID, recordID)
-	items, err := scanRows(rows, err, func(row scanner) (assignment, error) {
-		var entry assignment
-		err := row.Scan(&entry.nodeID, &entry.memberID)
-		return entry, err
-	})
-	if err != nil {
-		return nil, err
-	}
-	sets := make(map[string][]string)
-	for _, row := range items {
-		sets[row.nodeID] = append(sets[row.nodeID], row.memberID)
-	}
-	for _, members := range sets {
-		slices.Sort(members)
-	}
-	return sets, nil
+	data := &nodeRead{assignments: make(map[string][]string)}
+	err := readNodeAssignments(ctx, tx, tenantID, projectID, []string{recordID}, map[string]*nodeRead{recordID: data}, false)
+	return data.assignments, err
 }
 
 func recordNodeProjectEditors(ctx context.Context, tx *sql.Tx, tenantID, projectID string, memberIDs []string) ([]string, error) {

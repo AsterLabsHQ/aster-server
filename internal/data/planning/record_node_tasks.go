@@ -168,6 +168,7 @@ func recordAuthorizationSubject(actor planningbiz.Actor) (authz.Subject, error) 
 }
 
 // ListRecordNodeTasks returns the caller-visible tasks bound to one manual workflow node.
+// The tasks of an archived work item are archived with it and stay readable.
 func (s *Service) ListRecordNodeTasks(ctx context.Context, actor planningbiz.Actor, projectID, recordID, nodeID string) (planningbiz.RecordNodeTasks, error) {
 	var result planningbiz.RecordNodeTasks
 	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
@@ -178,17 +179,18 @@ func (s *Service) ListRecordNodeTasks(ctx context.Context, actor planningbiz.Act
 		if formAuthority.revision == 0 {
 			return conflict("project_unpublished", "项目配置尚未发布")
 		}
-		canManage := formAuthority.canEdit
-		if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
+		activeOnly := actor.IsApplication()
+		if err := access.requireRecordVisibility(ctx, recordID, activeOnly); err != nil {
 			return err
 		}
-		parent, err := findRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+		parent, err := lookupRecord(ctx, tx, actor.TenantID(), projectID, recordID, !activeOnly)
 		if err != nil {
 			return err
 		}
 		if err := validateRecordTaskOwnerNode(ctx, access, parent, nodeID, false); err != nil {
 			return err
 		}
+		canManage := formAuthority.canEdit && parent.ArchivedAt == nil
 		if canManage {
 			action, err := access.loadRecordActionAccess(ctx, recordID)
 			if err != nil {
@@ -240,7 +242,7 @@ func listRecordNodeTasks(ctx context.Context, access planAccess, recordID, nodeI
 	JOIN records task ON (task.tenant_id,task.project_id,task.id)=
 		(binding.tenant_id,binding.project_id,binding.task_id)
 	WHERE (r.tenant_id,r.project_id,r.id,binding.owner_node_id)=($1,$2,$3,$4)
-	AND task.archived_at IS NULL AND `+authzsql.RowVisible(authzsql.Table("task"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)+`
+	AND (task.archived_at IS NULL OR r.archived_at IS NOT NULL) AND `+authzsql.RowVisible(authzsql.Table("task"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)+`
 		ORDER BY task.id LIMIT $7`, access.actor.TenantID(), access.projectID, recordID, nodeID, access.memberID(), access.admin, maxListedRecordNodeTasks+1)
 	return scanRows(_qRows, _qErr, func(row scanner) (RecordNodeTask, error) {
 		var result RecordNodeTask
@@ -276,13 +278,14 @@ func (s *Service) GetRecordTaskNodeBinding(ctx context.Context, actor planningbi
 		if formAuthority.revision == 0 {
 			return conflict("project_unpublished", "项目配置尚未发布")
 		}
-		if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
+		activeOnly := actor.IsApplication()
+		if err := access.requireRecordVisibility(ctx, recordID, activeOnly); err != nil {
 			return err
 		}
 		if err := access.requireRecordVisibility(ctx, taskID, true); err != nil {
 			return err
 		}
-		parent, err := findRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+		parent, err := lookupRecord(ctx, tx, actor.TenantID(), projectID, recordID, !activeOnly)
 		if err != nil {
 			return err
 		}

@@ -105,7 +105,7 @@ func loadCrossSpaceSyncRecord(ctx context.Context, access recordAccess, recordID
 	if err := access.checkRecordVisibility(ctx, recordID, authzsql.Active); err != nil {
 		return result, err
 	}
-	record, err := loadCrossSpaceLinkRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
+	record, err := loadCrossSpaceLinkRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID, false)
 	if err != nil {
 		return result, err
 	}
@@ -418,7 +418,7 @@ func (s *Service) applyCrossSpaceFieldWrite(ctx context.Context, write crossSpac
 	}
 	result := before
 	result.Values, _, err = prepareRecordValues(ctx, tx, actor.TenantID(), projectID, write.configRevision,
-		access.memberID(), before, recordUpdate{UpdateRecordTxInput: workitemtx.UpdateRecordTxInput{Values: write.values}, generatedValues: true}, nil, nil, access.projectDefinitions)
+		access.memberID(), before, recordUpdate{UpdateRecordTxInput: workitemtx.UpdateRecordTxInput{Values: write.values}, generatedValues: true}, nil, nil, access.projectDefinitions, access.facts)
 	if err != nil {
 		return err
 	}
@@ -439,8 +439,12 @@ func (s *Service) applyCrossSpaceFieldWrite(ctx context.Context, write crossSpac
 			return crossSpaceSyncWriteDenied()
 		}
 	}
-	if req := s.planningHooks.PlanDeliverableAndSchedule.RequireDeliverableFieldPublication; req != nil {
-		if err := req(ctx, tx, actor, projectID, access.admin, access.writing, write.configRevision, before, changed); err != nil {
+	publications, err := s.publicationChecks(ctx, access, write.configRevision)
+	if err != nil {
+		return err
+	}
+	if publications != nil {
+		if err := publications.RequireFields(ctx, write.configRevision, before, changed); err != nil {
 			return err
 		}
 	}

@@ -87,7 +87,7 @@ func TestMyWorkTimeTransport(t *testing.T) {
 			WorkTimeEntry: planningbiz.WorkTimeEntry{ID: testWorkTimeEntryID, ProjectID: "project-a", RecordID: "record-a", MemberID: "member",
 				NodeID: "review", NodeAttempt: 2, WorkflowID: "work", WorkflowConfigRevision: 7, WorkDate: "2026-01-04",
 				Minutes: 45, Description: "My own note", Revision: 1, CreatedAt: now, UpdatedAt: now},
-			ProjectName: "Artwork", RecordTitle: "Archived artwork",
+			SpaceID: "studio", ProjectName: "Artwork", RecordTitle: "Archived artwork", DisplayCode: "ART-42",
 		}},
 	}
 	first := send(dateRange, testToken, http.StatusOK, "")
@@ -102,11 +102,17 @@ func TestMyWorkTimeTransport(t *testing.T) {
 		overview.Days[0].Working || overview.Days[0].ActualMinutes != 90 || overview.Days[0].SaturationPercent != nil ||
 		overview.Days[1].SaturationPercent == nil || *overview.Days[1].SaturationPercent != "0" || len(overview.Items) != 1 ||
 		overview.Items[0].NodeAttempt != 2 || overview.Items[0].ProjectName != "Artwork" || overview.Items[0].RecordTitle != "Archived artwork" ||
+		overview.Items[0].SpaceID != "studio" || overview.Items[0].DisplayCode != "ART-42" ||
 		overview.Items[0].Description != "My own note" || !strings.Contains(first.Body.String(), `"calendarRevision":0`) {
 		t.Fatalf("overview lost scope, rollups, calendar provenance or flat entry fields: %s", first.Body)
 	}
 	if strings.Contains(first.Body.String(), `"dailyWorkTimeLimitMinutes"`) {
 		t.Fatalf("uncapped overview should omit the limit: %s", first.Body)
+	}
+	data.overview.Items[0].DisplayCode = ""
+	unnumbered := send(dateRange, testToken, http.StatusOK, "")
+	if strings.Contains(unnumbered.Body.String(), `"displayCode"`) || !strings.Contains(unnumbered.Body.String(), `"spaceId":"studio"`) {
+		t.Fatalf("unnumbered item lost its space or returned a code: %s", unnumbered.Body)
 	}
 	data.overview.CalendarRevision = 3
 	dailyLimit := 600

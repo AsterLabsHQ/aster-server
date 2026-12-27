@@ -393,7 +393,8 @@ func panoramaMemberAvailableMinutes(days []panoramaquery.WorkloadTimelineDay,
 	if len(days) == 0 || len(workTimes) == 0 {
 		return nil
 	}
-	result := make(map[string][]int)
+	// Unchanged availability must hash identically with or without a saved member row.
+	var result map[string][]int
 	for _, memberID := range memberIDs {
 		personal, ok := workTimes[memberID]
 		if !ok {
@@ -405,6 +406,9 @@ func panoramaMemberAvailableMinutes(days []panoramaquery.WorkloadTimelineDay,
 			differs = differs || minutes[i] != day.AvailableMinutes
 		}
 		if differs {
+			if result == nil {
+				result = make(map[string][]int)
+			}
 			result[memberID] = minutes
 		}
 	}

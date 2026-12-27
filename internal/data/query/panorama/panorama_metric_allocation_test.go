@@ -181,17 +181,20 @@ func TestPanoramaMemberAvailableMinutes(t *testing.T) {
 	days := panoramaWorkloadTimelineDays(viewsmodel.PanoramaMetricDateRange{StartDate: "2026-10-01", EndDate: "2026-10-10"}, calendar)
 	workTimes := map[string]planningbiz.MemberWorkTime{
 		"part-time": {
-			MemberID:     "part-time",
-			DailyMinutes: intPtr(360),
+			MemberID: "part-time",
+			WorkingWeekdays: []planningbiz.MemberWorkTimeWeekday{
+				{Weekday: 1, Minutes: 60}, {Weekday: 2, Minutes: 360}, {Weekday: 4, Minutes: 240},
+				{Weekday: 5, Minutes: 540}, {Weekday: 6, Minutes: 120},
+			},
 			Absences: []planningbiz.MemberWorkTimeAbsence{
 				{StartDate: "2026-10-01", EndDate: "2026-10-05", Minutes: 120}, // spans holiday + Fri + weekend + Mon
-				{StartDate: "2026-10-06", EndDate: "2026-10-06", Minutes: 420}, // above dailyMinutes -> 360
+				{StartDate: "2026-10-06", EndDate: "2026-10-06", Minutes: 420}, // above Tuesday capacity
 				{StartDate: "2026-10-10", EndDate: "2026-10-10", Minutes: 0},   // Saturday comp workday off
 			},
 		},
 		"same-as-org": {
-			MemberID:     "same-as-org",
-			DailyMinutes: intPtr(480),
+			MemberID:        "same-as-org",
+			WorkingWeekdays: []planningbiz.MemberWorkTimeWeekday{},
 			Absences: []planningbiz.MemberWorkTimeAbsence{
 				{StartDate: "2026-10-03", EndDate: "2026-10-04", Minutes: 0},   // weekend only
 				{StartDate: "2026-10-06", EndDate: "2026-10-06", Minutes: 600}, // capped to 480
@@ -199,7 +202,7 @@ func TestPanoramaMemberAvailableMinutes(t *testing.T) {
 		},
 	}
 	got := panoramaMemberAvailableMinutes(days, workTimes, []string{"part-time", "same-as-org", "default"})
-	wantPartTime := []int{0, 120, 0, 0, 120, 360, 360, 360, 360, 0} // 2026-10-01 to 2026-10-10
+	wantPartTime := []int{0, 120, 0, 0, 60, 360, 0, 240, 540, 0} // 2026-10-01 to 2026-10-10
 	if !slices.Equal(got["part-time"], wantPartTime) {
 		t.Fatalf("part-time overrides = %v, want %v", got["part-time"], wantPartTime)
 	}

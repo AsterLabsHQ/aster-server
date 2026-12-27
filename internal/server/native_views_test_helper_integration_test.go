@@ -3,6 +3,7 @@ package server_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -53,9 +54,11 @@ type testViewsOpenPlatform struct {
 
 func (s testViewsOpenPlatform) ResolveApplicationToken(_ context.Context, token string) (authz.InstallationBearer, error) {
 	if token == testViewsAppToken && s.actor.IsApplication() {
-		if bearer, err := s.actor.InstallationBearer(); err == nil {
-			return bearer, nil
+		subject, err := s.actor.AuthorizationSubject()
+		if err != nil {
+			return authz.InstallationBearer{}, err
 		}
+		return authz.NewInstallationBearer(subject, sha256.Sum256([]byte(token)))
 	}
 	return authz.InstallationBearer{}, &errs.Error{Code: "unauthenticated", Status: http.StatusUnauthorized}
 }

@@ -91,7 +91,7 @@ func (access recordAccess) validatePresetValues(ctx context.Context, revision in
 	if err != nil {
 		return access.describeFieldError(ctx, probe, nil, err)
 	}
-	return validateNewFieldMembers(ctx, access.tx, access.actor.TenantID(), access.projectID, members)
+	return access.facts.validateNewFieldMembers(ctx, access.tx, access.actor.TenantID(), access.projectID, members)
 }
 
 func (access recordAccess) presetCopyContext(ctx context.Context, revision int64, source workitembiz.Record) (workitemmodel.RecordCopyContext, error) {

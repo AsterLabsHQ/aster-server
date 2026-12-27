@@ -2975,6 +2975,10 @@ CREATE TABLE project_views (
     CONSTRAINT project_views_criteria_audience CHECK (CASE WHEN visibility = 'shared' THEN
         COALESCE(jsonb_typeof(settings->'criteriaAudience') = 'string' AND settings->>'criteriaAudience' IN ('view_readers', 'project_administrators'), false)
         ELSE NOT (settings ? 'criteriaAudience') END),
+    CONSTRAINT project_views_schedule_zoom_check CHECK (
+        settings #> '{schedule,zoom}' IS NULL OR
+        (settings #>> '{schedule,zoom}' IN ('day', 'week', 'month', 'two_months', 'quarter', 'half_year', 'year')) IS TRUE
+    ),
     CONSTRAINT project_views_revision_check CHECK ((revision > 0)),
     CONSTRAINT project_views_visibility_check CHECK ((visibility = ANY (ARRAY['private'::text, 'shared'::text]))),
     CONSTRAINT project_views_pkey PRIMARY KEY (tenant_id, project_id, id),
@@ -3941,6 +3945,21 @@ CREATE TABLE record_assignment_clocks (
     REFERENCES records (tenant_id, project_id, id) ON DELETE CASCADE
 );
 
+CREATE TABLE record_sprint_clocks (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    record_id uuid NOT NULL,
+    sprint_id uuid NOT NULL,
+    generation bigint NOT NULL CHECK (generation > 0),
+    PRIMARY KEY (tenant_id, project_id, record_id, sprint_id),
+    CONSTRAINT record_sprint_clocks_record_fkey FOREIGN KEY (tenant_id, project_id, record_id)
+    REFERENCES records (tenant_id, project_id, id) ON DELETE CASCADE,
+    CONSTRAINT record_sprint_clocks_sprint_fkey FOREIGN KEY (tenant_id, project_id, sprint_id)
+    REFERENCES records (tenant_id, project_id, id) ON DELETE CASCADE
+);
+
+CREATE INDEX record_sprint_clocks_by_sprint ON record_sprint_clocks (tenant_id, project_id, sprint_id);
+
 CREATE TABLE record_field_clocks (
     tenant_id text NOT NULL,
     project_id text NOT NULL,
@@ -4589,6 +4608,7 @@ CREATE TABLE metric_chart_snapshots (
     proof jsonb NOT NULL CHECK (jsonb_typeof(proof) = 'object'
         AND jsonb_typeof(proof->'projectIds') IS NOT DISTINCT FROM 'array'
         AND jsonb_typeof(proof->'fields') IS NOT DISTINCT FROM 'array'
+        AND jsonb_typeof(proof->'keys') IS NOT DISTINCT FROM 'array'
         AND jsonb_typeof(proof->'records') IS NOT DISTINCT FROM 'array'
         AND jsonb_typeof(proof->'nodes') IS NOT DISTINCT FROM 'array'),
     PRIMARY KEY (tenant_id, id),
@@ -5515,17 +5535,22 @@ CREATE TABLE identity_audit_events (
     occurred_at timestamptz NOT NULL DEFAULT statement_timestamp()
 );
 
--- Personal daily working minutes and absences of a member, owned by planning.
+-- Member availability, owned by planning. Slots 1..7 are ISO weekdays.
+-- Zero marks an unlisted day. An entirely empty week uses the tenant calendar.
 -- Tenants and members belong to identity, so there are no foreign keys.
 CREATE TABLE member_work_times (
     tenant_id text NOT NULL,
     member_id text NOT NULL,
-    daily_minutes integer,
+    weekday_minutes integer[] NOT NULL,
     absences jsonb NOT NULL DEFAULT '[]'::jsonb,
     revision bigint NOT NULL DEFAULT 1,
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, member_id),
-    CONSTRAINT member_work_times_daily_minutes_check CHECK (daily_minutes IS NULL OR daily_minutes BETWEEN 1 AND 1440),
+    CONSTRAINT member_work_times_weekday_minutes_check CHECK (
+        array_ndims(weekday_minutes) = 1 AND array_lower(weekday_minutes, 1) = 1
+        AND cardinality(weekday_minutes) = 7 AND array_position(weekday_minutes, NULL::integer) IS NULL
+        AND 0 <= ALL (weekday_minutes) AND 1440 >= ALL (weekday_minutes)
+    ),
     CONSTRAINT member_work_times_absences_check CHECK (jsonb_typeof(absences) = 'array' AND jsonb_array_length(absences) <= 200),
     CONSTRAINT member_work_times_revision_check CHECK (revision > 0)
 );

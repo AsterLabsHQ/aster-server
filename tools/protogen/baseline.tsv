@@ -86,8 +86,8 @@ PUT	/open/v1/tenant/permission-groups/{groupId}	updateTenantPermissionGroup	iden
 GET	/open/v1/tenant/work-calendar	getTenantWorkCalendar	planning	true	false	6	[]	13ecf41e2d02cbb646760a4b3ba427ed2a6b42b44c9416528d16275f2ee9c255
 PUT	/open/v1/tenant/work-calendar	updateTenantWorkCalendar	planning	true	false	6	[]	c36a4a8a2bbc88a6ef816cef9412c376883f58580dd28c1b80f7cc5aab5d5f76
 POST	/open/v1/tenant/work-calendar:preview	previewTenantWorkCalendar	planning	true	false	6	[]	20f4276a4f55f323dcdf13dd651753c7f56cf4f19375c654672cfee8640b3e23
-GET	/open/v1/tenant/members/{memberId}/work-time	getMemberWorkTime	planning	true	false	6	[]	e29cafd5cf96198695cd8e2e2a27df5f381e6ef9c0643c40edeb566b1559bacd
-PUT	/open/v1/tenant/members/{memberId}/work-time	replaceMemberWorkTime	planning	true	false	6	[]	362f19a91f7289dc4f7c900bc54ed1b465abf4cb7d6a334cf2f53c6bd3a7885b
+GET	/open/v1/tenant/members/{memberId}/work-time	getMemberWorkTime	planning	true	false	6	[]	5b981d444c9a275ec5da3620a3d209251e586d440e085fd506767fb0586772ed
+PUT	/open/v1/tenant/members/{memberId}/work-time	replaceMemberWorkTime	planning	true	false	6	[]	b121572be8d3db41704a77faf7c66c858dff99d84fccc6205f565ed44c4a3ccf
 GET	/open/v1/holiday-calendars	listHolidayCalendars	planning	true	false	6	[]	ed36a02b5170d1a7345ab8a3d0325c3448757507d8e7d4b3e1f5ed04a8b88958
 GET	/open/v1/holiday-calendars/{region}/{year}	getHolidayCalendar	planning	true	false	6	[]	23a252fa7406e821d728ad1aa8035632e9773736ef7d11ed94ee7b5df5920694
 PUT	/open/v1/holiday-calendars/{region}/{year}	replaceHolidayCalendar	planning	true	false	64	[]	4fb5bd4bc81639271760ce1229c474f21bb62d3c7b0732e2b01cde0c83c1ba43
@@ -126,7 +126,7 @@ POST	/open/v1/subscriptions/{subscriptionId}:verify	verifyWebhookSubscription	id
 GET	/open/v1/subscriptions/{subscriptionId}/deliveries	listSubscriptionDeliveries	identity	true	true	14	[["events:manage"]]	3232b2367907f92f6bebf64a504e4144162e40e841d05fde8fc4360e0451aeb0
 POST	/open/v1/subscriptions/{subscriptionId}/deliveries/{deliveryId}:redeliver	replayWebhookDelivery	identity	true	true	14	[["events:manage"]]	51c6d0df3639c8dd8aed183e1b83400bd5e870360463b56c04f21314b47a4805
 GET	/open/v1/my-work	listMyWork	workitem	true	false	6	[]	33900d8e9a5bcfc5a069e7723a60416a4050a4d3940b2bc4c8c160e66b4305e9
-GET	/open/v1/my-work/time-entries	listMyWorkTime	planning	true	false	6	[]	a4a290bd034afcc4e2fce21c61b20dc21c91c88bb46d6c82b5a193e4790ea4d7
+GET	/open/v1/my-work/time-entries	listMyWorkTime	planning	true	false	6	[]	c43f93ff4d0109df38eff02f5f24c4e049e18e32cf805ebda04b8ee93c1d8302
 GET	/open/v1/panorama-views	listPanoramaViews	insights	true	false	6	[]	1d154c11a66bf681ac996d66b708c0f6380cd907b2b158437f7c3c357ea3541c
 POST	/open/v1/panorama-views	createPanoramaView	insights	true	false	6	[]	ea697987330496fa37354332562f78274b4eb89ef245609500634849c8e27b98
 GET	/open/v1/panorama-views/{viewId}	getPanoramaView	insights	true	false	6	[]	f85397a2a7f8feed40d7548a6dec99bffdc86525bec1e01f306c4f321318b6dd
@@ -136,12 +136,12 @@ PUT	/open/v1/panorama-views/{viewId}/access	updatePanoramaViewAccess	insights	tr
 DELETE	/open/v1/panorama-views/{viewId}	deletePanoramaView	insights	true	false	6	[]	155e506318c54d0dcbd3129c0bb6d4568aa1cc575d72a0e70ecadcc9270c3c1e
 PATCH	/open/v1/panorama-views/{viewId}/records	updatePanoramaViewMembership	insights	true	false	6	[]	905656839030e44862e0a763deef96ad19834b82a19062726d56e24be868df15
 POST	/open/v1/panorama-views/{viewId}/records:query	queryPanoramaViewRecords	insights	true	false	6	[]	d62fd9c17a3353e43082807a0e6be3f7638867a1af4475a76b2b9c6b0eabd314
-POST	/open/v1/panorama-views/{viewId}/metrics:query	queryPanoramaMetrics	insights	true	false	6	[]	2c33bba27385278e8d04e6799c1e09c33e1499c7ce057a182bd2fc2ef90606b8
+POST	/open/v1/panorama-views/{viewId}/metrics:query	queryPanoramaMetrics	insights	true	false	6	[]	6d9218ed13404277dde493685b2905f1cd5c5b0ff41b059b12f4816e0970bdfd
 POST	/open/v1/panorama-views/{viewId}/workload-timeline:query	queryPanoramaWorkloadTimeline	insights	true	false	6	[]	c6344f373050a077053f6905461ca222cb32b92179355a889896340cb190da50
 PUT	/open/v1/panorama-views/{viewId}/workload-pin	pinPanoramaWorkloadView	insights	true	false	6	[]	f679c76a854d75559ecb17770aff3fa5a36eae0acf4df39f9676d2e88d633b36
 DELETE	/open/v1/panorama-views/{viewId}/workload-pin	unpinPanoramaWorkloadView	insights	true	false	6	[]	0006963dae3027ca670366f6a314ec090a1bbda7c6337bddea86668902db4c23
 PUT	/open/v1/panorama-views/{viewId}/workload-navigation	setPanoramaWorkloadNavigation	insights	true	false	6	[]	69d95afc77a8ac368881308605a8d7e152fc5508b79c204e332adfa42af235d4
-POST	/open/v1/panorama-views/{viewId}/metrics:drilldown	drilldownPanoramaMetrics	insights	true	false	6	[]	dbd6c2b2716a8dab6bd7b10281863bf83adae84c0c5c71e1fad82c5b00251394
+POST	/open/v1/panorama-views/{viewId}/metrics:drilldown	drilldownPanoramaMetrics	insights	true	false	6	[]	37d589a07eb30c8afbebb51170d9d1c0502fee1efd96642bb539cbc0d50c47f5
 GET	/open/v1/panorama-views/{viewId}/charts	listPanoramaMetricCharts	insights	true	true	14	[["work_items:read"]]	3c1af57fce1fe4f5b8b6f79f5c83d1fb20182714f0f19be18805a6d22e92466a
 POST	/open/v1/panorama-views/{viewId}/charts	createPanoramaMetricChart	insights	true	false	6	[]	550569cb67ab3fcb0ace209e9591caef4c536d95eb11de6d36394d2b7d29ba84
 GET	/open/v1/panorama-views/{viewId}/charts/recycle-bin	listPanoramaMetricChartRecycleBin	insights	true	false	6	[]	7eddef300293f28176058a934795ebb8f666fb48fafc9871a1ce949837c97600
@@ -149,8 +149,8 @@ GET	/open/v1/panorama-views/{viewId}/charts/{chartId}	getPanoramaMetricChart	ins
 PUT	/open/v1/panorama-views/{viewId}/charts/{chartId}	updatePanoramaMetricChart	insights	true	false	6	[]	d989e830fe1b1d69f90815f3a73baf49669a783b8044b322916a1c4a896f8877
 DELETE	/open/v1/panorama-views/{viewId}/charts/{chartId}	deletePanoramaMetricChart	insights	true	false	6	[]	722f0c326528337d0dabac3a42beb7773ddefd509ebce637d6c58c42218dcbf5
 POST	/open/v1/panorama-views/{viewId}/charts/{chartId}:restore	restorePanoramaMetricChartFromRecycleBin	insights	true	false	6	[]	e0f6ae489ca7ba33f18ec4ff41c50c40fef5626f4a6fedf582711b7dc8986dcd
-POST	/open/v1/panorama-views/{viewId}/charts/{chartId}:query	queryPanoramaMetricChart	insights	true	true	14	[["work_items:read"]]	4ec1ab9bb42f486d38731e5fbd9ad52fbc345bdaa696c781e6baba87e641f427
-POST	/open/v1/panorama-views/{viewId}/charts/{chartId}:drilldown	drilldownPanoramaMetricChart	insights	true	true	14	[["work_items:read"]]	617050dabb791f93805ad6be266dfb42b85f6c026d11a44f7e65930c74cc0fa9
+POST	/open/v1/panorama-views/{viewId}/charts/{chartId}:query	queryPanoramaMetricChart	insights	true	true	14	[["work_items:read"]]	36dc887dc85f8d3bd76b837b909f1e6b5ff352b65a3c8c61ba71ec3e5b335291
+POST	/open/v1/panorama-views/{viewId}/charts/{chartId}:drilldown	drilldownPanoramaMetricChart	insights	true	true	14	[["work_items:read"]]	54e7b3fe771a84ff6873f4b747a5e6fa14b7b07d4049dd4c5820a82908a536fa
 POST	/open/v1/spaces/{spaceId}/flow-metrics:query	queryFlowMetrics	insights	true	false	6	[]	b692452b882a8052a2b452215b3cdf4d9dab37e7e06adeabd664ad2a7de56b3a
 GET	/open/v1/spaces	listSpaces	project	true	false	6	[]	bc9ac2d998a87ac5c51d8d68da1be397628caaeedf68f4d1a1d156d27f98a9c1
 POST	/open/v1/spaces	createSpace	project	true	false	6	[]	ceacad4abfa0639d6e210797a897fcbb7914be4f1fa52246b1197ec7dbba0905
@@ -283,22 +283,23 @@ DELETE	/open/v1/projects/{projectId}/members/{memberId}	removeProjectMember	proj
 GET	/open/v1/projects/{projectId}/views	listSavedViews	insights	true	false	6	[]	ed0c33b11b5b32c942f83b1595fa628657424eb06d09e0e3ed08c00e0bb20722
 GET	/open/v1/projects/{projectId}/view-recycle-bin	listProjectViewRecycleBin	insights	true	false	6	[]	56aed59ad197eed38bb306e97473dfb355b1e5ee971c78b5e203d363fe3479eb
 POST	/open/v1/projects/{projectId}/view-recycle-bin/{viewId}:restore	restoreProjectViewFromRecycleBin	insights	true	false	6	[]	77f7728558e701bb269a907aba7822067fc305b76e8e55019bb0d7c759c4737c
-POST	/open/v1/projects/{projectId}/views	createSavedView	insights	true	false	6	[]	88e0360039c4d5104c26f1b4dd87b1104ed03f7175b49151cf2e8a47e895916d
+POST	/open/v1/projects/{projectId}/views	createSavedView	insights	true	false	6	[]	dbbf10a5e949a186cbdfe5f3d8f653cbfb8c6e8c38c702915e38049d5651494c
 GET	/open/v1/projects/{projectId}/views/{viewId}	getSavedView	insights	true	false	6	[]	f4f3246f408a6007aeba66fb16912dc958a9b10d4fc31af6a13ed089268ad663
-PUT	/open/v1/projects/{projectId}/views/{viewId}	updateSavedView	insights	true	false	6	[]	28d326dce408e43cfe9c54aefae68c12f5cbacff099f2bf3522d2966f3512730
+PUT	/open/v1/projects/{projectId}/views/{viewId}	updateSavedView	insights	true	false	6	[]	55b97797c10b3bf4a875ec570e33dce1663b30aaa3acef29214fce89f20949ad
 GET	/open/v1/projects/{projectId}/views/{viewId}/access	getProjectViewAccess	insights	true	false	6	[]	ebbb672c78391d530d3afb0976f9cebbf7d7ae069233bcee64f0cc655e1f3023
 PUT	/open/v1/projects/{projectId}/views/{viewId}/access	updateProjectViewAccess	insights	true	false	6	[]	e9b5685338c8a866c9fc53038f13d0aaa5ff5aba683228abbd63c9af04989da7
 PATCH	/open/v1/projects/{projectId}/views/{viewId}/fixed-membership	updateFixedViewMembership	insights	true	false	6	[]	7528f732ba7f4d36b60a97a48da0384daa77b8af9b3ca7e1507cc148a81b7c0d
 DELETE	/open/v1/projects/{projectId}/views/{viewId}	deleteSavedView	insights	true	false	6	[]	931467dd43f698e2b587189134cb68a5d271d088984454b8d3016679c15fd568
 GET	/open/v1/projects/{projectId}/views/{viewId}/charts	listProjectViewMetricCharts	insights	true	true	14	[["work_items:read"]]	13736cfd6bcecb0fe65810dbd56f498236f1b2cc126d4d2750d8e51f1b938d18
 POST	/open/v1/projects/{projectId}/views/{viewId}/charts	createProjectViewMetricChart	insights	true	false	6	[]	0a4b3d5c8a35f760ed91955006b2cec530d6f2dce3f80ed86ce851a376da55f8
+POST	/open/v1/projects/{projectId}/views/{viewId}/charts:preview	previewProjectViewMetricChart	insights	true	false	6	[]	369a75bdde2394a82ab7279fd72864aa32d28b00804b523171aef58a1fe01393
 GET	/open/v1/projects/{projectId}/views/{viewId}/charts/recycle-bin	listProjectViewMetricChartRecycleBin	insights	true	false	6	[]	dd499dc7f87964954292f44f9c0e2f960d62db148c4c71d86a6cec538d2c19d5
 GET	/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}	getProjectViewMetricChart	insights	true	true	14	[["work_items:read"]]	3ca2afa7757f2273311aade0d54422cfa8d4868f37561e4891efcd1550b3242f
 PUT	/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}	updateProjectViewMetricChart	insights	true	false	6	[]	23b12fede048d14283bc47935ced46913723e48bbb14d27f27c011668d7c55ee
 DELETE	/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}	deleteProjectViewMetricChart	insights	true	false	6	[]	6999f2a32bf85baa8f34df46c297fb2241d5120ffc002db7e362e30d8c9223ea
 POST	/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:restore	restoreProjectViewMetricChartFromRecycleBin	insights	true	false	6	[]	5a8a34d521f161cc6ee53c0a51cacd4328dbcb1da008baa6932e7d6de604b9c3
-POST	/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:query	queryProjectViewMetricChart	insights	true	true	14	[["work_items:read"]]	38a9c37df24bb48329f1b36b191eb888aa2b4b5ecee06eeefee7da9058329e2a
-POST	/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:drilldown	drilldownProjectViewMetricChart	insights	true	true	14	[["work_items:read"]]	a721c1f7d6ea411e57096ac0fbc713225fa0e5f18f399dc4f7e6ac50fc665333
+POST	/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:query	queryProjectViewMetricChart	insights	true	true	14	[["work_items:read"]]	3d8b22ffd4d2b0375166b84c77d72a29007e45290a773a5dfb7b3bf1f903e9ff
+POST	/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:drilldown	drilldownProjectViewMetricChart	insights	true	true	14	[["work_items:read"]]	53c3973e538d37f45e6b34107e50b52e69d7bb1864a6290435d67946f9bb07d2
 GET	/open/v1/projects/{projectId}/metric-boards	listProjectMetricBoards	insights	true	true	14	[["work_items:read"]]	3b3d7daa2cbe33d27ffd5e79e45cc14df03d06b26aebc95613d0e7112f4f6284
 POST	/open/v1/projects/{projectId}/metric-boards	createProjectMetricBoard	insights	true	false	6	[]	220bfe2f532d8741d1092a773489c1d754c1e5045ce41e26fc2ea6b7f6a4f6d1
 GET	/open/v1/projects/{projectId}/metric-boards/recycle-bin	listProjectMetricBoardRecycleBin	insights	true	false	6	[]	c8e2886135f99c949e40c45456fdfadbdef54f22b58190c228621507bcf02338
@@ -313,13 +314,14 @@ GET	/open/v1/metric-boards/{boardId}/access	getMetricBoardAccess	insights	true	f
 PUT	/open/v1/metric-boards/{boardId}/access	updateMetricBoardAccess	insights	true	false	6	[]	2c6872b9c9e7f5c210cde8e567e44e95bf7600b04c72a42bab10e84e6eb61467
 GET	/open/v1/metric-boards/{boardId}/charts	listMetricBoardCharts	insights	true	true	14	[["work_items:read"]]	50f204e545c87cf15c687c51044eb169b04a572e07a4b30e5830a87123f1816e
 POST	/open/v1/metric-boards/{boardId}/charts	createMetricBoardChart	insights	true	false	6	[]	fd1260a99dfbe4a06b46b377c53edbc19bb6f38748e3a816eb250fbecbe49d5b
+POST	/open/v1/metric-boards/{boardId}/charts:preview	previewMetricBoardChart	insights	true	false	6	[]	f49e614ee57cb0115ae7a2d4f634a3eda89e48a3385100cd464aa48f7550e17f
 GET	/open/v1/metric-boards/{boardId}/charts/recycle-bin	listMetricBoardChartRecycleBin	insights	true	false	6	[]	6bcceb32bb34c859608f6825606523dddfbf5054b784c17c536220aaa06067a8
 GET	/open/v1/metric-boards/{boardId}/charts/{chartId}	getMetricBoardChart	insights	true	true	14	[["work_items:read"]]	22bc1e488a0a663aa3488ebc8ee92fb10d3d542b291febc51b85d902196cf5f9
 PUT	/open/v1/metric-boards/{boardId}/charts/{chartId}	updateMetricBoardChart	insights	true	false	6	[]	2e954d20929c362f5b6f49e15e63fa79dde9b44850f11db240c6a2a125fd8ed0
 DELETE	/open/v1/metric-boards/{boardId}/charts/{chartId}	deleteMetricBoardChart	insights	true	false	6	[]	1bafd66856348e25697f0705ae1d5cae0be4dc9fb2e9481fe94d22351eddd3fc
 POST	/open/v1/metric-boards/{boardId}/charts/{chartId}:restore	restoreMetricBoardChartFromRecycleBin	insights	true	false	6	[]	f1899c17bba1c1f577a4d93d812764bd95f52291b3c932d68a8879ed5b0972ff
-POST	/open/v1/metric-boards/{boardId}/charts/{chartId}:query	queryMetricBoardChart	insights	true	true	14	[["work_items:read"]]	a54cd6f92bcd9c8ef3648fa8de4b45b1ed23ef425a39c4f5921f28058f69f595
-POST	/open/v1/metric-boards/{boardId}/charts/{chartId}:drilldown	drilldownMetricBoardChart	insights	true	true	14	[["work_items:read"]]	6ecf6a297830780ef8463e8c6eb2be29511491430b250731b2339874ef9703c0
+POST	/open/v1/metric-boards/{boardId}/charts/{chartId}:query	queryMetricBoardChart	insights	true	true	14	[["work_items:read"]]	31441e6d17f50fb033c14c9092311ef1885818f95702718637494df0d356b663
+POST	/open/v1/metric-boards/{boardId}/charts/{chartId}:drilldown	drilldownMetricBoardChart	insights	true	true	14	[["work_items:read"]]	0e75b93d8131e976f9aefa5c738d08361ad49fa5233e6fd4050d5be6cced0223
 POST	/open/v1/metric-chart-snapshots:refresh	refreshMetricChartSnapshot	insights	true	false	6	[]	067d0847444549f8c0cd8897c933a8194f207d245f6ad8765b1b889b7849738c
 POST	/open/v1/metric-chart-snapshots:history	listMetricChartSnapshotHistory	insights	true	true	14	[["work_items:read"]]	48b4dba61f00bb636392463ee7a231ec860ae27a0f99605a11faf749e7980aa5
 GET	/open/v1/metric-chart-snapshots/{snapshotId}	getMetricChartSnapshot	insights	true	true	14	[["work_items:read"]]	976a12ee30fe12e4e14e80032c942cf35c4deeb0d356557b1f397fe606e116a7
@@ -331,7 +333,7 @@ GET	/open/v1/projects/{projectId}/records/{recordId}/plan	getRecordPlan	planning
 PUT	/open/v1/projects/{projectId}/records/{recordId}/plan	updateRecordPlan	planning	true	false	6	[]	62b3ecabc50f99a57401b8fa848a3b86edf6a98b21cefe767416066169f52998
 GET	/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/personal-plan	getRecordNodePersonalPlan	planning	true	true	14	[["work_items:read"]]	d9e496fdbb9a177b96da525f0b964aad91660d92952ea9d261f1614127991b57
 PUT	/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/personal-plan	updateRecordNodePersonalPlan	planning	true	false	6	[]	5bee8a8ecc5c50a50f533af60ffda2353107db9c5ae3d6cfacf36100b83f808e
-GET	/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/tasks	listRecordNodeTasks	planning	true	true	14	[["work_items:read"]]	0008858a85f6ecc665161b8fac331e27d003df441d98e6974140394136f15199
+GET	/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/tasks	listRecordNodeTasks	planning	true	true	14	[["work_items:read"]]	1c0781454b49df9ff6971f76065463dac19f6b48d794eb74859276a5aa42a06d
 GET	/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node	getRecordTaskNodeBinding	planning	true	true	14	[["work_items:read"]]	8f3e6433ec1c3731aa5b79adadea971eb5182929bc2bb6d8ee9cf32a32f78ba6
 PUT	/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node	setRecordTaskNode	planning	true	true	14	[["work_items:read" "work_items:write"]]	a6c4a05bce4103dcf415ab11ba6097ec9cb6ffaaa34cc16da53192d151f15ea9
 PUT	/open/v1/projects/{projectId}/records/{recordId}/plan/date-rules	updateRecordPlanDateRules	planning	true	false	6	[]	29934013ce7b11c6a73946cc541baa60e41b40ba9a5e52923551b1513537470b
@@ -366,14 +368,14 @@ POST	/open/v1/projects/{projectId}/plan-baselines:batch-create	batchCreateRecord
 POST	/open/v1/projects/{projectId}/records	createRecord	workitem	true	true	14	[["work_items:read" "work_items:write"]]	a3e18ba9db5e18fa4f51707952b475ece47d586047fa804b111bba81b41319f6
 GET	/open/v1/projects/{projectId}/records	listRecords	workitem	true	true	14	[["work_items:read"]]	fd6a6cca34ab8ee37a32ac295bf44a6443b9c915676b86c25626c6bd55f79924
 POST	/open/v1/projects/{projectId}/records:query	queryRecords	workitem	true	true	14	[["work_items:read"]]	f9ed300cf4b1d7629b23881e38e172f7fd3a069fc2d25597314054a33b4a89ac
-POST	/open/v1/projects/{projectId}/records:group	groupRecords	workitem	true	false	6	[]	3a8ba92c6b44604e03e0e76fe59b46865984b48119f3d80322c91ea8e8f3e2a3
+POST	/open/v1/projects/{projectId}/records:group	groupRecords	workitem	true	false	6	[]	95de6e36d5cdd2750ac2e27fbf672ddfc56f1ebcd29b0b5e32217faa0a00fde6
 POST	/open/v1/projects/{projectId}/records:select	selectRecords	workitem	true	false	6	[]	3b83413feb15b050a5615142f0860703cdc54edc98990010af1eda93cebb3c30
 POST	/open/v1/projects/{projectId}/record-exports	createRecordExport	workitem	true	false	6	[]	ea0f9d35f6f50094ab10a9e1b761bf9b04102ba90563a5568f9805ddb8d1ed0e
 GET	/open/v1/projects/{projectId}/record-exports	listRecordExports	workitem	true	false	6	[]	0649911589af4c60ae9c996f494d31994ec32ae621d188dd7eda24de7777293d
 GET	/open/v1/projects/{projectId}/record-exports/{exportId}	getRecordExport	workitem	true	false	6	[]	0d1c864642ad839d8fc13b07e16f8672d55fedb5275bb44b50656424717692af
 POST	/open/v1/projects/{projectId}/record-exports/{exportId}:cancel	cancelRecordExport	workitem	true	false	6	[]	5ad3d147e3a78f9d0ef1029bf42be7d64665e380bcd5499b9299beb3bd1ac6b9
 POST	/open/v1/projects/{projectId}/record-exports/{exportId}:download	downloadRecordExport	workitem	true	false	6	[]	8f26e2477ecd2fcef0681cb474567883b73e81f27dc7ad652efc58d29395c3ab
-POST	/open/v1/projects/{projectId}/record-batches	createRecordBatch	workitem	true	false	6	[]	11a3dc9065bb41bc968754a9ce21ea235c59d1ad83978d37df254f6769b6267c
+POST	/open/v1/projects/{projectId}/record-batches	createRecordBatch	workitem	true	false	6	[]	7ca3a083599bd0120a2e8bf5dc51a1fd9e9d77190afe8d3ce9291c272ffbac21
 GET	/open/v1/projects/{projectId}/record-batches	listRecordBatches	workitem	true	false	6	[]	bd2da0e9df5e48775772f58ff4bde8e6392d8be4c84017e41cc1acfd3160b3f5
 GET	/open/v1/projects/{projectId}/record-batches/{batchId}	getRecordBatch	workitem	true	false	6	[]	c295ecafe5ac968e1d21117d1b68d573bdf51f5dc49ee696ed7e83b88fd579c5
 GET	/open/v1/projects/{projectId}/record-batches/{batchId}/rejections	listRecordBatchRejections	workitem	true	false	6	[]	4b980c9b3027f4f1e3bcb12da2f6e8b28f6eb249e04ea36de483fead47cac12a
@@ -386,11 +388,11 @@ POST	/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule	queryPr
 POST	/open/v1/records:query	queryRecordsAcrossProjects	workitem	true	true	14	[["work_items:read"]]	c24ea522abc57969a87b693f8b3b64a0f522ab3f073db941990422b63833ee25
 POST	/open/v1/search	globalSearch	insights	true	true	14	[["work_items:read"] ["projects:read"]]	b7d83b1b939bb3151a36aac576271af4a201216d7be3d3af653506e53976d9c5
 GET	/open/v1/search:suggest	suggestSearch	insights	true	true	14	[["work_items:read"] ["projects:read"]]	e936df8b3efce5a0fba28d3350efa607ad93153d304b8d3fe8b1512a5cf5a137
-POST	/open/v1/projects/{projectId}/records/batch-update:preview	previewRecordBatchUpdate	workitem	true	true	14	[["work_items:read" "work_items:write"]]	da6e4285b9000bce2139a17765a025c08340e4e291761bfb90d6a2e659a23ec3
-POST	/open/v1/projects/{projectId}/records/batch-update:apply	applyRecordBatchUpdate	workitem	true	true	14	[["work_items:read" "work_items:write"]]	f8c879cb166c5200765e1ccce3641a2cd49a57bfc41cd18d48d878955c4e658e
-POST	/open/v1/projects/{projectId}/records/batch-transition:preview	previewRecordBatchTransition	workitem	true	false	6	[]	fc4ddd5129f9ae23d373836e9a9d855369ebc1b7a2ba3f6b54f6fece2b51bcb4
-POST	/open/v1/projects/{projectId}/records/batch-transition:apply	applyRecordBatchTransition	workitem	true	false	6	[]	8adc30a91c82fb5c9d783193ed2d5851397165e4589e3cbbcc7360e62997b22b
-POST	/open/v1/projects/{projectId}/records/batch-transition:targets	listRecordTransitionTargets	workitem	true	false	6	[]	474581b56d8c103c68dffc1822a0810302564d00425fefda0d1b697776c89609
+POST	/open/v1/projects/{projectId}/records/batch-update:preview	previewRecordBatchUpdate	workitem	true	true	14	[["work_items:read" "work_items:write"]]	982766d30c2881f27a7dc8da6a81e83365d84f87d11827c1cc58e75f142a5067
+POST	/open/v1/projects/{projectId}/records/batch-update:apply	applyRecordBatchUpdate	workitem	true	true	14	[["work_items:read" "work_items:write"]]	2ff9ba5ce77fcbfcfc824cc41e594cf7bc6c716565659d3ed8c0ff94fb28f3f3
+POST	/open/v1/projects/{projectId}/records/batch-transition:preview	previewRecordBatchTransition	workitem	true	false	6	[]	f633c5e34e740e4a33e49df353928d13c7a943b60c84ed1c2861a25d06e8f347
+POST	/open/v1/projects/{projectId}/records/batch-transition:apply	applyRecordBatchTransition	workitem	true	false	6	[]	4a1fb524362abd496c806694191b844cf83ca8e4fde87911a1ad3c652bca0893
+POST	/open/v1/projects/{projectId}/records/batch-transition:targets	listRecordTransitionTargets	workitem	true	false	6	[]	4ba8794d198c380956ea21c1b3fb1f3a750bf65abf63987a17f69ffa701ed971
 POST	/open/v1/projects/{projectId}/records:capabilities	listRecordCapabilities	workitem	true	false	6	[]	0640ba2e673892924cf97e2012c25f34006584041c7133852c85caf14c1f116f
 POST	/open/v1/projects/{projectId}/records:attachments	listRecordAttachments	workitem	true	false	6	[]	27652130d9f1f7c186cf48d5b92694c4511028adfd3ac73ff423d7378de1bd79
 POST	/open/v1/projects/{projectId}/records:rank	rankRecords	workitem	true	false	6	[]	97e8ab88b93578cea68af209dca98565ec2f032e00688c94b26d1642f5127b3f
@@ -413,7 +415,7 @@ GET	/open/v1/projects/{projectId}/record-schema	getProjectRecordSchema	workitem	
 GET	/open/v1/projects/{projectId}/workload-source-options	getPanoramaWorkloadSourceOptions	insights	true	false	6	[]	23aaee5796824a784bfc68d4689b668129c63e265d82e3e936acc34032c34b66
 GET	/open/v1/projects/{projectId}/record-types/{typeId}/create-form	getCreateRecordForm	workitem	true	true	14	[["work_items:write"]]	dc26ded3f166c1b422c7ac14e23925175ca7e82e2331846bc53e07ba8764cc6a
 GET	/open/v1/projects/{projectId}/records/archived	listArchivedRecords	workitem	true	false	6	[]	d004aa50e6c4772386958aba142d6e42d19c6afa4a14440ba65bc4244269143b
-GET	/open/v1/projects/{projectId}/records/{recordId}	getRecord	workitem	true	true	14	[["work_items:read"]]	af0e160a35a62b0eb7ed907b980bf5490656de1a28b6f32597bd213c7677fd6c
+GET	/open/v1/projects/{projectId}/records/{recordId}	getRecord	workitem	true	true	14	[["work_items:read"]]	3ec7fa53f96d8c423911b07650598f5379fd71c1ceafd26569f84be4616b6f3a
 GET	/open/v1/projects/{projectId}/records/{recordId}/cross-space-links	listCrossSpaceRecordLinks	workitem	true	true	14	[["work_items:read"]]	bdad7f97ce4c71f0630cf8f2586be9df1012cb9dcaf58b64021e9f3a5d64a090
 GET	/open/v1/projects/{projectId}/records/{recordId}/cross-space-related-view-create-options	listCrossSpaceRelatedViewCreateOptions	workitem	true	true	14	[["work_items:read" "work_items:write"]]	ecf6c5c08d5ef3231313bac8dae40478c89ab05c49bf59402c9de82ec7a79ec4
 POST	/open/v1/projects/{projectId}/records/{recordId}/cross-space-links	createCrossSpaceRecordLink	workitem	true	true	14	[["work_items:write"]]	7cbb2c9aea435eb6479d573de257c918ced942c1fc5f122980d8979a7a8a317e
@@ -432,8 +434,8 @@ GET	/open/v1/projects/{projectId}/record-recycle-bin	listRecordRecycleBin	workit
 POST	/open/v1/projects/{projectId}/record-recycle-bin/{recordId}:restore	restoreRecordFromRecycleBin	workitem	true	false	6	[]	67009e4d567ae3fe7be8d894ba4d16a94d784641a4e8351fe2721e7d0c84b70b
 GET	/open/v1/projects/{projectId}/records/{recordId}/detail-form	getRecordDetailForm	workitem	true	true	14	[["work_items:read"]]	d30c9d65d96c2e3664aee02c22c8909cac2b99e3aabd8c9a8602a5d3210b6feb
 GET	/open/v1/projects/{projectId}/records/{recordId}/charts	listRecordDetailMetricCharts	insights	true	true	14	[["work_items:read"]]	17fe65f914292fbaf35c8186ee0cc4dd3b6cc26cb994062aec4c6e5e941a51b8
-POST	/open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:query	queryRecordDetailMetricChart	insights	true	true	14	[["work_items:read"]]	7d01e171ee75389e27c911e7a553791a924c9c99d4e992392b519faa0a160dbc
-POST	/open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:drilldown	drilldownRecordDetailMetricChart	insights	true	true	14	[["work_items:read"]]	4e7cced1fdf19b2d8dbc1aa3dfac3e5ae141bdf363d0157d295d28bcd1e762bf
+POST	/open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:query	queryRecordDetailMetricChart	insights	true	true	14	[["work_items:read"]]	7de41e229901f195ba913adeeb1df5c609c666511db1fdb778825293d5e33cf6
+POST	/open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:drilldown	drilldownRecordDetailMetricChart	insights	true	true	14	[["work_items:read"]]	60c924f2ec89aeddb687ea190f5e115e6210f20530643b2fa61f8b4b865c8a1f
 GET	/open/v1/projects/{projectId}/records/{recordId}/rollups	getRecordRollups	workitem	true	true	14	[["work_items:read"]]	8472754e6373bdcd62dec55966add1c34e52f81738bae2852837cc46a1a4870f
 GET	/open/v1/projects/{projectId}/records/{recordId}/node-flow	getRecordNodeFlow	workitem	true	false	6	[]	61e8473100eb0f7967b5ede6e965124a45969357d994193cd34ac0cb6c76ceec
 POST	/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}:act	actOnRecordNode	workitem	true	false	6	[]	8b2ecd4a459a4eff51c4a06875ed50397f1b58f24ea5f2fdfd55c071d12ce2f3
@@ -476,12 +478,12 @@ PATCH	/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}	upda
 DELETE	/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}	deleteRecordComment	workitem	true	false	6	[]	2b9c3771bf2187806e42b4132ccd1fa4faff9e8361a415d7e6376f95133a91ca
 PUT	/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}/reactions/{key}	addRecordCommentReaction	workitem	true	false	6	[]	5b32658021f6c5d57a0bb7ecac4be486cebe88020c440233b8b1d435c6bc1a76
 DELETE	/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}/reactions/{key}	removeRecordCommentReaction	workitem	true	false	6	[]	1055e07f734bc7dba982f771f749105d9db315af3db2da33c96cdd1ec3f87ecf
-GET	/open/v1/projects/{projectId}/records/{recordId}/time-entries	listWorkTimeEntries	planning	true	false	6	[]	367f2d44bb14249bd60f01ce00ecb596e386e54daf97dba450b58660f3d87d87
-GET	/open/v1/projects/{projectId}/records/{recordId}/time-entries/summary	workTimeSummary	planning	true	false	6	[]	513ee0e49c4d264f40121d0a6cdc0f576bea001edba011ab89a2681315375a43
+GET	/open/v1/projects/{projectId}/records/{recordId}/time-entries	listWorkTimeEntries	planning	true	false	6	[]	44b53cb7da0b4a65d092d7b511251b28e8fe386866863381c93fecaa91c7c236
+GET	/open/v1/projects/{projectId}/records/{recordId}/time-entries/summary	workTimeSummary	planning	true	false	6	[]	db686e8dec7673e8b1661c111a9da67c242697105423866dc62eecfa6b304952
 POST	/open/v1/projects/{projectId}/records/{recordId}/time-entries	createWorkTimeEntry	planning	true	false	6	[]	427ce8822fc3877f84e13bfd54f174befe7eff2ff50e4dd273876552c0d09459
 PUT	/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}	updateWorkTimeEntry	planning	true	false	6	[]	885e9254747e8feeab97c1106852987731cbdfa4d5a147704233410785be7e40
 DELETE	/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}	voidWorkTimeEntry	planning	true	false	6	[]	6afa84789cf4cb8ada551defda257b0d2497de7b3f2aa31e9f7069c9c4e909e2
-GET	/open/v1/projects/{projectId}/records/{recordId}/links	listRecordLinks	workitem	true	true	14	[["work_items:read"]]	b5f932d5635f992f44a6a65e1d6bbb180ecf46ef7991ddc5a96a1764ba11d796
+GET	/open/v1/projects/{projectId}/records/{recordId}/links	listRecordLinks	workitem	true	true	14	[["work_items:read"]]	ad48173b29f77b00303519770fbbae1786737bc039b971779aed109087fd8463
 GET	/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}	readRecordRelatedView	workitem	true	true	14	[["work_items:read"]]	f43246729987e4daa021b90a630f1f3cdc93c9f1841be2f508d87e85e256b6de
 POST	/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}:query	queryRecordRelatedView	workitem	true	true	14	[["work_items:read"]]	9840aa69f125d2dbd39e0c6847131a6b449f479c92936e3309ff722f08282bc0
 GET	/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/settings	getRecordRelatedViewSettings	insights	true	false	6	[]	cab924fcf482286ea352e12f781382e367934e4a65728e7bcf8d4bcc1f7faace

@@ -224,9 +224,9 @@ func TestPanoramaWorkloadTimelinePageSummariesAndState(t *testing.T) {
 	labels := map[string]string{"a": "A", "b": "B"}
 	workTimes := map[string]planningbiz.MemberWorkTime{
 		"a": {
-			MemberID:     "a",
-			DailyMinutes: intPtr(360),
-			Absences:     []planningbiz.MemberWorkTimeAbsence{{StartDate: "2026-12-09", EndDate: "2026-12-09", Minutes: 0}},
+			MemberID:        "a",
+			WorkingWeekdays: []planningbiz.MemberWorkTimeWeekday{{Weekday: 1, Minutes: 360}, {Weekday: 3, Minutes: 420}},
+			Absences:        []planningbiz.MemberWorkTimeAbsence{{StartDate: "2026-12-09", EndDate: "2026-12-09", Minutes: 0}},
 		},
 	}
 	render := func(query panoramaquery.WorkloadTimelineInput, scope, state string) (panoramaquery.WorkloadTimelinePage, error) {
@@ -277,13 +277,30 @@ func TestPanoramaWorkloadTimelinePageSummariesAndState(t *testing.T) {
 	assertPanoramaError(t, err, "stale_query_cursor")
 
 	labels["b"] = "B"
-	workTimes["hidden"] = planningbiz.MemberWorkTime{MemberID: "hidden", DailyMinutes: intPtr(240)}
+	workTimes["hidden"] = planningbiz.MemberWorkTime{MemberID: "hidden", WorkingWeekdays: []planningbiz.MemberWorkTimeWeekday{{Weekday: 1, Minutes: 240}}}
 	if _, err := render(input, "scope", "authorization"); err != nil {
 		t.Fatalf("invisible member work time invalidated cursor: %v", err)
 	}
-	workTimes["a"] = planningbiz.MemberWorkTime{MemberID: "a", DailyMinutes: intPtr(300)}
+	// Wednesday is fully covered by an absence, so its working minutes are invisible.
+	workTimes["a"].WorkingWeekdays[1].Minutes = 180
+	if _, err := render(input, "scope", "authorization"); err != nil {
+		t.Fatalf("absence-capped weekday invalidated cursor: %v", err)
+	}
+	workTimes["a"].WorkingWeekdays[0].Minutes = 300
 	_, err = render(input, "scope", "authorization")
 	assertPanoramaError(t, err, "stale_query_cursor")
+
+	clear(workTimes)
+	input.Cursor = ""
+	defaults, err := render(input, "scope", "authorization")
+	if err != nil || defaults.NextCursor == "" {
+		t.Fatalf("calendar-only page: %+v, %v", defaults, err)
+	}
+	input.Cursor = defaults.NextCursor
+	workTimes["a"] = planningbiz.MemberWorkTime{MemberID: "a", WorkingWeekdays: []planningbiz.MemberWorkTimeWeekday{}, Revision: 1}
+	if _, err := render(input, "scope", "authorization"); err != nil {
+		t.Fatalf("saving an empty week changed the effective calendar: %v", err)
+	}
 }
 
 func TestPanoramaWorkloadRevisionFollowsEffectiveSourcesAndPreferences(t *testing.T) {

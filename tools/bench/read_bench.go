@@ -293,7 +293,7 @@ func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manife
 	scheduleSvc := queryschedule.NewService(tx)
 	panoramaSvc := querypanorama.NewService(tx)
 	metricsSvc := querymetrics.NewService(tx)
-	workItemSvc := queryworkitem.NewService(tx)
+	workItemSvc := workitemproviders.NewQueryService(tx)
 	workItemDomainSvc := benchmarkWorkItems(tx, hooks)
 	projects := workitemproviders.NewProjectReader(tx)
 	planningSvc := benchmarkPlanning(tx, nil)
@@ -387,7 +387,7 @@ func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manife
 		if openErr == nil {
 			defer tracedDB.Close()
 			tracedTx := platformdb.NewTxManager(tracedDB)
-			tracedWorkItem = queryworkitem.NewService(tracedTx)
+			tracedWorkItem = workitemproviders.NewQueryService(tracedTx)
 			tracedWorkItemDomain = benchmarkWorkItems(tracedTx, benchmarkCrossSpace(tracedDB).Hooks())
 			tracedProjects = workitemproviders.NewProjectReader(tracedTx)
 			tracedPlanning = benchmarkPlanning(tracedTx, nil)

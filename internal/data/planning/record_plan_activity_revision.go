@@ -69,7 +69,7 @@ func (access planAccess) loadPlanActivityRevisions(ctx context.Context, rootID s
 	}
 	if workItems == nil {
 		var err error
-		workItems, err = access.loadWorkItemRevisions(ctx, workitemmodel.NormalizeRecordNodeRevisionIDs(ids), true)
+		workItems, err = access.loadWorkItemRevisions(ctx, workitemmodel.NormalizeRecordNodeRevisionIDs(ids), access.writing || access.actor.IsApplication())
 		if err != nil {
 			return nil, err
 		}
@@ -231,7 +231,7 @@ func (s *Service) RecordPlanActivityRevision(ctx context.Context, actor planning
 		if err != nil {
 			return err
 		}
-		if err := access.requireRecordVisibility(ctx, rootID, true); err != nil {
+		if err := access.requireRecordVisibility(ctx, rootID, actor.IsApplication()); err != nil {
 			return err
 		}
 		if endpoint.NodeID == "" {
@@ -263,7 +263,7 @@ func projectRecordPlanPublicRevisions(ctx context.Context, access planAccess, ro
 			targets = append(targets, planningmodel.PlanActivityEndpoint{RecordID: row.RecordID, NodeID: row.NodeID})
 		}
 	}
-	workItems, err := access.loadWorkItemRevisions(ctx, records, true)
+	workItems, err := access.loadWorkItemRevisions(ctx, records, access.actor.IsApplication())
 	if err != nil {
 		return "", err
 	}
