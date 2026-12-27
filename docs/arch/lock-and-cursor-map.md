@@ -60,6 +60,7 @@ Wave C 下沉项目锁时，必须重新核对同一事务连续追加多批通�
 | Webhook 入队与出站 | 每个订阅按已扫描的提交序号推进。投递记录保存原始 outbox 位置、事件 ID、租约和重试。重试可乱序到达，接收方以事件 ID 去重并以资源修订判先后。出站复核活授权和当前客户投影。 [入队](../../internal/data/openplatform/webhook_delivery_enqueue.go) · [出站](../../internal/data/openplatform/webhook_delivery_worker.go) |
 | 自动化事件消费和计划扫描 | 规则发布锁定项目流并记下生效水位。事件动作结果、去重凭据和单规则修订的提交序号同事务推进。定时触发使用独立 occurrence 或批次凭据，运行记录的 trigger_position 保留原始 outbox 位置。 [规则水位](../../internal/data/automation/configuration.go) · [消费](../../internal/data/automation/worker.go) |
 | event_relay_queue.stream_sequence | 受管事务提交前按租户、作用域类别、作用域 ID 的 C 排序锁流。每个流为仍存在的出箱行分配连续区间，保持事务内发件顺序。流锁持有到提交或回滚，提交序号只在同一流内比较。中继只领取本流最早未发布的事件。 [取号](../../internal/data/outbox/outbox.go) · [租约](../../internal/data/outbox/relay.go) |
+| event_relay_queue_v2.stream_sequence | 每条流由租户、来源、目的地和分区键确定，提交前按此顺序以 C 排序锁流。暂存的消息在这时取号、编码，并批量写入发件箱和队列。保存点回滚会丢弃其后暂存的消息，不占号。 [取号](../../internal/data/outbox/message.go) |
 | Kafka 消费与投影 | DB 的 `next_offset` 锁按 consumer/cluster/topic/group/partition 绑定，inbox 事实去重与位移推进同一事务。启动检查 broker 已提交位移有数据库证据；重建取本地 inbox 事实，保持消费水位口径独立。 [消费位移](../../internal/data/outbox/projection_offsets.go) · [投影](../../internal/data/outbox/projection.go) |
 | 项目查询、树形与公式 | 主列表游标含过滤范围、主体、配置修订、视图投影修订、适用的业务线目录版本。排序锚点是标题或创建时刻再加稳定 ID；按字段排序时，锚点是各排序键的值、创建时刻和稳定 ID。树形在同一编码上加入层级/父项作用域。 [项目游标](../../internal/data/query/workitem/query_sql.go) · [树](../../internal/data/query/views/tree_sql.go) · [公式](../../internal/data/query/workitem/formula.go) |
 | 跨项目、关联和全景查询 | 跨项目游标绑定来源与排序坐标；关联类还绑定图/锚点，上游修订变化时要求从首屏重开。全景基于视图与来源状态，工作负荷时间线使用范围和指纹绑定偏移；偏移依附当前快照状态。 [跨项目](../../internal/data/query/workitem/cross_project.go) · [关联详情](../../internal/data/workitem/related_view_read.go#L279) · [全景](../../internal/data/query/panorama/view_query.go#L1169) · [时间线](../../internal/data/query/panorama/workload_timeline.go#L964) |
@@ -67,7 +68,7 @@ Wave C 下沉项目锁时，必须重新核对同一事务连续追加多批通�
 | 历史、通知、回收站及列表 | 历史与通知使用范围绑定的时间和 ID，通知依据 `latest_at`，其归并更新可以影响下一页。评论、评审问题、同步收据也用历史位置编码按各自顺序翻页。回收站使用删除时间和 ID。上述键用于查询续页。 [历史](../../internal/data/workitem/service.go#L382) · [通知](../../internal/data/notification/member_notifications.go#L157) · [跨空间收据](../../internal/data/crossspace/sync_receipts.go#L19) · [回收站](../../internal/data/views/service.go#L268) |
 | 工作队列领取键 | 导入按会话与行序推进，跨空间按到期时间和任务坐标领取，类型复用和节点意图按到期时间和稳定 ID 重选。`SKIP LOCKED` 代表本轮跳过竞争者；是否完成由状态、版本或收据判定。 [导入](../../internal/data/importexport/worker.go#L75) · [跨空间](../../internal/data/crossspace/worker.go#L251) · [节点意图](../../internal/data/workitem/node_intents.go#L436) |
 
-**事务边界。** 提交前从本事务可见的发件行构造队列，保存点回滚丢弃的发件不会进入队列或占用提交序号。订阅和规则就绪水位在业务授权锁之后、事件流锁之内读取。空流可持有零水位，首个事件从一开始。中继队列保存事务追踪上下文，Kafka 发布和消费沿该上下文衔接。
+**事务边界。** 版本一在提交前从本事务可见的发件行构造队列，保存点回滚丢弃的发件不会进入队列或占用提交序号。订阅和规则就绪水位在业务授权锁之后、事件流锁之内读取。空流可持有零水位，首个事件从一开始。中继队列保存事务追踪上下文，Kafka 发布和消费沿该上下文衔接。
 
 **空库初始化。** `ones migrate` 从单一基线创建事件流、订阅起始序号和后台水位。就绪检查核对基线校验和及当前角色的有效权限。开发期修改基线后，初始化新的开发数据库。 [建库基线](../../internal/data/schema/migrations/0001_baseline.sql) · [就绪检查](../../internal/data/schema/runtime_schema.go)
 
