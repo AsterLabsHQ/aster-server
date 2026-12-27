@@ -146,7 +146,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	installation, err := world.OpenPlatform.InstallApplication(ctx, actorSubject(admin), admin.RequestID, openplatformbiz.InstallApplicationInput{ApplicationID: appDefinition.ID, Scopes: scopes})
 	must(t, err)
 	for _, project := range []definitionmodel.Project{main, left} {
-		_, err := world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+		_, err := world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 		must(t, err)
 	}
 	application := func(scopes []string) testworld.Actor {
@@ -167,7 +167,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	_, err = attach(app, appAnchor, appGuard, a, b)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	assertPersisted(appAnchor, 0)
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, left.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, left.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	_, err = attach(app, appAnchor, appGuard, a, c)
 	must(t, err)

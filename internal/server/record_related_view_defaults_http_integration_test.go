@@ -190,7 +190,7 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 	installation := configurationHTTPDecode[openplatformbiz.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", admin,
 		openplatformbiz.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes}, http.StatusCreated)
 	h.request(http.MethodPut, "/open/v1/application-installations/"+installation.Installation.ID+"/projects/"+project.ID,
-		admin, map[string]string{"role": "viewer"}, http.StatusOK)
+		admin, map[string]any{"role": "viewer", "automationAssign": false}, http.StatusOK)
 	basic := &http.Request{Header: make(http.Header)}
 	basic.SetBasicAuth(installation.ClientID, installation.ClientSecret)
 	appToken := configurationHTTPDecode[openplatformbiz.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basic.Header.Get("Authorization"),

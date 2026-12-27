@@ -180,7 +180,7 @@ func TestSQ6OrdinaryWorkItemAuthorizationFollowsCommitOrderOnPostgres(t *testing
 			revokeSQL:    `DELETE FROM application_project_grants WHERE (tenant_id,project_id,installation_id)=($1,$2,$3)`,
 			revokerQuery: "DELETE FROM application_project_grants", lockQuery: "FOR SHARE OF grant_role",
 			restore: func(ctx context.Context) error {
-				_, err := platform.PutApplicationProjectGrant(ctx, admin, "", installation.Installation.ID, f.projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+				_, err := platform.PutApplicationProjectGrant(ctx, admin, "", installation.Installation.ID, f.projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 				return err
 			},
 		},

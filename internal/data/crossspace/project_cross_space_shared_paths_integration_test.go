@@ -130,7 +130,7 @@ func TestProjectCrossSpaceSharedPathsOnPostgres(t *testing.T) {
 	}
 	cleared, err := set(admin, updated.Revision, &crossspacemodel.CrossSpaceCandidateScope{})
 	must(t, err)
-	if cleared.Revision != updated.Revision+1 || cleared.Bindings[0].CandidateScope != nil {
+	if cleared.Revision != updated.Revision+1 || cleared.Bindings[0].CandidateScope == nil || !cleared.Bindings[0].CandidateScope.Empty() {
 		t.Fatalf("revoked path could not be removed: %+v", cleared)
 	}
 	_, err = set(admin, cleared.Revision, &crossspacemodel.CrossSpaceCandidateScope{SharedPath: &path})

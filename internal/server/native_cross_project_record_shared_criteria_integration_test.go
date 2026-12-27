@@ -160,7 +160,7 @@ func TestCrossProjectRecordSharedCriteriaOnPostgres(t *testing.T) {
 	assertIDs(queryACL(member, &workitemqueryfixture.PortableFilter{Any: []workitemqueryfixture.PortableFilter{isEmpty, *stage}}), empty.ID, wrongKind.ID)
 
 	installation := installViewFixtureApp(t, repo, admin, first, "共享查询应用", "viewer", []string{openplatformbiz.ApplicationScopeWorkItemsRead})
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, second.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, second.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	app := issueViewFixtureApp(t, repo, installation, nil)
 	assertIDs(queryACL(app, &isEmpty))

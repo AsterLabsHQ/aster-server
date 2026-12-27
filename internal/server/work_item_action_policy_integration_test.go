@@ -345,7 +345,7 @@ func TestWorkItemActionPolicyOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, app), project.ID, appIssue.ID, workitemtx.UpdateRecordTxInput{Revision: appIssue.Revision, Status: &closed})
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, app), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "项目未授予写权限"}, "")
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")

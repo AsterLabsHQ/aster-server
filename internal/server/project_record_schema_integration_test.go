@@ -74,7 +74,7 @@ func TestProjectRecordSchemaOnPostgres(t *testing.T) {
 	must(t, err)
 	credential, err := world.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformbiz.InstallApplicationInput{ApplicationID: application.ID, Scopes: scopes})
 	must(t, err)
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	app := issueEventTestPrincipal(t, world, credential, nil)
 	eventsOnly := issueEventTestPrincipal(t, world, credential, []string{openplatformbiz.ApplicationScopeEventsRead})
@@ -249,7 +249,7 @@ func TestProjectRecordSchemaOnPostgres(t *testing.T) {
 		t.Fatal("a leased configuration event remained deliverable after grant revocation")
 	}
 	must(t, world.OpenPlatform.FinishWebhookDelivery(ctx, *job, webhookclient.DeliveryResult{StatusCode: 204}))
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	_, err = world.WorkItems.ProjectRecordSchema(ctx, workItemActorForAPITest(t, app), project.ID)
 	must(t, err)

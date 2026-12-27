@@ -19,7 +19,9 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	viewsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/views"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
@@ -30,7 +32,6 @@ type crossProjectRecordAccess struct {
 }
 
 type crossProjectRecordCursor struct {
-	Version      int       `json:"v"`
 	Scope        string    `json:"scope"`
 	Config       string    `json:"config"`
 	Directory    string    `json:"directory"`
@@ -1032,23 +1033,17 @@ func decodeCrossProjectRecordCursor(input workitemquery.CrossProjectRecordQueryI
 		return crossProjectRecordCursor{}, nil
 	}
 	badCursor := errs.Invalid("invalid_cursor", "跨项目工作项查询分页标识无效或不属于此查询")
-	if len(input.Cursor) > 4096 {
-		return crossProjectRecordCursor{}, badCursor
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(input.Cursor)
-	if err != nil || !utf8.Valid(raw) {
-		return crossProjectRecordCursor{}, badCursor
-	}
 	var position crossProjectRecordCursor
-	if json.Unmarshal(raw, &position) != nil || position.Scope != scope || position.Config == "" || position.Directory == "" ||
+	if !validate.DecodeCursor(input.Cursor, 4096, &position) || position.Scope != scope ||
+		!validate.ValidCursorDigest(position.Config) || !validate.ValidCursorDigest(position.Directory) ||
 		!ValidWorkItemID(position.RecordID) || position.CreatedAt.IsZero() ||
 		!slices.ContainsFunc(input.Projects, func(project workitemquery.CrossRecordProjectQuery) bool {
 			return project.ProjectID == position.ProjectID
 		}) {
 		return crossProjectRecordCursor{}, badCursor
 	}
-	if input.Sort == nil && (position.Version != 1 || position.SortRevision != "") ||
-		input.Sort != nil && (position.Version != 2 || !workitemquery.WorkItemRevision(position.SortRevision).Valid()) {
+	if input.Sort == nil && position.SortRevision != "" ||
+		input.Sort != nil && !viewsquery.ValidHexSHA256(position.SortRevision) {
 		return crossProjectRecordCursor{}, badCursor
 	}
 	return position, nil
@@ -1085,7 +1080,7 @@ func crossProjectRecordCreatedPage(ctx context.Context, limit int, page workitem
 	if more {
 		last := candidates[len(candidates)-1]
 		page.NextCursor, err = encodeCrossProjectRecordCursor(crossProjectRecordCursor{
-			Version: 1, Scope: scope, Config: config, Directory: directory,
+			Scope: scope, Config: config, Directory: directory,
 			ProjectID: sources[last.sourceIndex].project.ProjectID, RecordID: last.id, CreatedAt: last.createdAt.UTC(),
 		})
 	}
@@ -1471,7 +1466,7 @@ func crossProjectRecordSortedPage(ctx context.Context, input workitemquery.Cross
 			return workitemquery.CrossProjectRecordQueryPage{}, err
 		}
 		cursor, err := encodeCrossProjectRecordCursor(crossProjectRecordCursor{
-			Version: 2, Scope: scope, Config: config, Directory: directory,
+			Scope: scope, Config: config, Directory: directory,
 			ProjectID: projectID, RecordID: last.id, CreatedAt: last.createdAt, SortRevision: sortRevision,
 		})
 		if err != nil {

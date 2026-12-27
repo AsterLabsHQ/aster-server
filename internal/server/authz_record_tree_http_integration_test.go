@@ -208,7 +208,7 @@ func installTreeReaderApplication(world authzWorkItemWorld) (authorization, gran
 	installation := configurationHTTPDecode[openplatformbiz.ApplicationInstallationCredential](world.http, http.MethodPost, "/open/v1/application-installations", world.owner,
 		openplatformbiz.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes}, http.StatusCreated)
 	grantPath = "/open/v1/application-installations/" + installation.Installation.ID + "/projects/" + world.project.ID
-	world.http.request(http.MethodPut, grantPath, world.owner, map[string]string{"role": "viewer"}, http.StatusOK)
+	world.http.request(http.MethodPut, grantPath, world.owner, map[string]any{"role": "viewer", "automationAssign": false}, http.StatusOK)
 	basic := &http.Request{Header: make(http.Header)}
 	basic.SetBasicAuth(installation.ClientID, installation.ClientSecret)
 	token := configurationHTTPDecode[openplatformbiz.ApplicationAccessToken](world.http, http.MethodPost, "/oauth/token", basic.Header.Get("Authorization"),

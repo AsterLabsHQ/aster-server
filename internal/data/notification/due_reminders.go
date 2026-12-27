@@ -153,7 +153,7 @@ func loadDueNotificationCandidates(ctx context.Context, tx *sql.Tx, now time.Tim
 			AND attempt.snapshot->>'archivedByWorkflowMigration' IS DISTINCT FROM 'true'
 		JOIN LATERAL jsonb_array_elements(flow.snapshot #> '{nodeFlow,nodes}') node(def)
 			ON node.def->>'id' = attempt.node_id
-			AND COALESCE(node.def->>'completion', 'any') <> 'automatic'
+			AND node.def->>'completion' IN ('any', 'all')
 			AND node.def->>'assigneeMode' IN ('role_linked', 'direct', 'role_scope')
 		JOIN project_members recipient
 			ON (recipient.tenant_id, recipient.project_id) = (r.tenant_id, r.project_id)

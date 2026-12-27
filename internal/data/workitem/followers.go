@@ -213,8 +213,8 @@ func recordFollowerPosition(cursor string) (string, error) {
 	if len(cursor) > 256 {
 		return "", invalid("invalid_cursor", "关注人列表分页标识无效")
 	}
-	value, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil || !workitembiz.ConfigIdentifier.Match(value) {
+	value, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
+	if err != nil || base64.RawURLEncoding.EncodeToString(value) != cursor || !workitembiz.ConfigIdentifier.Match(value) {
 		return "", invalid("invalid_cursor", "关注人列表分页标识无效")
 	}
 	return string(value), nil

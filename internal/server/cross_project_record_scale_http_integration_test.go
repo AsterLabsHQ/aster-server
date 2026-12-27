@@ -108,7 +108,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 		if _, err := newDefinitionTestService(db, identity).SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.ID, "viewer"); err != nil {
 			t.Fatalf("grant member project %d: %v", i+1, err)
 		}
-		if _, err := platform.PutApplicationProjectGrant(ctx, subject, "cross-project-scale-http-test", installation.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"}); err != nil {
+		if _, err := platform.PutApplicationProjectGrant(ctx, subject, "cross-project-scale-http-test", installation.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false}); err != nil {
 			t.Fatalf("grant OAuth application project %d: %v", i+1, err)
 		}
 	}

@@ -53,7 +53,7 @@ func TestProjectAutomationTemplateActivationOnPostgres(t *testing.T) {
 		must(t, err)
 		id := credential.Installation.ID
 		if role != "" {
-			_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, id, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: role})
+			_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, id, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: role, AutomationAssign: false})
 			must(t, err)
 		}
 		return id

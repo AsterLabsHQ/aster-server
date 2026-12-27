@@ -183,7 +183,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	}
 	_, err = patch(app, nodeGate)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, predecessorProject.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, predecessorProject.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	_, err = patch(app, nodeGate)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")

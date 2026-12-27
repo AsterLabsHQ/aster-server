@@ -184,7 +184,7 @@ func TestRecordLinkPagesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, app), other.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, other.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, other.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	_, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, app), other.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
@@ -232,7 +232,7 @@ func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner
 	must(t, err)
 	credential, err := world.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, owner), owner.RequestID, openplatformbiz.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: role})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: role, AutomationAssign: false})
 	must(t, err)
 	return credential
 }
@@ -289,7 +289,7 @@ func TestApplicationLinkEventsOnPostgres(t *testing.T) {
 		}
 	}
 	assertDenied(write, appLink, http.StatusForbidden, "project_read_only")
-	_, err := world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err := world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	assertDenied(read, appLink, http.StatusForbidden, "insufficient_scope")
 	assertDenied(write, privateLink, http.StatusNotFound, "record_not_found")

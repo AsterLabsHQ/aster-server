@@ -142,7 +142,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	first.Revision = withFinish.ActivityRevision
 	_, err = save(app, b, first)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, second.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, second.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	if visible := list(app, a, planningbiz.CrossProjectPlanDateRuleQuery{}); len(visible.Items) != 2 {
 		t.Fatalf("app with both readable projects did not find its rules: %+v", visible)

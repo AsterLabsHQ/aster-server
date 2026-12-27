@@ -84,6 +84,7 @@ func TestAutomationStatusTransitionTriggerCompatibility(t *testing.T) {
 		{name: "collection includes another status", trigger: statusFilter("flow", "in", "closed")},
 		{name: "collection excludes source", trigger: statusFilter("flow", "not_in", "open")},
 		{name: "collection excludes another status", trigger: statusFilter("flow", "not_in", "closed"), valid: true},
+		{name: "collection default workflow with named action", trigger: statusFilter("", "in", "open")},
 		{name: "collection different workflow", trigger: statusFilter("other", "in", "open")},
 		{name: "collection active node", trigger: collection(automationmodel.AutomationCollectionFilter{Kind: AutomationCollectionFilterActiveNode,
 			WorkflowID: "flow", NodeIDs: []string{"review"}})},
@@ -117,6 +118,7 @@ func TestAutomationStatusTransitionPublication(t *testing.T) {
 		{"two-hop edge", false, func(config *ProjectDefinition, _ *automationmodel.AutomationAction) {
 			config.Workflows[0].Transitions = []ProjectWorkflowTransition{{From: "open", To: "active"}, {From: "active", To: "closed"}}
 		}},
+		{"missing workflow on bound type", false, func(_ *ProjectDefinition, action *automationmodel.AutomationAction) { action.WorkflowID = "" }},
 		{"edge in a different workflow", false, func(_ *ProjectDefinition, action *automationmodel.AutomationAction) { action.WorkflowID = "unbound" }},
 		{"node flow", false, func(config *ProjectDefinition, _ *automationmodel.AutomationAction) {
 			config.Workflows[0].NodeFlow = &ProjectNodeFlow{}

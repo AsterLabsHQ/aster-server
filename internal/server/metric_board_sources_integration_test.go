@@ -125,7 +125,7 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 
 	scopes := []string{openplatformbiz.ApplicationScopeWorkItemsRead}
 	credential := installViewFixtureApp(t, repo, admin, home, "看板只读验证", "viewer", scopes)
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, other.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, other.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	app := issueViewFixtureApp(t, repo, credential, scopes)
 	verify := func(actor testworld.Actor, chart viewsmodel.MetricBoardChart, expectedTotal string, want ...string) metricsfixture.MetricBoardChartDrilldownInput {

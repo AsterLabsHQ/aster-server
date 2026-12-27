@@ -10,6 +10,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
@@ -38,17 +39,9 @@ func parseRecordPresetPagination(query workitemquery.RecordPresetListQuery, acto
 		return limit, recordPresetCursor{Scope: scope}, nil
 	}
 	invalidCursor := errs.Invalid("invalid_cursor", "预设分页标识无效")
-	if len(query.Cursor) > workitemquery.MaxRecordPresetCursorBytes {
-		return 0, recordPresetCursor{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(query.Cursor)
 	var pos recordPresetCursor
-	if err != nil || json.Unmarshal(raw, &pos) != nil || pos.Scope != scope ||
+	if !validate.DecodeCursor(query.Cursor, workitemquery.MaxRecordPresetCursorBytes, &pos) || pos.Scope != scope ||
 		!workitemmodel.ValidWorkItemID(pos.ID) || pos.SortKey == "" || strings.ContainsRune(pos.SortKey, 0) {
-		return 0, recordPresetCursor{}, invalidCursor
-	}
-	expected, err := encodeRecordPresetCursor(scope, pos.SortKey, pos.ID)
-	if err != nil || expected != query.Cursor {
 		return 0, recordPresetCursor{}, invalidCursor
 	}
 	return limit, pos, nil

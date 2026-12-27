@@ -55,7 +55,7 @@ func newEventTenantTestFixture(t *testing.T, ctx context.Context, conn *sql.DB, 
 		openplatformbiz.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	mustOpenPlatform(t, err)
 	id := credential.Installation.ID
-	_, err = service.PutApplicationProjectGrant(ctx, owner, "grant-events-project", id, project, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = service.PutApplicationProjectGrant(ctx, owner, "grant-events-project", id, project, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	mustOpenPlatform(t, err)
 	token, err := service.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, nil)
 	mustOpenPlatform(t, err)
@@ -142,7 +142,7 @@ func TestEventFeedScopeAndGrantEpochOnPostgres(t *testing.T) {
 	requireOpenPlatformError(t, err, http.StatusUnauthorized, "invalid_token")
 
 	mustOpenPlatform(t, f.service.RemoveApplicationProjectGrant(f.ctx, f.owner, "revoke-events", f.installation, f.project))
-	_, err = f.service.PutApplicationProjectGrant(f.ctx, f.owner, "regrant-events", f.installation, f.project, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = f.service.PutApplicationProjectGrant(f.ctx, f.owner, "regrant-events", f.installation, f.project, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	mustOpenPlatform(t, err)
 	_, err = read(f.reader, actual.NextCursor)
 	requireOpenPlatformError(t, err, http.StatusGone, "event_subscription_revoked")

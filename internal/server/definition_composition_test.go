@@ -52,7 +52,7 @@ func TestProjectSettingsRouteContract(t *testing.T) {
 	}
 	for _, body := range []string{
 		`{"name":"新名称","accessRequestsEnabled":true}`,
-		`{"name":"新名称","expectedName":"旧名称"}`,
+		`{"expectedName":"旧名称"}`,
 		`{"name":"新名称","expectedName":null,"accessRequestsEnabled":true}`,
 		`{"name":"新名称","expectedName":"旧名称","accessRequestsEnabled":null}`,
 		`{"name":"新名称","expectedName":"旧名称","accessRequestsEnabled":"true"}`,
@@ -68,12 +68,17 @@ func TestProjectSettingsRouteContract(t *testing.T) {
 	}
 	res := request(http.MethodPut, testToken, `{"name":"新名称","expectedName":"旧名称","accessRequestsEnabled":true}`)
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"name":"新名称"`) ||
-		data.input != (definitionbiz.UpdateProjectSettingsInput{Name: "新名称", ExpectedName: "旧名称", AccessRequestsEnabled: true}) {
+		data.input.Name != "新名称" || data.input.ExpectedName != "旧名称" ||
+		data.input.AccessRequestsEnabled == nil || !*data.input.AccessRequestsEnabled {
 		t.Fatalf("update %d: %s, input %+v", res.Code, res.Body, data.input)
 	}
 	res = request(http.MethodPut, testToken, `{"name":"旧名称","expectedName":"旧名称","accessRequestsEnabled":false}`)
-	if res.Code != http.StatusOK || data.input.AccessRequestsEnabled {
+	if res.Code != http.StatusOK || data.input.AccessRequestsEnabled == nil || *data.input.AccessRequestsEnabled {
 		t.Fatalf("explicit false lost: %d %s, input %+v", res.Code, res.Body, data.input)
+	}
+	res = request(http.MethodPut, testToken, `{"name":"新名称","expectedName":"旧名称"}`)
+	if res.Code != http.StatusOK || data.input != (definitionbiz.UpdateProjectSettingsInput{Name: "新名称", ExpectedName: "旧名称"}) {
+		t.Fatalf("rename supplied an access policy: %d %s, input %+v", res.Code, res.Body, data.input)
 	}
 }
 

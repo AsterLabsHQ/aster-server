@@ -49,7 +49,7 @@ func TestRecordQueryBusinessLineCursorScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	order := recordQueryOrderFor(input.Sort, viewsquery.SavedView{})
-	row := recordQueryRow{RecordQueryItem: workitemquery.RecordQueryItem{ID: "018fa000-0000-7000-8000-000000000001", CreatedAt: time.Now().UTC()}}
+	row := recordQueryRow{RecordQueryItem: workitemquery.RecordQueryItem{ID: "018fa000-0000-7000-8000-000000000001", CreatedAt: time.Now().UTC()}, titleKey: "record"}
 	cursor, err := encodeRecordQueryCursor(firstScope, 1, "", nil, order, row)
 	if err != nil {
 		t.Fatal(err)

@@ -67,7 +67,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	fromIteration := createRelation("Roadmap 下的迭代", roadmap, iteration, nil)
 	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), source.ID, crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{
 		Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{
-			{TypeID: "bug", FieldID: "roadmap", RelationID: fromSource.ID},
+			{TypeID: "bug", FieldID: "roadmap", RelationID: fromSource.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}},
 			{TypeID: "bug", FieldID: "iteration", RelationID: main.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{
 				SharedPath: &crossspacemodel.CrossSpaceCandidateSharedPath{SourceRelationID: fromSource.ID, TargetRelationID: fromIteration.ID},
 			}},
@@ -200,7 +200,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 			{TypeID: "bug", FieldID: "roadmap", RelationID: fromSource.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{
 				SharedPath: &crossspacemodel.CrossSpaceCandidateSharedPath{SourceRelationID: main.ID, TargetRelationID: fromIteration.ID},
 			}},
-			{TypeID: "bug", FieldID: "iteration", RelationID: main.ID},
+			{TypeID: "bug", FieldID: "iteration", RelationID: main.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}},
 		},
 	})
 	must(t, err)
@@ -212,14 +212,14 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 		ExpectedRevision: cycleBindings.Revision,
 		Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{
 			{TypeID: "bug", FieldID: "roadmap", RelationID: fromSource.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}},
-			{TypeID: "bug", FieldID: "iteration", RelationID: main.ID},
+			{TypeID: "bug", FieldID: "iteration", RelationID: main.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}},
 		},
 	})
 	must(t, err)
 
 	writeOnly := installLinkTestApplication(t, world, admin, source, "只写路径应用", "editor", []string{openplatformbiz.ApplicationScopeWorkItemsWrite})
 	for _, project := range []definitionmodel.Project{iteration, roadmap} {
-		_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, writeOnly.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+		_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, writeOnly.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 		must(t, err)
 	}
 	writeApp := issueEventTestPrincipal(t, world, writeOnly, nil)
@@ -230,12 +230,12 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 
 	readWrite := installLinkTestApplication(t, world, admin, source, "读写路径应用", "editor",
 		[]string{openplatformbiz.ApplicationScopeWorkItemsRead, openplatformbiz.ApplicationScopeWorkItemsWrite})
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, readWrite.Installation.ID, iteration.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, readWrite.Installation.ID, iteration.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	app := issueEventTestPrincipal(t, world, readWrite, nil)
 	_, err = link(app, main, source, anchor, iteration, second)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, readWrite.Installation.ID, roadmap.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, readWrite.Installation.ID, roadmap.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	secondLink, err := link(app, main, iteration, second, source, anchor)
 	must(t, err)
@@ -247,7 +247,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), source.ID, crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{
 		ExpectedRevision: currentSource.Revision,
 		Bindings: append(currentSource.Bindings, crossspacemodel.ProjectCrossSpaceFieldBinding{
-			TypeID: "bug", FieldID: "secondary-roadmap", RelationID: secondSourceHop.ID,
+			TypeID: "bug", FieldID: "secondary-roadmap", RelationID: secondSourceHop.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{},
 		}),
 	})
 	must(t, err)

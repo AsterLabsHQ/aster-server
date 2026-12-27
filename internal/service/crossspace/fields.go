@@ -63,13 +63,18 @@ func (v JSONValidation) validateCrossSpaceFieldBindingRows(raw json.RawMessage) 
 		if err := v.ObjectProperties(row, "typeId", "fieldId", "relationId", "candidateScope"); err != nil {
 			return err
 		}
+		hasScope := false
 		if err := v.ObjectMembers(row, false, func(name string, value json.RawMessage) error {
 			if name != "candidateScope" {
 				return nil
 			}
+			hasScope = true
 			return v.validateCrossSpaceScopeClause(value, "byBusinessLine", "bySourceField", "sharedPath")
 		}); err != nil {
 			return err
+		}
+		if !hasScope {
+			return errors.New("each binding requires candidateScope")
 		}
 	}
 	return nil

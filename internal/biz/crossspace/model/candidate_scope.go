@@ -53,9 +53,13 @@ func (scope CrossSpaceCandidateScope) Empty() bool {
 		len(scope.FieldConditions) == 0 && len(scope.BySourceField) == 0 && scope.SharedPath == nil
 }
 
+func missingCandidateScope() error {
+	return InvalidCandidateScope("请提供候选范围，无限制时请提交空对象")
+}
+
 func NormalizeCandidateScope(input *CrossSpaceCandidateScope) (*CrossSpaceCandidateScope, error) {
 	if input == nil {
-		return nil, nil
+		return nil, missingCandidateScope()
 	}
 	statuses, title, err := normalizeCrossSpaceCandidateClause(input.ExcludeStatuses, input.TitleContains)
 	if err != nil {
@@ -173,7 +177,7 @@ func normalizeCrossSpaceCandidateFieldConditions(input []CrossSpaceCandidateFiel
 
 func ValidateNewCandidateFields(scope, previous *CrossSpaceCandidateScope, sourceCatalog, targetCatalog []CrossSpaceCandidateField) error {
 	if scope == nil {
-		return nil
+		return missingCandidateScope()
 	}
 	if previous == nil {
 		previous = &CrossSpaceCandidateScope{}

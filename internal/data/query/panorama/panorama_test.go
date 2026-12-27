@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,7 +50,8 @@ func TestPanoramaRecordCursorOmitsDatabaseRevisions(t *testing.T) {
 	row := panoramaQueryRow{}
 	row.item.ID, row.item.CreatedAt = workItem, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	order := panoramaQueryOrderFor("created_asc")
-	raw, err := encodePanoramaViewCursor("scope", "state", order, row, "project")
+	state := strings.Repeat("a", 64)
+	raw, err := encodePanoramaViewCursor("scope", state, order, false, row, "project")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,15 +63,42 @@ func TestPanoramaRecordCursorOmitsDatabaseRevisions(t *testing.T) {
 	if err := json.Unmarshal(data, &wire); err != nil {
 		t.Fatal(err)
 	}
-	if wire["viewRevision"] != nil || wire["configRevision"] != nil {
+	if wire["v"] != nil || wire["viewRevision"] != nil || wire["configRevision"] != nil {
 		t.Fatalf("cursor contains a database revision: %s", data)
 	}
-	cursor, err := decodePanoramaViewCursor(raw, "scope", "state", order)
+	cursor, err := decodePanoramaViewCursor(raw, "scope", state, order, false)
 	if err != nil || cursor.ID != workItem {
 		t.Fatalf("round-trip cursor = %+v, %v", cursor, err)
 	}
-	if _, err := decodePanoramaViewCursor(raw, "scope", "changed", order); !errs.HasCode(err, "stale_query_cursor") {
+	if _, err := decodePanoramaViewCursor(raw, "scope", strings.Repeat("b", 64), order, false); !errs.HasCode(err, "stale_query_cursor") {
 		t.Fatalf("expected stale_query_cursor, got %v", err)
+	}
+	if _, err := decodePanoramaViewCursor(raw, "scope", state, panoramaQueryOrderFor("title_asc"), false); !errs.HasCode(err, "invalid_cursor") {
+		t.Fatalf("time anchor accepted for title ordering: %v", err)
+	}
+	if _, err := decodePanoramaViewCursor(raw, "scope", state, order, true); !errs.HasCode(err, "invalid_cursor") {
+		t.Fatalf("time anchor accepted for operations: %v", err)
+	}
+	titleOrder := panoramaQueryOrderFor("title_asc")
+	row.titleKey = "record"
+	raw, err = encodePanoramaViewCursor("scope", state, titleOrder, false, row, "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor, err = decodePanoramaViewCursor(raw, "scope", state, titleOrder, false)
+	if err != nil || cursor.Title == nil || *cursor.Title != row.titleKey || cursor.At != nil || cursor.Anchor != "" {
+		t.Fatalf("unexpected title anchor %+v, %v", cursor, err)
+	}
+	raw, err = encodePanoramaViewCursor("scope", state, order, true, row, "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor, err = decodePanoramaViewCursor(raw, "scope", state, order, true)
+	if err != nil || cursor.Anchor != panoramaAnchorChecksum(row) || cursor.At != nil || cursor.Title != nil {
+		t.Fatalf("unexpected operation anchor %+v, %v", cursor, err)
+	}
+	if _, err := decodePanoramaViewCursor(raw, "scope", state, order, false); !errs.HasCode(err, "invalid_cursor") {
+		t.Fatalf("operation anchor accepted for a basic query: %v", err)
 	}
 }
 

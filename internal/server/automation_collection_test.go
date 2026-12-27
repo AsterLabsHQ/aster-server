@@ -156,7 +156,7 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 				{"duplicate category", `[{"kind":"status_category","operator":"in","categories":["done","done"]}]`, "", false},
 				{"unknown category", `[{"kind":"status_category","operator":"in","categories":["closed"]}]`, "", false},
 				{"empty category workflow", `[{"kind":"status_category","operator":"in","categories":["done"],"workflowId":""}]`, "", false},
-				{"empty status workflow", `[{"kind":"status","operator":"in","statusIds":["done"],"workflowId":""}]`, "", false},
+				{"null status workflow", `[{"kind":"status","operator":"in","statusIds":["done"],"workflowId":null}]`, "", false},
 				{"unknown operator", `[{"kind":"status","operator":"eq","workflowId":"flow","statusIds":["done"]}]`, "", false},
 				{"forbidden node operator", `[{"kind":"active_node","operator":"","workflowId":"flow","nodeIds":["review"]}]`, "", false},
 				{"aliased node IDs", `[{"kind":"workflow_node","workflowId":"flow","NodeIds":["review"]}]`, "", false},

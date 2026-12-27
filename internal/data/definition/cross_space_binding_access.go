@@ -74,10 +74,8 @@ func fieldBindingType(fields map[string]ProjectField, kind ProjectWorkItemType) 
 func validateCrossSpaceCandidateBusinessLines(ctx context.Context, tx *sql.Tx, tenantID, projectID string, bindings []crossspacemodel.ProjectCrossSpaceFieldBinding) error {
 	lineIDs := make(map[string]bool)
 	for _, binding := range bindings {
-		if binding.CandidateScope != nil {
-			for _, rule := range binding.CandidateScope.ByBusinessLine {
-				lineIDs[rule.BusinessLineID] = true
-			}
+		for _, rule := range binding.CandidateScope.ByBusinessLine {
+			lineIDs[rule.BusinessLineID] = true
 		}
 	}
 	if len(lineIDs) == 0 {

@@ -94,7 +94,7 @@ JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.type_id,f
 	=(r.tenant_id,r.project_id,r.type_id,r.flow_config_revision,r.flow_key)
 LEFT JOIN LATERAL (
 	SELECT json_agg(json_build_object(
-		'id',n.def->>'id','mode',n.def->>'assigneeMode','automatic',COALESCE(n.def->>'completion'='automatic',false),
+		'id',n.def->>'id','mode',n.def->>'assigneeMode','automatic',n.def->>'completion'='automatic',
 		'state',COALESCE(attempt.snapshot->>'state',''),'attempt',COALESCE(attempt.attempt,0),'chosen',choice.chosen,
 		'sourceRole',choice.source_role,'successorRole',EXISTS (
 			SELECT 1 FROM record_role_assignments dest
@@ -142,6 +142,7 @@ const handoverPeersSQL = `) AS eligible
 		) peer
 	) peers ON true
 	WHERE (c.nodes IS NOT NULL OR c.roles IS NOT NULL)
+		AND n.def->>'completion' IN ('any', 'all', 'automatic')
 		AND r.status IS DISTINCT FROM flow.snapshot#>>'{nodeFlow,completedStatusId}'
 		AND (choice.chosen OR ($10 AND choice.source_role AND n.def->>'assigneeMode'='role_linked'))
 		AND attempt.snapshot->>'archivedByWorkflowMigration' IS DISTINCT FROM 'true'

@@ -167,7 +167,7 @@ func TestCrossProjectRecordTypeQueriesOnPostgres(t *testing.T) {
 		t.Fatalf("administrator did not retain per-record visibility: %+v", adminPage)
 	}
 	installation := installViewFixtureApp(t, repo, admin, first, "独立类型查询应用", "viewer", []string{openplatformbiz.ApplicationScopeWorkItemsRead})
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, second.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, second.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	app := issueViewFixtureApp(t, repo, installation, nil)
 	appHead := query(app, input)

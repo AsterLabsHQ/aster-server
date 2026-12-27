@@ -602,12 +602,11 @@ const automationConditionSingleMatchSQL = `(SELECT CASE
 		END AS val) stored
 	CROSS JOIN (SELECT condition->'value' AS val) operand)`
 
-const automationConditionsPredicateSQL = `(CASE WHEN jsonb_typeof(automation_condition.predicates) = 'array'
-	THEN jsonb_array_length(automation_condition.predicates) ELSE 0 END = 0 OR
+const automationConditionsPredicateSQL = `(jsonb_array_length(automation_condition.predicates) = 0 OR
 	CASE automation_condition.match_mode
-	WHEN 'any' THEN EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(NULLIF(automation_condition.predicates, 'null'::jsonb), '[]'::jsonb)) condition
+	WHEN 'any' THEN EXISTS (SELECT 1 FROM jsonb_array_elements(automation_condition.predicates) condition
 		WHERE COALESCE(` + automationConditionSingleMatchSQL + `, false))
-	WHEN 'all' THEN NOT EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(NULLIF(automation_condition.predicates, 'null'::jsonb), '[]'::jsonb)) condition
+	WHEN 'all' THEN NOT EXISTS (SELECT 1 FROM jsonb_array_elements(automation_condition.predicates) condition
 		WHERE NOT COALESCE(` + automationConditionSingleMatchSQL + `, false))
 	END)`
 

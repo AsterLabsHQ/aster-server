@@ -12,6 +12,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
@@ -29,30 +30,25 @@ const (
 const recordChangeAnchorSQL = `sha256(convert_to($3::text || ':' || q.stream_sequence::text || ':' || q.event_id, 'UTF8'))`
 
 type recordChangeCursor struct {
-	Version int    `json:"v"`
-	Scope   string `json:"scope"`
-	Anchor  []byte `json:"anchor,omitempty"`
+	Scope  string `json:"scope"`
+	Anchor []byte `json:"anchor,omitempty"`
+}
+
+func recordChangeScope(scope string, anchor []byte) string {
+	return recordQueryChecksum(append([]byte("changes:"+scope+":"), anchor...))
 }
 
 func encodeRecordChangeCursor(scope string, anchor []byte) (string, error) {
-	fingerprint := recordQueryChecksum(append([]byte("changes:"+scope+":"), anchor...))
-	raw, err := json.Marshal(recordChangeCursor{Version: 1, Scope: fingerprint, Anchor: anchor})
+	raw, err := json.Marshal(recordChangeCursor{Scope: recordChangeScope(scope, anchor), Anchor: anchor})
 	return base64.RawURLEncoding.EncodeToString(raw), err
 }
 
 func decodeRecordChangeCursor(value, scope string) ([]byte, error) {
 	invalid := errs.Invalid("invalid_cursor", "变更游标无效")
-	if len(value) > 512 {
-		return nil, invalid
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(value)
 	var cursor recordChangeCursor
-	if err != nil || json.Unmarshal(raw, &cursor) != nil || (len(cursor.Anchor) != 0 && len(cursor.Anchor) != sha256.Size) {
-		return nil, invalid
-	}
-	// Require the canonical encoding to reject extra fields and other readers.
-	expected, err := encodeRecordChangeCursor(scope, cursor.Anchor)
-	if err != nil || value != expected {
+	if !validate.DecodeCursor(value, 512, &cursor) ||
+		(len(cursor.Anchor) != 0 && len(cursor.Anchor) != sha256.Size) ||
+		cursor.Scope != recordChangeScope(scope, cursor.Anchor) {
 		return nil, invalid
 	}
 	return cursor.Anchor, nil

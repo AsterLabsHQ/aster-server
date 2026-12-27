@@ -743,7 +743,7 @@ func TestRecordImportErrorReportReimportRoundTripAndAppExecutionOnPostgres(t *te
 		Scopes:        []string{"work_items:write", "work_items:read"},
 	})
 	must(t, err)
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, cred.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, cred.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	tok, err := repo.OpenPlatform.IssueApplicationToken(ctx, cred.Installation.TenantID, cred.ClientID, cred.ClientSecret, []string{"work_items:write", "work_items:read"})
 	must(t, err)

@@ -236,7 +236,7 @@ func CandidateScopesMatchTx(ctx context.Context, tx *sql.Tx, tenantID, relationI
 		FROM records WHERE (tenant_id, project_id, id) = ($1, $5, $13)
 	) SELECT NOT EXISTS (
 		SELECT 1 FROM project_cross_space_field_bindings b
-		WHERE b.tenant_id = $1 AND b.relation_id = $2 AND b.candidate_scope IS NOT NULL
+		WHERE b.tenant_id = $1 AND b.relation_id = $2 AND b.candidate_scope <> '{}'::jsonb
 		AND ((b.project_id, b.type_id) = ($3, $4) OR (b.project_id, b.type_id) = ($5, $6))
 		AND (($16::boolean AND b.candidate_scope ? 'sharedPath') OR NOT CASE WHEN b.project_id = $3
 			THEN cross_space_candidate_scope_allows(b.candidate_scope, $7, $8, $9, $1, $5, $6,

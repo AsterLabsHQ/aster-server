@@ -11,6 +11,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -92,7 +93,7 @@ func recordHistoryQueryScope(actor workitemmodel.Actor, projectID string, input 
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(append([]byte("record-history-query:v1\x00"), raw...))
+	sum := sha256.Sum256(append([]byte("record-history-query\x00"), raw...))
 	return base64.RawURLEncoding.EncodeToString(sum[:]), nil
 }
 
@@ -101,15 +102,8 @@ func decodeRecordHistoryQueryPosition(cursor, scope string) (recordHistoryQueryP
 		return recordHistoryQueryPosition{}, nil
 	}
 	invalidCursor := errs.Invalid("invalid_cursor", "工作项动态分页标识无效")
-	if len(cursor) > 512 {
-		return recordHistoryQueryPosition{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return recordHistoryQueryPosition{}, invalidCursor
-	}
 	var position recordHistoryQueryPosition
-	if err := json.Unmarshal(raw, &position); err != nil || position.Scope != scope || position.At == nil || position.At.IsZero() ||
+	if !validate.DecodeCursor(cursor, 512, &position) || position.Scope != scope || position.At == nil || position.At.IsZero() ||
 		!workitemquery.ConfigIdentifier.MatchString(position.ID) ||
 		(position.RecordID != "" && !workitemmodel.ValidWorkItemID(position.RecordID)) {
 		return recordHistoryQueryPosition{}, invalidCursor

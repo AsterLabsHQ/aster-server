@@ -711,10 +711,8 @@ func loadCrossSpaceFieldBindings(ctx context.Context, tx *sql.Tx, tenantID, proj
 		if err := row.Scan(&binding.TypeID, &binding.FieldID, &binding.RelationID, &scope); err != nil {
 			return binding, err
 		}
-		if len(scope) != 0 {
-			if err := json.Unmarshal(scope, &binding.CandidateScope); err != nil {
-				return binding, err
-			}
+		if err := json.Unmarshal(scope, &binding.CandidateScope); err != nil {
+			return binding, err
 		}
 		return binding, nil
 	})
@@ -856,7 +854,7 @@ func populateCrossSpaceRecordForm(ctx context.Context, access recordAccess, resu
 
 func crossSpacePathSourceField(kind configmodel.ProjectWorkItemType, projectBindings []crossspacemodel.ProjectCrossSpaceFieldBinding, relationIDs map[string]string, fieldID string) string {
 	for _, binding := range projectBindings {
-		if binding.TypeID != kind.ID || binding.FieldID != fieldID || binding.CandidateScope == nil || binding.CandidateScope.SharedPath == nil {
+		if binding.TypeID != kind.ID || binding.FieldID != fieldID || binding.CandidateScope.SharedPath == nil {
 			continue
 		}
 		for _, field := range kind.CrossSpaceFields {

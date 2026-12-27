@@ -328,7 +328,7 @@ func searchCategoryGroup(ctx context.Context, access globalSearchAccess, input s
 	if err != nil {
 		return group, err
 	}
-	position, err := decodeSearchPosition(input.Cursors[category], scope)
+	position, err := decodeSearchPosition(input.Cursors[category], scope, category)
 	if err != nil {
 		return group, err
 	}

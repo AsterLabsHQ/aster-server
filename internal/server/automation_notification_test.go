@@ -132,7 +132,10 @@ func TestAutomationNotificationAuthoringJSON(t *testing.T) {
 				{"existing collection action", collection, `{"kind":"set_fields","values":{"notes":null}}`, "set_fields", ""},
 				{"create", event, `{"kind":"create_record","typeId":"task","title":"Task"}`, "create_record", ""},
 				{"transition", event, `{"kind":"transition_status","workflowId":"flow","fromStatusId":"start","toStatusId":"done"}`, "transition_status", ""},
-				{"transition without workflow", event, `{"kind":"transition_status","fromStatusId":"start","toStatusId":"done"}`, "", ""},
+				{"transition without workflow", event, `{"kind":"transition_status","fromStatusId":"start","toStatusId":"done"}`, "transition_status", ""},
+				{"empty transition workflow", event, `{"kind":"transition_status","workflowId":"","fromStatusId":"start","toStatusId":"done"}`, "", ""},
+				{"null transition workflow", event, `{"kind":"transition_status","workflowId":null,"fromStatusId":"start","toStatusId":"done"}`, "", ""},
+				{"invalid transition workflow", event, `{"kind":"transition_status","workflowId":"bad flow","fromStatusId":"start","toStatusId":"done"}`, "", ""},
 			} {
 				t.Run(test.name, func(t *testing.T) {
 					data := &deadlineAutomationTestStore{}

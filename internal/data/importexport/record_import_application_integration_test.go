@@ -57,7 +57,7 @@ func TestRecordImportApplicationGrantEpochAndSecretRotationOnPostgres(t *testing
 	}
 
 	must(t, repo.OpenPlatform.RemoveApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, project.ID))
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	worked, err = importer.RunNextRecordImport(ctx)
 	must(t, err)

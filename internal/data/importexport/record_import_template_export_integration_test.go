@@ -144,7 +144,7 @@ func TestRecordImportTemplateOnPostgres(t *testing.T) {
 	must(t, err)
 	inst, err := repo.OpenPlatform.InstallApplication(ctx, testSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: writeScopes})
 	must(t, err)
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, inst.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, inst.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	appActor := issueEventTestPrincipal(t, repo, inst, writeScopes)
 	appTpl, err := importer.RecordImportTemplate(ctx, importExportActorForTest(t, appActor), project.ID, "bug", "csv")

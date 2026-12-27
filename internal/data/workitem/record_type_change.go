@@ -1459,17 +1459,16 @@ func (s *Service) applyRecordTypeChange(ctx context.Context, access recordAccess
 	fieldIDs := sliceOrEmpty(plan.changedFieldIDs)
 	droppedFieldIDs := sliceOrEmpty(plan.droppedFieldIDs)
 	eventData := map[string]any{
-		"previousTypeId":     before.TypeID,
-		"typeId":             after.TypeID,
-		"previousStatus":     before.Status,
-		"status":             after.Status,
-		"statusCategory":     category,
-		"previousWorkflowId": before.WorkflowID,
-		"workflowId":         after.WorkflowID,
-		"projectRevision":    plan.configRevision,
-		"fieldIds":           fieldIDs,
-		"droppedFieldIds":    droppedFieldIDs,
+		"previousTypeId":  before.TypeID,
+		"typeId":          after.TypeID,
+		"previousStatus":  before.Status,
+		"status":          after.Status,
+		"statusCategory":  category,
+		"projectRevision": plan.configRevision,
+		"fieldIds":        fieldIDs,
+		"droppedFieldIds": droppedFieldIDs,
 	}
+	addEventWorkflows(eventData, before.WorkflowID, after.WorkflowID)
 	changes := recordContentChanges(before, after, fieldIDs)
 	if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, eventmodel.RecordTypeChangedEvent, recordResource(after), eventData, changes, nil); err != nil {
 		return workitembiz.Record{}, err

@@ -100,7 +100,7 @@ func (f crossScopeCauseFixture) rules(t *testing.T, upstream definitionmodel.Pro
 	})
 	must(t, err)
 	for _, target := range targets {
-		_, err := f.world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(f.owner), f.owner.RequestID, installationID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+		_, err := f.world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(f.owner), f.owner.RequestID, installationID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 		must(t, err)
 		_, err = f.world.Automation.PutAutomationRule(ctx, automationActor(f.owner), target.ID, causeDownstream, automationmodel.AutomationRuleInput{Name: "独立验收后创建后续事项", InstallationID: installationID, Enabled: true,
 			Trigger: automationmodel.AutomationTrigger{EventType: "work_item.node_completed", TypeID: targetType, WorkflowID: causeReviewFlow, NodeID: causeProofNode},

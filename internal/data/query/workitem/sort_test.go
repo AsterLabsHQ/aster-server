@@ -24,9 +24,12 @@ func TestRecordSortKeysAndCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	position, err := decodeRecordQueryCursor(cursor, "scope", 3, "", nil, order)
+	position, err := decodeRecordQueryCursor(cursor, "scope", 3, "", nil, order, keys...)
 	if err != nil || !validRecordSortValues(position.Sort, keys) {
 		t.Fatalf("cursor returned %+v, %v", position, err)
+	}
+	if _, err := decodeRecordQueryCursor(cursor, "scope", 3, "", nil, order); err == nil {
+		t.Fatal("unsorted query accepted a field sort anchor")
 	}
 	raw, err := plan.encodeSortKeys(position)
 	if err != nil {
@@ -43,8 +46,10 @@ func TestRecordSortKeysAndCursor(t *testing.T) {
 	}
 	for name, values := range map[string][]recordSortValue{
 		"missing key":   {{}, {}},
+		"numeric date":  {{Number: "123"}, {}, {}},
+		"text number":   {{}, {Text: []byte("3")}, {}},
 		"two values":    {{Number: "1", Text: []byte("a")}, {}, {}},
-		"not a number":  {{Number: "1e9"}, {}, {}},
+		"not a number":  {{}, {}, {Number: "1e9"}},
 		"NUL character": {{Text: []byte("a\x00")}, {}, {}},
 		"invalid UTF-8": {{Text: []byte{0xff}}, {}, {}},
 	} {

@@ -188,7 +188,7 @@ func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platform 
 	archiveMust(t, err)
 	installation, err := platform.InstallApplication(ctx, administrator, "", openplatformbiz.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	archiveMust(t, err)
-	_, err = platform.PutApplicationProjectGrant(ctx, administrator, "", installation.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = platform.PutApplicationProjectGrant(ctx, administrator, "", installation.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	archiveMust(t, err)
 	seed := make([]byte, 32)
 	_, err = rand.Read(seed)

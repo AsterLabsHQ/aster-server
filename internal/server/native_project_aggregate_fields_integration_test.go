@@ -114,7 +114,7 @@ func TestProjectAggregateFieldsOnPostgres(t *testing.T) {
 		approved, err := crossSpace.AcceptCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), peer.ID, invitation.ID, invitation.Revision)
 		must(t, err)
 		_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, notificationCrossSpaceActor(admin), project.ID, crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{
-			Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: crossSlot, RelationID: approved.ID}},
+			Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: crossSlot, RelationID: approved.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}}},
 		})
 		must(t, err)
 		_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, notificationCrossSpaceActor(admin), project.ID, anchorID, crossspacemodel.CreateCrossSpaceRecordLinkInput{

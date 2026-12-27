@@ -57,7 +57,7 @@ func installMetricDigestExecutor(t *testing.T, service *openplatformfixture.Serv
 	must(t, err)
 	credential, err := service.InstallApplication(ctx, subject, admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = service.PutApplicationProjectGrant(ctx, subject, admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = service.PutApplicationProjectGrant(ctx, subject, admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	return credential
 }
@@ -294,7 +294,7 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 		must(t, err)
 	}
 	credential := installMetricDigestExecutor(t, openPlatform, admin, home)
-	_, err = openPlatform.PutApplicationProjectGrant(ctx, metricDigestSubject(t, admin), admin.RequestID, credential.Installation.ID, source.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
+	_, err = openPlatform.PutApplicationProjectGrant(ctx, metricDigestSubject(t, admin), admin.RequestID, credential.Installation.ID, source.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	input := viewsmodel.MetricChartInput{Name: "事项数量", Display: viewsmodel.MetricChartDisplay{Type: "indicator"},
 		Query: viewsmodel.PanoramaMetricQueryInput{Measures: []viewsmodel.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}

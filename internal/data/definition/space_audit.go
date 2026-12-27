@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	"github.com/google/uuid"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
@@ -107,15 +108,8 @@ func decodeSpaceAuditPosition(cursor, scope string) (spaceAuditPosition, error) 
 		return spaceAuditPosition{}, nil
 	}
 	invalidCursor := invalid("invalid_cursor", "空间操作日志的分页标识无效")
-	if len(cursor) > 512 {
-		return spaceAuditPosition{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return spaceAuditPosition{}, invalidCursor
-	}
 	var position spaceAuditPosition
-	if err := json.Unmarshal(raw, &position); err != nil || position.Scope != scope || position.At == nil ||
+	if !validate.DecodeCursor(cursor, 512, &position) || position.Scope != scope || position.At == nil ||
 		position.At.IsZero() || !configIdentifier.MatchString(position.ID) {
 		return spaceAuditPosition{}, invalidCursor
 	}

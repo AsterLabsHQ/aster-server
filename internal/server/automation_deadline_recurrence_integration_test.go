@@ -248,7 +248,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	drain(newFirst)
 	assertRun(4, newFirst, "early", "succeeded", "")
 	must(t, world.OpenPlatform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installed.Installation.ID, project.ID))
-	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installed.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installed.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	drain(newFirst.AddDate(0, 0, 2))
 	assertRun(4, newFirst, "early", "succeeded", "")

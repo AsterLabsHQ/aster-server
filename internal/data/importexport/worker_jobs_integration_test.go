@@ -367,7 +367,7 @@ func TestIncompleteRecordImportLimitsAreScopedAndReleasedOnPostgres(t *testing.T
 	credential := installLinkTestApplication(t, world, owner, first, "Import capacity", "editor", scopes)
 	for _, projectID := range []string{second.ID, third.ID} {
 		_, err := world.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(owner), owner.RequestID,
-			credential.Installation.ID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+			credential.Installation.ID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 		must(t, err)
 	}
 	installation := issueEventTestPrincipal(t, world, credential, scopes)

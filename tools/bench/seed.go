@@ -213,6 +213,7 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 		for table, want := range map[string]int{
 			"projects":               local.Projects,
 			"spaces":                 local.Spaces,
+			"space_access_policies":  local.Spaces,
 			"tenant_members":         local.Members,
 			"automation_rules":       local.AutomationProjects * 2,
 			"records":                local.TotalRecords,
@@ -387,17 +388,22 @@ func seedTenant(ctx context.Context, db *sql.DB, m *Manifest, scale Scale, proto
 
 		// 4. Spaces & space_members
 		spacesCopy := newCopyTable("spaces", "tenant_id", "id", "name", "icon_key", "base_time_zone", "show_late_nodes", "settings_revision", "created_at", "updated_at", "lifecycle_revision")
+		policiesCopy := newCopyTable("space_access_policies", "tenant_id", "space_id", "revision")
 		spaceMembersCopy := newCopyTable("space_members", "tenant_id", "space_id", "member_id", "role")
 		for s := 0; s < scale.Spaces; s++ {
 			sid := fmt.Sprintf("space-%04d", s)
 			spaceIDs[s] = sid
 			ts := benchBaseTime.Add(time.Duration(s) * time.Second)
 			spacesCopy.addBuffered(tenantID, sid, fmt.Sprintf("Bench Space %04d", s), "layers", "Asia/Shanghai", false, int64(1), ts, ts, int64(1))
+			policiesCopy.addBuffered(tenantID, sid, int64(1))
 			// Admin is admin in every space; restrictedMember is normal member in every space.
 			spaceMembersCopy.addBuffered(tenantID, sid, memberIDs[0], "admin")
 			spaceMembersCopy.addBuffered(tenantID, sid, memberIDs[1], "member")
 		}
 		if err := spacesCopy.flush(ctx, pgxConn); err != nil {
+			return err
+		}
+		if err := policiesCopy.flush(ctx, pgxConn); err != nil {
 			return err
 		}
 		for m := 2; m < scale.Members; m++ {
@@ -424,7 +430,7 @@ func seedTenant(ctx context.Context, db *sql.DB, m *Manifest, scale Scale, proto
 		cfgRevsCopy := newCopyTable("project_config_revisions", "tenant_id", "project_id", "revision", "snapshot", "published_at", "definition")
 		flowsCopy := newCopyTable("project_record_flows", "tenant_id", "project_id", "config_revision", "type_id", "flow_key", "snapshot")
 		projMembersCopy := newCopyTable("project_members", "tenant_id", "project_id", "member_id", "role")
-		appGrantsCopy := newCopyTable("application_project_grants", "tenant_id", "installation_id", "project_id", "role")
+		appGrantsCopy := newCopyTable("application_project_grants", "tenant_id", "installation_id", "project_id", "role", "automation_assign")
 
 		spaceMembersBySpace := make([][]int, scale.Spaces)
 		for m := 2; m < scale.Members; m++ {
@@ -488,7 +494,7 @@ func seedTenant(ctx context.Context, db *sql.DB, m *Manifest, scale Scale, proto
 				}
 				projMembersCopy.addBuffered(tenantID, pid, memberIDs[mIdx], role)
 			}
-			appGrantsCopy.addBuffered(tenantID, instID, pid, "editor")
+			appGrantsCopy.addBuffered(tenantID, instID, pid, "editor", false)
 			if len(projMembersCopy.rows) >= copyBatchLimit || len(fieldOptsCopy.rows) >= copyBatchLimit {
 				if err := flushProjectTables(); err != nil {
 					return err
@@ -1143,6 +1149,7 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 
 	// Panorama metric charts (2D grouped pivot + bar)
 	insertChart := func(ownerKind string, panID, projID, pvID any, boardID any, name string, query viewsmodel.PanoramaMetricQueryInput, display viewsmodel.MetricChartDisplay, boardSettings any) error {
+		query.Object = "work_item"
 		qJSON, err := json.Marshal(query)
 		if err != nil {
 			return err
@@ -1438,7 +1445,7 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 
 func collectRowCounts(ctx context.Context, db *sql.DB, tenantID string) (map[string]int64, error) {
 	tables := []string{
-		"tenant_members", "spaces", "projects", "records", "tasks",
+		"tenant_members", "spaces", "space_access_policies", "projects", "records", "tasks",
 		"task_dependencies", "record_links", "record_assignees", "record_followers",
 		"record_node_attempts", "record_comments", "audit_events",
 		"member_notifications", "member_follower_notifications",

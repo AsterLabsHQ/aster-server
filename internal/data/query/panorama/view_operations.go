@@ -822,21 +822,3 @@ func panoramaAnchorChecksum(row panoramaQueryRow) string {
 	raw, _ := json.Marshal([]any{row.item.CreatedAt.UTC(), row.titleKey, row.groupValue, row.sortValue})
 	return recordQueryChecksum(raw)
 }
-
-func encodePanoramaOperationCursor(scope, state string, row panoramaQueryRow, projectID string) (string, error) {
-	return encodePanoramaCursor(panoramaViewCursor{
-		Version: panoramaAnchorCursorVersion, Scope: scope, State: state, ProjectID: projectID, ID: row.item.ID,
-		Anchor: panoramaAnchorChecksum(row),
-	})
-}
-
-func decodePanoramaOperationCursor(raw, scope, state string, recordAnchor bool) (panoramaViewCursor, error) {
-	cursor, err := readPanoramaViewCursor(raw, scope, state, panoramaAnchorCursorVersion)
-	if err != nil || raw == "" {
-		return cursor, err
-	}
-	if (recordAnchor && !validWorkItemID(cursor.ID)) || cursor.At != nil || cursor.Title != nil || len(cursor.Anchor) != len(recordQueryChecksum(nil)) {
-		return panoramaViewCursor{}, errs.Invalid("invalid_cursor", "全景视图分页标识无效或不属于此查询")
-	}
-	return cursor, nil
-}

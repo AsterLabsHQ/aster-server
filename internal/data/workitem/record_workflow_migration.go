@@ -652,10 +652,10 @@ func (scope recordWorkflowMigrationScope) persistEntry(ctx context.Context, entr
 	}
 	data := map[string]any{
 		"batchId": batchID, "migrationId": migrationID, "previousStatus": entry.before.Status, "status": entry.after.Status,
-		"previousWorkflowId": entry.before.WorkflowID, "workflowId": entry.after.WorkflowID,
 		"previousProjectRevision": entry.sourceRevision, "projectRevision": scope.config,
 		"nodeChanges": entry.item.NodeChanges, "roleChanges": entry.item.RoleChanges,
 	}
+	addEventWorkflows(data, entry.before.WorkflowID, entry.after.WorkflowID)
 	if category := statusCategory(entry.after.Workflow, entry.after.Status); category != "" {
 		data["statusCategory"] = category
 	} else if category := workitemmodel.WorkflowStatusCategory(entry.flow.Statuses, entry.after.Status); category != "" {

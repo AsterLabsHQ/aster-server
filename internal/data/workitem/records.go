@@ -605,9 +605,7 @@ func (s *Service) finishRecordCreation(ctx context.Context, access recordAccess,
 	if result.Schedule != nil {
 		data["schedule"] = result.Schedule
 	}
-	if result.WorkflowID != "" {
-		data["workflowId"] = result.WorkflowID
-	}
+	addEventWorkflows(data, "", result.WorkflowID)
 	if result.Status != "" {
 		data["status"] = result.Status
 	}
@@ -1779,5 +1777,14 @@ func contentTemplateSamples() projectTemplateSample {
 			{RelationID: "cast", SourceID: "shot", TargetID: "character"},
 			{RelationID: "props", SourceID: "shot", TargetID: "prop"},
 		},
+	}
+}
+
+func addEventWorkflows(data map[string]any, previous, current string) {
+	if previous != "" {
+		data["previousWorkflowId"] = previous
+	}
+	if current != "" {
+		data["workflowId"] = current
 	}
 }

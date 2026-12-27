@@ -112,14 +112,17 @@ func TestSearchCursorRoundTripAndScopeBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoded, err := decodeSearchPosition(encoded, scope)
+	decoded, err := decodeSearchPosition(encoded, scope, SearchWorkItems)
 	if err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
 	if decoded != pos {
 		t.Fatalf("decoded=%+v, want %+v", decoded, pos)
 	}
-	if _, err := decodeSearchPosition(encoded, "different-scope"); !errs.HasCode(err, "invalid_search_cursor") {
+	if _, err := decodeSearchPosition(encoded, scope, SearchProjects); !errs.HasCode(err, "invalid_search_cursor") {
+		t.Fatalf("accepted a work item position for projects: %v", err)
+	}
+	if _, err := decodeSearchPosition(encoded, "different-scope", SearchWorkItems); !errs.HasCode(err, "invalid_search_cursor") {
 		t.Fatalf("expected invalid_search_cursor for mismatched scope, got %v", err)
 	}
 }

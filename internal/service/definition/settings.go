@@ -73,5 +73,5 @@ func (h *Handler) UpdateProjectSettings(ctx kratoshttp.Context, actor definition
 }
 
 func (h *Handler) validateProjectSettingsJSON(raw []byte) error {
-	return h.validateAccessProperties(raw, []string{"name", "expectedName", "accessRequestsEnabled"})
+	return h.validateAccessProperties(raw, []string{"name", "expectedName"}, "accessRequestsEnabled")
 }

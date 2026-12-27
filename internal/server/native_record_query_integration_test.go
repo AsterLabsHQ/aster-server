@@ -175,7 +175,7 @@ func TestRecordQueryPaginationAndAuthorizationOnPostgres(t *testing.T) {
 	must(t, err)
 	installation, err := repo.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	appActor := issueViewFixtureApp(t, repo, installation, []string{openplatformbiz.ApplicationScopeWorkItemsRead})
 	appPage := query(appActor, workitemquery.RecordQueryInput{Limit: 2})

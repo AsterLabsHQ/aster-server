@@ -87,10 +87,17 @@ func (h *Handler) applicationProjectGrants(ctx kratoshttp.Context, actor openpla
 }
 
 func (h *Handler) setApplicationProjectGrant(ctx kratoshttp.Context, actor openplatformbiz.EventActor, requestID string) error {
-	input, ok := readJSON[openplatformbiz.SetApplicationProjectGrantInput](h, ctx)
+	body, ok := readJSON[struct {
+		Role             string `json:"role"`
+		AutomationAssign *bool  `json:"automationAssign"`
+	}](h, ctx)
 	if !ok {
 		return nil
 	}
+	if body.Role == "" || body.AutomationAssign == nil {
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_json", "expected one JSON object matching the operation schema")
+	}
+	input := openplatformbiz.SetApplicationProjectGrantInput{Role: body.Role, AutomationAssign: *body.AutomationAssign}
 	vars := ctx.Vars()
 	grant, err := h.service.PutApplicationProjectGrant(ctx, actor.Subject, requestID, vars.Get("installationId"), vars.Get("projectId"), input)
 	if err != nil {

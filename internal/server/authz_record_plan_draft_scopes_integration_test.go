@@ -39,7 +39,7 @@ func TestRecordPlanDraftApplicationScopesHTTPOnPostgres(t *testing.T) {
 	installation := configurationHTTPDecode[openplatformbiz.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", world.owner,
 		openplatformbiz.InstallApplicationInput{ApplicationID: app.ID, Scopes: approvedScopes}, http.StatusCreated)
 	grantPath := "/open/v1/application-installations/" + installation.Installation.ID + "/projects/" + project.ID
-	h.request(http.MethodPut, grantPath, world.owner, map[string]string{"role": "editor"}, http.StatusOK)
+	h.request(http.MethodPut, grantPath, world.owner, map[string]any{"role": "editor", "automationAssign": false}, http.StatusOK)
 	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(installation.ClientID+":"+installation.ClientSecret))
 	issueToken := func(scopes ...string) string {
 		t.Helper()

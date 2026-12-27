@@ -121,7 +121,7 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 	execViews(t, db, `INSERT INTO project_members (tenant_id,project_id,member_id,role) VALUES ($1,$2,$3,'admin'),($1,$2,$4,'editor')`,
 		w.tenantID, w.projectID, w.admin.MemberID(), w.member.MemberID())
 	execViews(t, db, `INSERT INTO entity_types (tenant_id,project_id,id,key,name) VALUES ($1,$2,'task','task','Task')`, w.tenantID, w.projectID)
-	execViews(t, db, `INSERT INTO project_record_flows (tenant_id,project_id,config_revision,type_id,flow_key,snapshot) VALUES ($1,$2,1,'task','default','{}')`, w.tenantID, w.projectID)
+	execViews(t, db, `INSERT INTO project_record_flows (tenant_id,project_id,config_revision,type_id,flow_key,snapshot) VALUES ($1,$2,1,'task','','{}')`, w.tenantID, w.projectID)
 	execViews(t, db, `INSERT INTO tenant_permission_groups (tenant_id,id,name,space_id) VALUES ($1,$2,$2,$3)`, w.tenantID, w.groupID, w.spaceID)
 	execViews(t, db, `INSERT INTO tenant_permission_group_members (tenant_id,group_id,member_id) VALUES ($1,$2,$3)`, w.tenantID, w.groupID, w.member.MemberID())
 
@@ -132,7 +132,7 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 	mustViews(t, err)
 	for _, rec := range []struct{ id, title string }{{w.recordA, "Item A"}, {w.recordB, "Item B"}} {
 		execViews(t, db, `INSERT INTO records (tenant_id,project_id,id,type_id,title,status,config_revision,flow_key)
-			VALUES ($1,$2,$3,'task',$4,'todo',1,'default')`, w.tenantID, w.projectID, rec.id, rec.title)
+			VALUES ($1,$2,$3,'task',$4,'todo',1,'')`, w.tenantID, w.projectID, rec.id, rec.title)
 	}
 
 	viewRev := func(seed string) viewsmodel.ProjectViewSettingsRevision {

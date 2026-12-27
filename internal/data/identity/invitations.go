@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	"github.com/google/uuid"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
@@ -110,15 +111,8 @@ func decodeTenantInvitationCursor(cursor, scope string) (tenantInvitationCursor,
 	if cursor == "" {
 		return tenantInvitationCursor{}, nil
 	}
-	if len(cursor) > 512 {
-		return tenantInvitationCursor{}, invalidInvitationCursor()
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return tenantInvitationCursor{}, invalidInvitationCursor()
-	}
 	var position tenantInvitationCursor
-	if err := json.Unmarshal(raw, &position); err != nil || position.Scope != scope ||
+	if !validate.DecodeCursor(cursor, 512, &position) || position.Scope != scope ||
 		position.At == nil || position.At.IsZero() || position.ID == uuid.Nil {
 		return tenantInvitationCursor{}, invalidInvitationCursor()
 	}

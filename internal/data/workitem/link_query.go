@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
@@ -213,7 +214,6 @@ func queryRecordLinkPage(ctx context.Context, access recordAccess, anchorID stri
 }
 
 type recordLinkCursor struct {
-	Version            int    `json:"v"`
 	Scope              string `json:"scope"`
 	ConfigRevision     int64  `json:"configRevision"`
 	AnchorOperandState string `json:"anchorOperandState,omitempty"`
@@ -231,7 +231,7 @@ func recordLinkQueryScope(actor workitembiz.Actor, projectID, recordID string, i
 }
 
 func encodeRecordLinkCursor(position workitembiz.Link, scope string, revision int64, anchorOperandState string) (string, error) {
-	raw, err := json.Marshal(recordLinkCursor{Version: 1, Scope: recordQueryRevisionFingerprint(scope, revision, ""),
+	raw, err := json.Marshal(recordLinkCursor{Scope: recordQueryRevisionFingerprint(scope, revision),
 		ConfigRevision: revision, AnchorOperandState: anchorOperandState, Link: position})
 	return base64.RawURLEncoding.EncodeToString(raw), err
 }
@@ -241,16 +241,10 @@ func decodeRecordLinkCursor(input workitembiz.RecordLinkQueryInput, anchorID, sc
 		return workitembiz.Link{}, nil
 	}
 	badCursor := invalid("invalid_cursor", "关联查询分页标识无效或不属于此查询")
-	if len(input.Cursor) > 2048 {
-		return workitembiz.Link{}, badCursor
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(input.Cursor)
-	if err != nil {
-		return workitembiz.Link{}, badCursor
-	}
 	var position recordLinkCursor
-	if err := json.Unmarshal(raw, &position); err != nil || position.Version != 1 || position.ConfigRevision < 1 ||
-		position.Scope != recordQueryRevisionFingerprint(scope, position.ConfigRevision, "") ||
+	if !validate.DecodeCursor(input.Cursor, 2048, &position) || position.ConfigRevision < 1 ||
+		(position.AnchorOperandState != "" && (input.ViewID == "" || !validate.ValidCursorDigest(position.AnchorOperandState))) ||
+		position.Scope != recordQueryRevisionFingerprint(scope, position.ConfigRevision) ||
 		!workitembiz.ConfigIdentifier.MatchString(position.RelationID) || !workitembiz.ValidWorkItemID(position.SourceID) ||
 		!workitembiz.ValidWorkItemID(position.TargetID) || position.SourceID == position.TargetID ||
 		(input.RelationID != "" && position.RelationID != input.RelationID) ||
@@ -261,6 +255,9 @@ func decodeRecordLinkCursor(input workitembiz.RecordLinkQueryInput, anchorID, sc
 	}
 	if position.ConfigRevision != revision {
 		return workitembiz.Link{}, conflict("stale_query_cursor", "项目配置已更新，从关联查询首屏重新加载")
+	}
+	if (position.AnchorOperandState == "") != (anchorOperandState == "") {
+		return workitembiz.Link{}, badCursor
 	}
 	if position.AnchorOperandState != anchorOperandState {
 		return workitembiz.Link{}, conflict("stale_query_cursor", "当前工作项的筛选条件已变化，从关联查询首屏重新加载")
