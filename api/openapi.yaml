@@ -5232,6 +5232,102 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/metric-boards/{boardId}/charts:preview:
+    parameters:
+    - $ref: '#/components/parameters/MetricBoardId'
+    post:
+      operationId: previewMetricBoardChart
+      tags:
+      - Views
+      summary: Preview a chart on a metric board
+      description: 'Use the create definition without revision or rebindFields. Only members with the same access as
+        creation may preview. Browser sessions require the CSRF header. The body limit is 256 KiB (413 body_too_large).
+
+        Require edit access to the board and read access to every proposed source. An inaccessible board returns 404
+        metric_board_not_found and a reader without edit access gets 403 metric_board_edit_forbidden. Apply the board
+        filters, source scope, current source permissions and proposed query together as in queryMetricBoardChart. Sources
+        of a space board must be in that space. An unavailable source returns 409 metric_chart_unavailable. Layout is
+        limited to 8 KiB (400 invalid_metric_chart_layout). The sourceRevision is scoped to the caller, board, proposed
+        definition and readable sources.
+
+        Validate the definition, display and field bindings as for creation. Compute buckets, display ordering and any
+        pivot with current caller permissions in one read-only snapshot. Even for updateMode snapshot, evaluate now without
+        reading or creating a capture. No chart, revision, event or job is created. Repeating the request reads current
+        data. Preview results omit chartRevision and snapshot and cannot be used for saved-chart drilldown.
+
+        Malformed input returns 400 invalid_json. Invalid queries or displays return 400 invalid_panorama_metric_query
+        or invalid_metric_chart_display. The limits are four dimensions, eight measures and 200 buckets (400 panorama_metric_bucket_limit).
+        Each key or measure value is limited to 4096 bytes (400 panorama_metric_key_limit or panorama_metric_value_limit).'
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      requestBody:
+        content:
+          application/json:
+            example:
+              name: Requirements by category and priority
+              source:
+                kind: project
+                projectId: release
+              query:
+                dimensions:
+                - kind: property
+                  property: statusCategory
+                - kind: column
+                  columnId: requirement_priority
+                measures:
+                - id: items
+                  operation: count
+              display:
+                type: bar
+              updateMode: live
+            schema:
+              $ref: '#/components/schemas/CreateMetricBoardChartInput'
+        required: true
+      responses:
+        '200':
+          description: Current aggregate result with the same bucket and pivot shapes as queryMetricBoardChart.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              example:
+                boardRevision: 3
+                sourceRevision: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+                buckets:
+                - keys:
+                  - in_progress
+                  - High
+                  rowCount: 3
+                  values:
+                    items: '3'
+                - keys:
+                  - todo
+                  - null
+                  rowCount: 1
+                  values:
+                    items: '1'
+              schema:
+                $ref: '#/components/schemas/MetricBoardChartResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/metric-boards/{boardId}/charts/recycle-bin:
     parameters:
     - $ref: '#/components/parameters/MetricBoardId'
@@ -5430,6 +5526,9 @@ paths:
         A snapshot-mode chart returns its latest capture and a snapshot summary when the capture matches the current
         configuration and remains available. Otherwise it returns HTTP 409 with metric_chart_snapshot_missing or metric_chart_snapshot_unavailable.
 
+        Each work item counts once per distinct combination of dimension values. Missing or empty values use null. An
+        item in multiple buckets can make their counts and sums exceed the ungrouped total.
+
         '
       requestBody:
         required: false
@@ -5444,7 +5543,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MetricBoardChartResult'
+                allOf:
+                - $ref: '#/components/schemas/MetricBoardChartResult'
+                - required:
+                  - chartRevision
         '400':
           $ref: '#/components/responses/Error'
         '401':
@@ -5488,6 +5590,9 @@ paths:
         or any continuation. Run the chart query again to obtain a current sourceRevision.
 
         Snapshot-mode charts return HTTP 409 with code metric_chart_snapshot_drilldown_unsupported.
+
+        Copy the exact bucket keys, including null for an empty dimension. Match each nonempty member, assignee, option
+        or tag key by membership. Return a matching work item once, even when it occurs in other buckets.
 
         '
       requestBody:
@@ -5578,6 +5683,20 @@ paths:
         returns a keys array in the same order, with null for missing values. Omit dimensions for one total bucket with
         an empty keys array.
 
+        Work items support property status, statusCategory, type and assignee. Keys are the pinned workflow''s status
+        ID and category, the type ID or each assigned member ID. Only date dimensions accept granularity. Use a column
+        for priority, an ordinary select field. Direct project sources use field IDs and mapped sources use logical column
+        IDs.
+
+        Each readable item contributes to every distinct value of an assignee, member, multi_member, multi_select or
+        tags dimension. With several such dimensions it contributes once per distinct combination. A missing value, an
+        empty list or no assignee gives one null key for that dimension. Bucket counts and measure sums can add up to
+        more than the ungrouped total. Permissions filter sources, records and fields before grouping. An inaccessible
+        column is unavailable and cannot be queried as an empty value.
+
+        Invalid dimensions return 400 invalid_panorama_metric_query and unavailable columns return 400 invalid_panorama_view_column.
+        A saved chart with an unavailable binding returns 409 metric_chart_unavailable.
+
         Each base measure can apply its own additional filter. Bucket rowCount and the other measures keep their own
         record sets.
 
@@ -5591,12 +5710,42 @@ paths:
       requestBody:
         content:
           application/json:
-            example:
-              dimensions:
-              - kind: project
-              measures:
-              - id: items
-                operation: count
+            examples:
+              project:
+                value:
+                  dimensions:
+                  - kind: project
+                  measures:
+                  - id: items
+                    operation: count
+              byOwner:
+                value:
+                  dimensions:
+                  - kind: property
+                    property: assignee
+                  measures:
+                  - id: items
+                    operation: count
+              byTypeAndStatus:
+                value:
+                  dimensions:
+                  - kind: property
+                    property: type
+                  - kind: property
+                    property: status
+                  measures:
+                  - id: items
+                    operation: count
+              byReviewerAndLabel:
+                value:
+                  dimensions:
+                  - kind: column
+                    columnId: reviewers
+                  - kind: column
+                    columnId: labels
+                  measures:
+                  - id: items
+                    operation: count
             schema:
               $ref: '#/components/schemas/PanoramaMetricQueryInput'
         required: true
@@ -5605,14 +5754,36 @@ paths:
           description: Authorized aggregate results.
           content:
             application/json:
-              example:
-                viewRevision: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-                buckets:
-                - keys:
-                  - project-a
-                  rowCount: 12
-                  values:
-                    items: '12'
+              examples:
+                project:
+                  value:
+                    viewRevision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                    buckets:
+                    - keys:
+                      - project-a
+                      rowCount: 12
+                      values:
+                        items: '12'
+                byOwner:
+                  summary: One item assigned to Alex and Jo and one unassigned item
+                  value:
+                    viewRevision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                    buckets:
+                    - keys:
+                      - alex
+                      rowCount: 1
+                      values:
+                        items: '1'
+                    - keys:
+                      - jo
+                      rowCount: 1
+                      values:
+                        items: '1'
+                    - keys:
+                      - null
+                      rowCount: 1
+                      values:
+                        items: '1'
               schema:
                 allOf:
                 - $ref: '#/components/schemas/PanoramaMetricResult'
@@ -5651,6 +5822,9 @@ paths:
         returns HTTP 400.
 
         A cursor for date-range allocation also depends on the tenant work calendar revision.
+
+        Copy the exact bucket keys, including null for an empty dimension. Match each nonempty member, assignee, option
+        or tag key by membership. Return a matching work item once, even when it occurs in other buckets.
 
         '
       requestBody:
@@ -5989,6 +6163,9 @@ paths:
         A snapshot-mode chart returns its latest capture and a snapshot summary when the capture matches the current
         configuration and remains available.
 
+        Each work item counts once per distinct combination of dimension values. Missing or empty values use null. An
+        item in multiple buckets can make their counts and sums exceed the ungrouped total.
+
         '
       requestBody:
         required: false
@@ -6056,6 +6233,9 @@ paths:
         A cursor for date-range allocation also depends on the tenant work calendar revision.
 
         Snapshot-mode charts return HTTP 409 with code metric_chart_snapshot_drilldown_unsupported.
+
+        Copy the exact bucket keys, including null for an empty dimension. Match each nonempty member, assignee, option
+        or tag key by membership. Return a matching work item once, even when it occurs in other buckets.
 
         '
       requestBody:
@@ -6219,6 +6399,100 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
         '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/views/{viewId}/charts:preview:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/ProjectSavedViewId'
+    post:
+      operationId: previewProjectViewMetricChart
+      tags:
+      - Views
+      summary: Preview a chart in a project view
+      description: 'Use the create definition without revision or rebindFields. Only members with the same access as
+        creation may preview. Browser sessions require the CSRF header. The body limit is 256 KiB (413 body_too_large).
+
+        The personal view owner or a shared view administrator or collaborator needs permission to edit the view and
+        read its type and metric fields. An inaccessible view returns 404 view_not_found. A tree view returns 409 metric_chart_unavailable.
+        Combine saved conditions and fixed membership with the proposed query as in queryProjectViewMetricChart. Use
+        published project field IDs as columnId.
+
+        Validate the definition, display and field bindings as for creation. Compute buckets, display ordering and any
+        pivot with current caller permissions in one read-only snapshot. Even for updateMode snapshot, evaluate now without
+        reading or creating a capture. No chart, revision, event or job is created. Repeating the request reads current
+        data. Preview results omit chartRevision and snapshot and cannot be used for saved-chart drilldown.
+
+        Malformed input returns 400 invalid_json. Invalid queries or displays return 400 invalid_panorama_metric_query
+        or invalid_metric_chart_display. The limits are four dimensions, eight measures and 200 buckets (400 panorama_metric_bucket_limit).
+        Each key or measure value is limited to 4096 bytes (400 panorama_metric_key_limit or panorama_metric_value_limit).'
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      requestBody:
+        content:
+          application/json:
+            example:
+              name: Items by status and assignee
+              query:
+                dimensions:
+                - kind: property
+                  property: status
+                - kind: property
+                  property: assignee
+                measures:
+                - id: items
+                  operation: count
+              display:
+                type: bar
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/MetricChartInput'
+              - not:
+                  required:
+                  - revision
+        required: true
+      responses:
+        '200':
+          description: Current aggregate result with the same bucket and pivot shapes as queryProjectViewMetricChart.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              example:
+                viewRevision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                buckets:
+                - keys:
+                  - open
+                  - alex
+                  rowCount: 3
+                  values:
+                    items: '3'
+                - keys:
+                  - open
+                  - null
+                  rowCount: 2
+                  values:
+                    items: '2'
+              schema:
+                $ref: '#/components/schemas/ProjectViewMetricResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
@@ -6445,6 +6719,9 @@ paths:
         A snapshot-mode chart returns its latest capture and a snapshot summary when the capture matches the current
         configuration and remains available.
 
+        Each work item counts once per distinct combination of dimension values. Missing or empty values use null. An
+        item in multiple buckets can make their counts and sums exceed the ungrouped total.
+
         '
       requestBody:
         required: false
@@ -6517,6 +6794,9 @@ paths:
         A cursor for date-range allocation also depends on the tenant work calendar revision.
 
         Snapshot-mode charts return HTTP 409 with code metric_chart_snapshot_drilldown_unsupported.
+
+        Copy the exact bucket keys, including null for an empty dimension. Match each nonempty member, assignee, option
+        or tag key by membership. Return a matching work item once, even when it occurs in other buckets.
 
         '
       requestBody:
@@ -6807,6 +7087,9 @@ paths:
         A snapshot-mode chart returns the latest capture for this work item and a snapshot summary when the capture matches
         the current configuration and remains available.
 
+        Each work item counts once per distinct combination of dimension values. Missing or empty values use null. An
+        item in multiple buckets can make their counts and sums exceed the ungrouped total.
+
         '
       security:
       - bearerAuth: []
@@ -6864,6 +7147,9 @@ paths:
         projectId.
 
         Snapshot-mode charts return HTTP 409 with code metric_chart_snapshot_drilldown_unsupported.
+
+        Copy the exact bucket keys, including null for an empty dimension. Match each nonempty member, assignee, option
+        or tag key by membership. Return a matching work item once, even when it occurs in other buckets.
 
         '
       security:
@@ -8009,13 +8295,24 @@ paths:
         Shared views start with project-wide access unless access settings are supplied at creation. Access settings
         and the view are committed together.
 
+        For a list or tree, schedule.zoom sets the initial scale. two_months spans two calendar months and half_year
+        spans six. Invalid scales return HTTP 400.
+
         '
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              name: Release schedule
+              visibility: private
+              mode: list
+              typeId: task
+              schedule:
+                layout: gantt
+                zoom: two_months
             schema:
               $ref: '#/components/schemas/SavedViewInput'
+        required: true
       responses:
         '201':
           description: Saved view
@@ -8095,6 +8392,9 @@ paths:
 
         Manage fixed membership and view access through their own endpoints.
 
+        The schedule accepts the same zoom values as createSavedView, including two_months and half_year. Invalid scales
+        return HTTP 400.
+
         '
       requestBody:
         content:
@@ -8106,6 +8406,9 @@ paths:
               typeId: task
               mode: list
               revision: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+              schedule:
+                layout: gantt
+                zoom: half_year
             schema:
               $ref: '#/components/schemas/ProjectViewEditInput'
         required: true
@@ -9022,9 +9325,11 @@ paths:
     get:
       operationId: getMemberWorkTime
       summary: Get the working time and absences of a member
-      description: A member without own settings is at revision 0 and uses the calendar of the organization. Members
-        use their own id. Administrators of the organization can use the id of any active member. Everybody else gets
-        404 tenant_member_not_found.
+      description: A member without settings has revision 0, workingWeekdays [] and absences []. Days off in the organization
+        calendar always have zero minutes. On a working date, use the organization standard if workingWeekdays is empty,
+        otherwise the listed minutes for that weekday or zero if unlisted. A matching absence can only reduce this amount.
+        Members use their own id. Administrators of the organization can use the id of any active member. Everybody else
+        gets 404 tenant_member_not_found.
       parameters:
       - name: memberId
         in: path
@@ -9036,6 +9341,11 @@ paths:
           description: The working time.
           content:
             application/json:
+              example:
+                memberId: alex
+                revision: 0
+                workingWeekdays: []
+                absences: []
               schema:
                 $ref: '#/components/schemas/MemberWorkTime'
         '404':
@@ -9045,35 +9355,75 @@ paths:
     put:
       operationId: replaceMemberWorkTime
       summary: Replace the working time and absences of a member
-      description: Workload timelines then compare the plans of the member with this time. Days off of the organization
-        stay days off. Members use their own id. Administrators of the organization can use the id of any active member.
-        Everybody else gets 404 tenant_member_not_found. 400 invalid_member_work_time names the first value that cannot
-        be used, and 409 stale_member_work_time_revision means that expectedRevision is not current.
+      description: 'Members can replace their own settings. Organization administrators may also replace those of an
+        active member. Other targets return 404 tenant_member_not_found. Supply expectedRevision, workingWeekdays and
+        absences. Missing or null lists return 400 invalid_json. The body limit is 64 KiB.
+
+        Send [] for workingWeekdays to use the organization calendar. Otherwise list each working ISO weekday once with
+        1 to 1440 minutes. Unlisted weekdays and organization days off have zero minutes. Send [] for absences to clear
+        them. Up to 200 nonoverlapping absences of at most 366 inclusive days each may reduce the available minutes.
+        Duplicate weekdays, even with different minutes, and invalid periods return 400 invalid_member_work_time.
+
+        The server checks expectedRevision under the member lock. A stale value returns 409 stale_member_work_time_revision.
+        An equivalent replacement after sorting keeps the revision. Workload timelines and personal work-time reports
+        use these settings.'
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              expectedRevision: 0
+              workingWeekdays:
+              - weekday: 1
+                minutes: 480
+              - weekday: 2
+                minutes: 480
+              - weekday: 3
+                minutes: 240
+              - weekday: 4
+                minutes: 480
+              - weekday: 5
+                minutes: 480
+              absences: []
             schema:
               type: object
               required:
               - expectedRevision
               - absences
+              - workingWeekdays
               properties:
                 expectedRevision:
                   type: integer
                   minimum: 0
-                dailyMinutes:
-                  type: integer
-                  description: Minutes on each working day of the organization. Omit it to use the standard of the organization.
-                  minimum: 1
-                  maximum: 1440
                 absences:
                   type: array
                   items:
                     $ref: '#/components/schemas/MemberWorkTimeAbsence'
                   description: Periods with other working time, such as leave, in date order. They do not overlap.
                   maxItems: 200
+                workingWeekdays:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                    - weekday
+                    - minutes
+                    properties:
+                      weekday:
+                        type: integer
+                        description: ISO weekday, Monday 1 through Sunday 7.
+                        minimum: 1
+                        maximum: 7
+                      minutes:
+                        type: integer
+                        minimum: 1
+                        maximum: 1440
+                    additionalProperties: false
+                  description: Each weekday occurs once at most. An empty list uses the organization calendar. With a
+                    nonempty list, unlisted weekdays have zero minutes. Organization days off always have zero minutes.
+                  maxItems: 7
+                  uniqueItems: true
               additionalProperties: false
+        required: true
       parameters:
       - name: memberId
         in: path
@@ -9092,6 +9442,8 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
         '409':
+          $ref: '#/components/responses/Error'
+        '413':
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
@@ -9657,9 +10009,11 @@ paths:
       tags:
       - Records
       summary: List visible direct tasks assigned to a workflow node
-      description: Resolves the parent work item's current workflow instance and checks node access. Task visibility
-        is checked before returning a row or calculating truncation. Each visible task carries its current caller-bound
-        binding revision.
+      description: Members may read tasks on an archived parent they can read with getRecord. Applications require an
+        active parent. An invisible parent returns 404 record_not_found. The server checks access to the node in the
+        current workflow instance and checks task visibility before selecting up to 100 tasks and computing truncated.
+        Each visible task carries its caller-bound binding revision. An archived parent permits no binding changes. Its
+        canManage is false and no task has canMove true.
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -10054,18 +10408,16 @@ paths:
       tags:
       - Records
       summary: Read aggregate team work time for a work item or node
-      description: 'Members need current access to the work item and the type''s teamWorkTime rule. Without that rule,
-        the request returns HTTP 403 with code work_time_summary_forbidden even for project administrators. Archived
-        work items are supported when readable.
+      description: 'Members may read totals on an active or archived work item visible through getRecord. An invisible
+        item returns 404 record_not_found. The type''s teamWorkTime rule must allow this read, even for administrators.
+        Otherwise the request returns 403 work_time_summary_forbidden. Entry writes require an active item.
 
         Omitting nodeId summarizes entries logged directly against the specified work item, including a subtask requested
         through its own ID. A node summary requires current visibility of an eligible manual, non-milestone node and
         uses this work item''s exact workflow pin and epoch. Earlier assignments in that epoch remain in the totals.
 
         Voided entries are excluded. Only totals and optional grouping keys are returned. A request producing more than
-        500 groups returns HTTP 400 with code work_time_summary_group_limit.
-
-        '
+        500 groups returns 400 work_time_summary_group_limit.'
       parameters:
       - name: nodeId
         in: query
@@ -10836,6 +11188,10 @@ paths:
         current access. Registration and correction checks count the member''s non-voided minutes across all projects
         for that work date.
 
+        Each entry includes the project''s spaceId and the work item''s displayCode when assigned. The member''s working
+        weekdays and absences determine availableMinutes and availableSaturationPercent. Standard minutes and the registration
+        limit still come from the organization calendar.
+
         '
       parameters:
       - name: startDate
@@ -10866,6 +11222,40 @@ paths:
                 const: no-store
           content:
             application/json:
+              example:
+                startDate: '2026-02-04'
+                endDate: '2026-02-04'
+                calendarRevision: 1
+                standardDailyMinutes: 480
+                totalActualMinutes: 120
+                totalStandardMinutes: 480
+                totalAvailableMinutes: 240
+                entryCount: 1
+                saturationPercent: '25'
+                availableSaturationPercent: '50'
+                days:
+                - workDate: '2026-02-04'
+                  working: true
+                  actualMinutes: 120
+                  standardMinutes: 480
+                  availableMinutes: 240
+                  entryCount: 1
+                  saturationPercent: '25'
+                  availableSaturationPercent: '50'
+                items:
+                - id: 019568c3-d4e5-7011-8a22-000000000001
+                  spaceId: engineering
+                  projectId: release
+                  projectName: Release
+                  recordId: 019568c3-d4e5-7011-8a22-000000000002
+                  recordTitle: Check release notes
+                  displayCode: REL-42
+                  memberId: alex
+                  workDate: '2026-02-04'
+                  minutes: 120
+                  revision: 1
+                  createdAt: '2026-02-04T11:00:00Z'
+                  updatedAt: '2026-02-04T11:00:00Z'
               schema:
                 $ref: '#/components/schemas/MyWorkTimeOverview'
         '400':
@@ -10885,13 +11275,12 @@ paths:
       tags:
       - Records
       summary: List the current member's active daily time entries for a work item
-      description: 'A member can read their own entries while the work item remains accessible, including after the work
-        item is archived, a node is reassigned, or its workflow changes. Lists exclude voided entries.
+      description: 'Members may read their own non-voided entries on any work item they can read with getRecord, including
+        archived items. Reassignment of a node or a workflow change does not hide earlier entries. An invisible item
+        returns 404 record_not_found. Logging, correcting and voiding entries require an active item.
 
         Either date bound may be supplied independently. When both are supplied, the start date must be on or before
-        the end date.
-
-        '
+        the end date.'
       parameters:
       - name: startDate
         in: query
@@ -15987,11 +16376,37 @@ paths:
       tags:
       - Records
       summary: Preflight edits to selected work items
-      description: A read-only check of revisions, visibility, the ordinary edit and batch edit grants, and the requested
-        data. All items take the same changes, or each item brings its own. Each item evaluates the caller's selected
-        detail form visibleWhen and readOnlyWhen rules against the values after the item's changes; changing a hidden
-        or locked field reports form_field_hidden or form_field_read_only. A blocked item prevents the batch from being
-        confirmed and names the changes that fail on their own.
+      description: 'Preview 1 to 500 distinct items in a body of at most 2 MiB. Submit changes once for the entire batch
+        or on every item individually. An omitted property is unchanged. Up to 80 field IDs may change per item. Each
+        values entry and assigneeIds accepts either set or a nonempty change with add, remove or both. Each supplied
+        add or remove list must be nonempty and contain distinct values. A value cannot appear in both lists. Invalid
+        combinations return 400 invalid_record_batch_update. A stale configuration returns 409 stale_config_revision.
+
+        Apply changes to the stored lists after checking each caller-bound revision. Missing lists start empty. Removing
+        an absent value or adding an existing value has no effect. Keep retained field values in order, then append new
+        ones in request order. For multi_select and multi_member use up to 100 IDs, for tags up to 50 exact, case-sensitive
+        labels of 1 to 64 characters, and for assignees up to 50 member IDs. These limits apply to each list and the
+        result (invalid_field_value or too_many_assignees). Only these kinds allow add and remove. Validate configured
+        options, new members, required values and the final field kinds. An attachment field accepts only set to null
+        (batch_attachment_reference for new files).
+
+        Each item requires visibility, mutability, Update, BatchUpdate and access to the affected fields. Evaluate visibleWhen
+        and readOnlyWhen on the proposed values. A hidden or locked edit reports form_field_hidden or form_field_read_only.
+        Applications require work_items:read and work_items:write and an editor grant. Assignee and sprint changes are
+        member-only (403 application_operation_forbidden).
+
+        A sprintId assigns the item through the published sprint relation for its type. Null removes the link. Check
+        both the current and proposed endpoints for visibility and mutability. Respect the configured direction, selector,
+        deliverable rules and link limits. A hidden membership cannot be replaced or cleared. A bounded endpoint requires
+        a project administrator unless its capacity is proven, for example by releasing the item''s current link (record_link_capacity_forbidden
+        or relation_limit).
+
+        The target must be an eligible sprint in this project in todo or in_progress. An unavailable sprint reports sprint_target_unavailable
+        without disclosing its identity. Check the combined result against the 1000-item active sprint limit (sprint_too_large).
+        Keeping the same sprint or removing an absent membership has no effect after authorization.
+
+        The preview writes nothing. It reports rejected changes per item, including property sprint for a sprint error.
+        Only a fully allowed batch gets a previewHash. Browser sessions require the CSRF header.'
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -15999,15 +16414,61 @@ paths:
         - work_items:read
         - work_items:write
       requestBody:
-        required: true
         content:
           application/json:
+            examples:
+              shared:
+                value:
+                  expectedConfigRevision: 7
+                  items:
+                  - id: 019568c3-d4e5-7011-8a22-000000000001
+                    revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                  - id: 019568c3-d4e5-7011-8a22-000000000002
+                    revision: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+                  values:
+                    labels:
+                      add:
+                      - release
+                      remove:
+                      - triage
+                    platforms:
+                      set:
+                      - web
+                      - mobile
+                  assigneeIds:
+                    add:
+                    - alex
+                    remove:
+                    - jo
+                  sprintId: 019568c3-d4e5-7011-8a22-000000000004
+              perItem:
+                value:
+                  expectedConfigRevision: 7
+                  items:
+                  - id: 019568c3-d4e5-7011-8a22-000000000001
+                    revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                    values:
+                      reviewers:
+                        add:
+                        - alex
+                    assigneeIds:
+                      set: []
+                    sprintId: null
+                  - id: 019568c3-d4e5-7011-8a22-000000000002
+                    revision: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+                    values:
+                      notes:
+                        set: null
+                      estimate:
+                        set: 5
+                    sprintId: 019568c3-d4e5-7011-8a22-000000000004
             schema:
               allOf:
               - $ref: '#/components/schemas/RecordBatchUpdateInput'
               - not:
                   required:
                   - previewHash
+        required: true
       responses:
         '200':
           description: Per-record decisions and a confirmation digest when every record passed.
@@ -16015,6 +16476,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RecordBatchUpdatePreview'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records/batch-update:apply:
@@ -16025,8 +16500,21 @@ paths:
       tags:
       - Records
       summary: Confirm and commit a batch edit
-      description: Uses the same input and its previewHash. The project transaction rechecks permissions and revisions.
-        Any rejected item rolls back the whole batch and its events.
+      description: 'Send the same input and its previewHash. The hash covers the caller and project, configuration and
+        item revisions, and all requested changes including set, add, remove and explicit clears. The order of items
+        does not matter. A mismatched hash returns 409 invalid_record_batch_preview.
+
+        Under the project write lock, lock affected items and sprint endpoints in stable ID order. Recheck the original
+        graph, visibility, permissions, revisions and final sprint capacities before writing. Resolve changes against
+        the locked values. A stale configuration or item returns 409 stale_config_revision or stale_revision. A change
+        to the item''s visible sprint membership, including a link edit outside this batch, invalidates its revision.
+        A sprint conflict returns 409 sprint_target_unavailable, relation_limit or sprint_too_large. Commit the edits,
+        sprint links, scope history, item revisions, events and optional receipt together. Any failure rolls back the
+        whole batch.
+
+        An authorized retry with the same Idempotency-Key, caller, project, operation and confirmed input returns the
+        original result after access checks. Different input returns 409 idempotency_conflict. Browser sessions require
+        the CSRF header.'
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -16034,14 +16522,38 @@ paths:
         - work_items:read
         - work_items:write
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              expectedConfigRevision: 7
+              items:
+              - id: 019568c3-d4e5-7011-8a22-000000000001
+                revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+              - id: 019568c3-d4e5-7011-8a22-000000000002
+                revision: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+              values:
+                labels:
+                  add:
+                  - release
+                  remove:
+                  - triage
+                platforms:
+                  set:
+                  - web
+                  - mobile
+              assigneeIds:
+                add:
+                - alex
+                remove:
+                - jo
+              sprintId: 019568c3-d4e5-7011-8a22-000000000004
+              previewHash: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
             schema:
               allOf:
               - $ref: '#/components/schemas/RecordBatchUpdateInput'
               - required:
                 - previewHash
+        required: true
       parameters:
       - name: Idempotency-Key
         in: header
@@ -16055,6 +16567,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WorkItemBatchResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records/batch-transition:preview:
@@ -16065,31 +16591,51 @@ paths:
       tags:
       - Records
       summary: Preview status transitions for selected work items
-      description: 'Checks each item against the project''s current configuration and the original state of the work
-        items and their dependencies. Each item requires visibility, BatchUpdate permission, and permission for the requested
-        transition on its pinned status workflow. Each transition must change the item''s status through a configured
-        edge. Node workflows use their own node commands. The preview checks any transition form and upload references,
-        including archive-on-enter permissions and dependencies where applicable, and evaluates the caller''s selected
-        detail form visibleWhen and readOnlyWhen rules against the proposed values (fields hidden by visibleWhen are
-        not required; changing a hidden or locked field reports form_field_hidden or form_field_read_only). A transition
-        into an automatic archive status also needs the archive permission. One upload cannot be used on multiple items
-        in the same request. The preview makes no changes, claims no uploads, and returns no form answers. The confirmation
-        hash is available when every item passes. Browser session requests require the current CSRF token.
+      description: 'Members can preview 1 to 50 distinct items in a body of up to 256 KiB. The server checks the current
+        project configuration, visibility, scoped revision, mutability, BatchUpdate and Transition on the original items
+        and dependencies. Each item must follow a pinned edge to a different status. An unchanged status reports record_already_in_status.
+        Node workflows report record_uses_node_flow. Automatic archive requires archive permission and all archive checks.
 
-        '
+        An item with values or assigneeIds also requires Update and the ordinary field and assignment permissions of
+        updateRecord. Each field map accepts up to 80 keys. A key in both maps fails with duplicate_transition_field.
+        Check the pinned transition form, required fields, visibleWhen and readOnlyWhen against the combined proposed
+        values. A hidden field is not required. A change to a hidden or locked field reports form_field_hidden or form_field_read_only.
+        One upload cannot be claimed by several items.
+
+        A stale project configuration returns 409 stale_config_revision. A stale item reports stale_revision. The preview
+        claims no uploads, returns no form answers and changes nothing. Only a fully allowed batch gets a previewHash.
+        Browser sessions require the CSRF header.'
       security:
       - bearerAuth: []
       - memberSessionCookie: []
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              expectedConfigRevision: 7
+              items:
+              - id: 019568c3-d4e5-7011-8a22-000000000001
+                revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                status: review
+                values:
+                  requirement_priority: high
+                assigneeIds:
+                - alex
+                transitionValues:
+                  ready: true
+              - id: 019568c3-d4e5-7011-8a22-000000000002
+                revision: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+                status: review
+                values:
+                  requirement_priority: high
+                assigneeIds: []
             schema:
               allOf:
               - $ref: '#/components/schemas/RecordBatchTransitionInput'
               - not:
                   required:
                   - previewHash
+        required: true
       responses:
         '200':
           description: Per-item decisions, archive-on-enter effects when applicable, and a confirmation hash when every
@@ -16131,13 +16677,19 @@ paths:
       tags:
       - Records
       summary: Confirm and commit a batch of status transitions
-      description: 'Send the same work item IDs, revisions, target statuses, and transition form answers as the preview,
-        along with the returned hash. The order of items does not affect confirmation or idempotent retries. The project
-        transaction rechecks the transitions, including the archive permission for automatic archive, and commits their
-        changes, upload claims, and events together. Any failure rolls back the batch. The result contains the resulting
-        item revisions and no form answers. Browser session requests require the current CSRF token.
+      description: 'Send the preview input with its previewHash. Confirmation covers the caller, project, configuration,
+        IDs, revisions, statuses, transitionValues, values, assigneeIds and placement. Omitted and cleared assignments
+        are distinct. Item order matters only for placement.
 
-        '
+        Under the tenant directory guard and project write lock, recheck every item on the original graph before writing.
+        Commit status, ordinary edits, assignments, placement, automatic archive, upload claims, events and the optional
+        receipt together. Stale configuration and item revisions return 409 stale_config_revision and stale_revision
+        respectively. A failure rolls back the entire batch. Each changed item gets one new revision.
+
+        An authorized retry with the same Idempotency-Key, caller, operation, project and confirmed input returns the
+        original revisions after current access checks, including Update for ordinary edits. Different input under the
+        same key returns 409 idempotency_conflict. A mismatched previewHash returns 409 invalid_record_batch_preview.
+        Browser sessions require the CSRF header.'
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -16196,28 +16748,47 @@ paths:
       operationId: listRecordTransitionTargets
       tags:
       - Records
-      summary: List the statuses that selected work items can move to
-      description: 'Checks every direct transition of each item with the rules of a single status change, without form
-        values. A board can call this when a drag starts, to mark the columns that accept the cards. The answer changes
-        nothing and reserves nothing; the preview and the apply command check again. Items with a node workflow return
-        the code record_uses_node_flow, because node commands move them. Browser session requests require the current
-        CSRF token.
+      summary: List direct transitions and active node actions
+      description: 'Checks 1 to 50 items without changing them. The caller needs project edit access. Each item uses
+        current visibility, transition permissions and the pinned workflow. A status workflow returns the direct transitions
+        checked without form values. A node workflow returns the visible active node actions in nodeTargets.
 
-        '
+        A manual confirm target includes completionTips when configured on that pinned node. Show the plain text before
+        confirmation. Return targets and automatic nodes omit it. A tip changes neither allowed nor the required form
+        or conclusion. The preview and apply commands recheck eligibility. Browser sessions require the CSRF header.'
       security:
       - bearerAuth: []
       - memberSessionCookie: []
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              recordIds:
+              - 019568c3-d4e5-7011-8a22-000000000001
             schema:
               $ref: '#/components/schemas/RecordTransitionTargetsInput'
+        required: true
       responses:
         '200':
-          description: The direct transitions of each requested item.
+          description: One decision per selected item in input order.
           content:
             application/json:
+              example:
+                configRevision: 7
+                items:
+                - id: 019568c3-d4e5-7011-8a22-000000000001
+                  status: review
+                  batchAllowed: true
+                  targets: []
+                  nodeTargets:
+                  - node:
+                      id: check
+                      name: Review
+                    attempt: 1
+                    revision: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+                    action: confirm
+                    allowed: true
+                    completionTips: Check the release notes before confirming.
               schema:
                 $ref: '#/components/schemas/RecordTransitionTargets'
         default:
@@ -19098,28 +19669,154 @@ paths:
       operationId: groupRecords
       tags:
       - Records
-      summary: Count the work items of each group of a query
-      description: 'Gives a board its columns and a grouped table its group rows. To read the items of a group, send
-        the same query to queryRecords with the group''s status, type, assignee or field value, and with an offset. Grouped
-        by a tags field, it also suggests the tags that are in use: send the typed text as search and a small limit.
-        Without a limit, more than 1000 groups return too_many_record_groups. When using a member session cookie, send
-        its CSRF header.'
+      summary: Count grouped work items and read board cells
+      description: 'Members can group active work items and request windows for status columns in one snapshot. The query
+        uses queryRecords visibility, saved view scope, quick filters, intersections, field access and sort order. The
+        group limit and hasMore apply to the group summaries only. Without a group limit, more than 1000 groups, lanes
+        or nonempty cells return 400 too_many_record_groups. A tags grouping accepts search to suggest labels.
+
+        For windows, use groupBy.property status. To divide columns into lanes, supply swimlaneBy. Assignees use member
+        IDs and a flat select field uses option IDs. A card with several assignees appears once in each matching lane.
+        A readable empty value goes in the lane without a key. An unreadable value contributes to unreadable and its
+        column but never to a lane or its cards.
+
+        Request 1 to 25 distinct cells with limits of 1 to 50 each and a sum of at most 200. For example, four lanes
+        by five columns can request ten cards per cell. Invalid combinations, repeated cells and excessive totals return
+        400 invalid_record_group. Malformed JSON returns 400 invalid_json. The body limit is 256 KiB.
+
+        Counts precede offsets. Pages can shift between requests. Each card includes its caller-bound revision, capabilities
+        and transition targets under the same rules as listRecordCapabilities and listRecordTransitionTargets. A project
+        viewer still gets the readable cards. Their transitionTargets has code project_read_only, batchAllowed false,
+        an empty targets list and no nodeTargets. Other action denials also stay on the card without revealing restricted
+        targets. The read reserves nothing. Commands check permissions and revisions again. Browser sessions require
+        the CSRF header.'
       security:
       - bearerAuth: []
       - memberSessionCookie: []
       requestBody:
-        required: true
         content:
           application/json:
+            examples:
+              assignees:
+                value:
+                  query:
+                    viewId: release
+                  groupBy:
+                    property: status
+                  swimlaneBy:
+                    property: assignee
+                  windows:
+                  - statusId: open
+                    laneKey: alex
+                    offset: 0
+                    limit: 10
+                  - statusId: review
+                    laneKey: alex
+                    offset: 10
+                    limit: 10
+                  - statusId: open
+                    offset: 0
+                    limit: 10
+              options:
+                value:
+                  query:
+                    typeIds:
+                    - requirement
+                  groupBy:
+                    property: status
+                  swimlaneBy:
+                    fieldId: requirement_priority
+                  windows:
+                  - statusId: open
+                    laneKey: high
+                    limit: 10
+                  - statusId: review
+                    laneKey: high
+                    limit: 10
             schema:
               $ref: '#/components/schemas/RecordGroupInput'
+        required: true
       responses:
         '200':
-          description: Group sizes in display order, counted in one snapshot.
+          description: Group counts and requested card windows at the same configuration and view revisions.
           content:
             application/json:
+              example:
+                configRevision: 7
+                viewRevision: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+                total: 1
+                unreadable: 0
+                groups:
+                - key: open
+                  count: 1
+                  statusName: Open
+                  statusCategory: todo
+                swimlanes:
+                - key: alex
+                  count: 1
+                cells:
+                - statusId: open
+                  laneKey: alex
+                  count: 1
+                windows:
+                - statusId: open
+                  laneKey: alex
+                  count: 1
+                  offset: 0
+                  items:
+                  - record:
+                      id: 019568c3-d4e5-7011-8a22-000000000001
+                      typeId: task
+                      title: Prepare release
+                      status: open
+                      statusName: Open
+                      statusCategory: todo
+                      values: {}
+                      assigneeIds:
+                      - alex
+                      createdAt: '2026-02-03T09:00:00Z'
+                      canEdit: true
+                      revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                    capabilities:
+                      id: 019568c3-d4e5-7011-8a22-000000000001
+                      actions:
+                      - update
+                      - batchUpdate
+                      - transition
+                      writableFieldIds:
+                      - notes
+                    transitionTargets:
+                      id: 019568c3-d4e5-7011-8a22-000000000001
+                      status: open
+                      batchAllowed: true
+                      targets:
+                      - status: review
+                        allowed: true
+                - statusId: review
+                  laneKey: alex
+                  offset: 10
+                  count: 0
+                  items: []
+                - statusId: open
+                  offset: 0
+                  count: 0
+                  items: []
               schema:
                 $ref: '#/components/schemas/RecordGroupResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records:select:
@@ -19331,20 +20028,53 @@ paths:
       tags:
       - Records
       summary: Change many work items in the background
-      description: Answers at once with a queued batch. Up to 5000 items are then changed with the member's permissions
-        at that moment, in groups of 50. Each item is accepted or rejected by itself with the rules of the direct batch
-        operations; a rejected item does not stop the others. An item whose revision changed since it was read is rejected
-        with a conflict, so a repeated request changes nothing twice. A member can have 3 unfinished batches in a project.
-        When using a member session cookie, send its CSRF header.
+      description: 'Queue 1 to 5000 distinct items for a member. The body limit is 2 MiB. Each member may have three
+        unfinished batches per project (409 record_batch_busy). Enqueue checks expectedConfigRevision (409 stale_config_revision)
+        and the action''s required changes (400 invalid_record_batch). Each submission queues a separate job. Browser
+        sessions require the CSRF header.
+
+        For update, supply one shared change using the field, tag, assignee, schedule and sprint rules of previewRecordBatchUpdate.
+        Store the requested operations and explicit clears. Resolve each change on that item''s current values after
+        locking and checking its scoped revision. An omitted sprintId leaves membership unchanged and null removes it.
+        The other actions reject update properties.
+
+        Workers process groups of 50 under the project write lock. Each item uses the member''s current permissions and
+        the same revision, field, link and sprint checks as a direct edit. Each item''s changes succeed or fail together.
+        A stale item is rejected with stale_revision. Rejections do not undo successful items. Progress, effects and
+        events commit together so a worker retry does not apply a completed item again.'
       security:
       - bearerAuth: []
       - memberSessionCookie: []
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              action: update
+              expectedConfigRevision: 7
+              items:
+              - id: 019568c3-d4e5-7011-8a22-000000000001
+                revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+              - id: 019568c3-d4e5-7011-8a22-000000000002
+                revision: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+              values:
+                labels:
+                  add:
+                  - release
+                  remove:
+                  - triage
+                platforms:
+                  set:
+                  - web
+                  - mobile
+              assigneeIds:
+                add:
+                - alex
+                remove:
+                - jo
+              sprintId: 019568c3-d4e5-7011-8a22-000000000004
             schema:
               $ref: '#/components/schemas/RecordBatchInput'
+        required: true
       responses:
         '202':
           description: The queued batch.
@@ -19352,6 +20082,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RecordBatch'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
     get:
@@ -19889,10 +20633,15 @@ paths:
       tags:
       - Records
       summary: Read one work item in the accessible project
-      description: Members can also read an archived item, which carries archivedAt and can only be restored or deleted.
-        Applications read active items only. A work item outside the caller's visibility is treated as missing. Field
-        values and work item references use the caller's current permissions. Form visibleWhen rules do not change access
-        rights; stored values for form-hidden fields are still returned to authorized readers.
+      description: 'Members may read archived work items, which carry archivedAt and permit only restore or delete. Applications
+        need work_items:read and a current project grant and may read active items only. A work item outside the caller''s
+        visibility returns 404 record_not_found. References and field values use the caller''s current permissions. Form
+        visibleWhen rules do not change access to stored values.
+
+        Read attachments and values in the same snapshot. Only committed files still bound to a readable attachment field
+        and referenced in that field''s value appear, including on readable archived items. Match each upload ID to the
+        file with that id and fieldId. Restricted fields contribute neither IDs nor metadata. Download URLs require a
+        separate access check in getWorkItemAttachmentDownload.'
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -19900,7 +20649,43 @@ paths:
         - work_items:read
       responses:
         '200':
-          $ref: '#/components/responses/WorkItemResult'
+          description: The visible work item, its scoped revision and its attachment metadata.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              example:
+                id: 019568c3-d4e5-7011-8a22-000000000001
+                typeId: task
+                title: Prepare release
+                status: open
+                values:
+                  files:
+                  - 019568c3-d4e5-7011-8a22-000000000003
+                assigneeIds:
+                - alex
+                hasNewWorkflowVersion: false
+                revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                attachments:
+                - id: 019568c3-d4e5-7011-8a22-000000000003
+                  fieldId: files
+                  fileName: plan.pdf
+                  sizeBytes: 2048
+                  contentType: application/pdf
+                  uploadedAt: '2026-02-03T09:00:00Z'
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/WorkItemSnapshot'
+                required:
+                - attachments
+                properties:
+                  attachments:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RecordAttachment'
+                    description: Committed files in readable attachment fields. Match fieldId and id to the upload IDs
+                      in values. The order within each field comes from values. Empty when there are no readable files.
         '400':
           $ref: '#/components/responses/Error'
         '401':
@@ -21251,7 +22036,9 @@ paths:
       - applicationOAuth:
         - work_items:read
       summary: Read incoming and outgoing links for a visible active work item
-      description: Both endpoints and the target selector field are subject to current access checks before pagination.
+      description: The requested work item follows getRecord visibility. Members may read its links while it is archived.
+        Applications require an active item. An invisible item returns 404 record_not_found. Archiving prevents link
+        changes. Both endpoints and the target selector field are subject to current access checks before pagination.
         An application needs a project grant and work_items:read. A view ID selects the relationship, direction, columns
         and saved filter of the caller's current detail form. Saved filter conditions apply before pagination and each
         condition can match only when the caller can read its field on the opposite endpoint. Custom column metadata
@@ -27567,7 +28354,8 @@ components:
           - node_team_workload
           - work_item_personal_workload
           - work_item_team_workload
-          description: 'The object to aggregate defaults to work_item. Work item metrics use readable panorama mappings.
+          description: 'The object to aggregate defaults to work_item. Work item metrics use readable project fields
+            or logical column mappings for their source.
 
             Node metrics use readable current nodes from the parent''s pinned workflow, with available estimates from
             published plans. Subtask metrics use readable active direct tasks of the selected parents.
@@ -27716,6 +28504,20 @@ components:
               - subtask
               - node_contributor
               - subtask_contributor
+        object:
+          if:
+            properties:
+              object:
+                not:
+                  const: work_item
+          then:
+            properties:
+              dimensions:
+                items:
+                  properties:
+                    kind:
+                      not:
+                        const: property
     PanoramaMetricDateRange:
       type: object
       required:
@@ -27792,6 +28594,9 @@ components:
             const: column
           columnId:
             $ref: '#/components/schemas/Id'
+            description: Project field ID or mapped logical column ID. For work items, member and multi_member use member
+              IDs, select and multi_select use current option labels, and tags use exact labels. Priority is an ordinary
+              select field.
           granularity:
             type: string
             enum:
@@ -27816,8 +28621,13 @@ components:
             - updated_at
             - start_date
             - due_date
-            description: A built-in date of work items. Points in time use the time zone of the space that holds the
-              view or board.
+            - status
+            - statusCategory
+            - type
+            - assignee
+            description: Only for work_item. Keys are the status ID, pinned status category (todo, in_progress or done),
+              type ID, or each distinct assignee member ID. Date properties use the time zone of the space that holds
+              the view or board.
           granularity:
             type: string
             enum:
@@ -27825,11 +28635,21 @@ components:
             - week
             - month
             - quarter
-            description: Groups dates by period. The corresponding entry in keys is the first day of the period. Weeks
-              start on Monday. The default is day.
+            description: Only for dates. Keys are period start dates. Weeks start on Monday. The default is day.
         additionalProperties: false
-      description: Optional grouping by source project, by one readable column of the selected object kind, or by a built-in
-        date of work items. Periods without items have no bucket.
+        dependentSchemas:
+          granularity:
+            properties:
+              property:
+                enum:
+                - created_at
+                - updated_at
+                - start_date
+                - due_date
+      description: Group by project, a readable column or a built-in work_item property. Each visible work item contributes
+        once per distinct key. Multiple dimensions produce each distinct combination of keys once per item. Counts and
+        sums across buckets can exceed the ungrouped total. A missing value or an empty list produces a null key in that
+        dimension. Periods without items have no bucket.
     PanoramaMetricMeasure:
       oneOf:
       - type: object
@@ -28042,7 +28862,8 @@ components:
       enum:
       - live
       - snapshot
-      description: Live mode calculates the saved query at read time. Snapshot mode returns the latest eligible capture.
+      description: For a saved chart, live mode calculates at read time and snapshot mode returns the latest eligible
+        capture. Previews evaluate the definition immediately in either mode.
     MetricChartRef:
       type: object
       required:
@@ -28812,6 +29633,8 @@ components:
           - month
           - quarter
           - year
+          - two_months
+          - half_year
           description: Time scale that opens first in the gantt and calendar layouts. An update without replaceCriteria
             keeps the saved scale if this is omitted.
         colorBy:
@@ -30022,7 +30845,8 @@ components:
     WorkItemRevision:
       type: string
       pattern: ^[0-9a-f]{64}$
-      description: An opaque update precondition scoped to the current caller and work item.
+      description: An opaque update precondition scoped to the current caller and work item. Changes to visible sprint
+        membership invalidate it.
     ViewQuickFilter:
       type: object
       required:
@@ -33724,8 +34548,8 @@ components:
           - date
           - boolean
           - select
-          description: Available in view detail when the column supports reader filter, sort and grouping. Depends on
-            currently accessible source definitions.
+          description: Available when the column supports reader filtering, sorting and grouping. Metrics may also group
+            by readable member, multi_member, multi_select and tags mappings without enabling those table operations.
           readOnly: true
         mappings:
           type: array
@@ -34611,8 +35435,8 @@ components:
                 type: boolean
               availableMinutes:
                 type: integer
-                description: 'Minutes that one person can work on this date: the standard daily minutes of the tenant
-                  calendar on a workday, otherwise 0. It is the same for everyone, because personal leave is not recorded.'
+                description: Organization calendar minutes for this date. A member's own availableMinutes accounts for
+                  their working weekdays and absences.
                 minimum: 0
                 maximum: 1440
             additionalProperties: false
@@ -34682,8 +35506,8 @@ components:
           items:
             type: integer
             minimum: 0
-          description: The minutes that this member can work on each date of days, in the same order. Omitted when they
-            equal those of the organization.
+          description: Minutes available after applying the member's working weekdays and absences to each date in days,
+            in the same order. Omitted when they equal those of the organization.
           minItems: 1
           maxItems: 366
       additionalProperties: false
@@ -34975,7 +35799,7 @@ components:
           maxItems: 200
         pivot:
           $ref: '#/components/schemas/MetricChartPivotResult'
-          description: Present for saved pivot charts alongside the original query buckets.
+          description: Present for pivot displays alongside the original query buckets.
         snapshot:
           $ref: '#/components/schemas/MetricChartSnapshotSummary'
       additionalProperties: false
@@ -34993,13 +35817,13 @@ components:
             - string
             - 'null'
             maxLength: 4096
-          description: One entry per query dimension, in order. A missing grouping value has a null entry. An ungrouped
-            total has an empty array.
+          description: One key per dimension in query order. Missing values and empty lists use null. Pass this tuple
+            unchanged to drilldown. An ungrouped total has an empty array.
           maxItems: 4
         rowCount:
           type: integer
-          description: Number of readable objects matching the common query and grouping before any measure-specific
-            filter.
+          description: Number of readable objects in this bucket before measure filters. A work item counts once per
+            distinct key tuple, so bucket counts may sum to more than the ungrouped total.
           format: int64
           minimum: 0
         values:
@@ -35701,7 +36525,6 @@ components:
       type: object
       required:
       - boardRevision
-      - chartRevision
       - sourceRevision
       - buckets
       properties:
@@ -35709,6 +36532,7 @@ components:
           $ref: '#/components/schemas/Revision'
         chartRevision:
           $ref: '#/components/schemas/Revision'
+          description: Required for a saved chart. Absent in a preview.
         sourceRevision:
           $ref: '#/components/schemas/MetricBoardChartSourceRevision'
         permissionFiltered:
@@ -35765,8 +36589,8 @@ components:
       minLength: 43
       maxLength: 43
       pattern: ^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$
-      description: Opaque data source revision from the chart query. Pass it back unchanged with every drilldown request
-        for that result.
+      description: Opaque revision of the caller's source and chart definition. Only a saved chart result can be used
+        for drilldown. Pass its source revision back unchanged.
     MetricBoardChartDrilldownPage:
       type: object
       required:
@@ -39495,8 +40319,8 @@ components:
           $ref: '#/components/schemas/WorkTimeSaturationPercent'
         availableMinutes:
           type: integer
-          description: Working time of this member on the day, after personal daily time and absences. The standard applies
-            to a member without personal working time.
+          description: Working minutes for this weekday after the organization calendar and the member's absences are
+            applied.
           format: int64
           minimum: 0
           maximum: 1440
@@ -39516,11 +40340,18 @@ components:
       required:
       - projectName
       - recordTitle
+      - spaceId
       properties:
         projectName:
           type: string
         recordTitle:
           type: string
+        spaceId:
+          $ref: '#/components/schemas/Id'
+          description: Space of the project containing the work item.
+        displayCode:
+          $ref: '#/components/schemas/RecordDisplayCode'
+          description: Project-local code, including on archived items. Omitted for an unnumbered item.
       unevaluatedProperties: false
       not:
         required:
@@ -39607,15 +40438,10 @@ components:
       - memberId
       - absences
       - revision
+      - workingWeekdays
       properties:
         memberId:
           $ref: '#/components/schemas/Id'
-        dailyMinutes:
-          type: integer
-          description: Minutes on each working day of the organization. Omitted when the member uses the standard of
-            the organization.
-          minimum: 1
-          maximum: 1440
         absences:
           type: array
           items:
@@ -39629,6 +40455,29 @@ components:
         updatedAt:
           type: string
           format: date-time
+        workingWeekdays:
+          type: array
+          items:
+            type: object
+            required:
+            - weekday
+            - minutes
+            properties:
+              weekday:
+                type: integer
+                description: ISO weekday, Monday 1 through Sunday 7.
+                minimum: 1
+                maximum: 7
+              minutes:
+                type: integer
+                minimum: 1
+                maximum: 1440
+            additionalProperties: false
+          description: Each weekday occurs once at most. An empty list uses the organization calendar. With a nonempty
+            list, unlisted weekdays have zero minutes. Organization days off always have zero minutes. Returned in weekday
+            order.
+          maxItems: 7
+          uniqueItems: true
     MemberWorkTimeAbsence:
       type: object
       required:
@@ -39645,8 +40494,8 @@ components:
           format: date
         minutes:
           type: integer
-          description: Minutes that remain on each working day of the period, 0 for a whole day off. Never more than
-            the daily minutes count.
+          description: Minutes available on each date in this period, capped at that day's working minutes. Zero means
+            a full day off.
           minimum: 0
           maximum: 1440
     PermissionGroupUsageSourceKind:
@@ -49649,46 +50498,45 @@ components:
         values:
           type: object
           additionalProperties:
-            $ref: '#/components/schemas/NullableFieldValue'
-          description: Shared field assignments. A null field value clears an optional field. Attachment updates can
-            only clear existing attachments.
+            $ref: '#/components/schemas/RecordBatchFieldChange'
+          description: One change per field ID. Omitted fields keep their values.
+          minProperties: 1
           maxProperties: 80
           propertyNames:
             $ref: '#/components/schemas/Id'
         assigneeIds:
-          type: array
-          items:
-            $ref: '#/components/schemas/Id'
-          description: Replace assignees on each record. An empty array clears assignees. Applications may not change
-            assignees.
+          $ref: '#/components/schemas/RecordBatchAssigneeChange'
         schedule:
           $ref: '#/components/schemas/Schedule'
           description: Replace the schedule on each record. An empty object clears it.
         previewHash:
           type: string
           pattern: ^[0-9a-f]{64}$
+        sprintId:
+          $ref: '#/components/schemas/RecordBatchSprint'
+      description: Use shared changes with only IDs and revisions in items, or give every item its own changes. Each
+        omitted property stays unchanged.
       additionalProperties: false
       if:
         anyOf:
         - required:
           - values
-          properties:
-            values:
-              minProperties: 1
         - required:
           - assigneeIds
         - required:
           - schedule
+        - required:
+          - sprintId
       then:
         properties:
           items:
             items:
               properties:
                 title: false
-                values:
-                  maxProperties: 0
+                values: false
                 assigneeIds: false
                 schedule: false
+                sprintId: false
       else:
         properties:
           items:
@@ -49698,13 +50546,12 @@ components:
                 - title
               - required:
                 - values
-                properties:
-                  values:
-                    minProperties: 1
               - required:
                 - assigneeIds
               - required:
                 - schedule
+              - required:
+                - sprintId
     RecordBatchUpdateItem:
       type: object
       required:
@@ -49721,20 +50568,19 @@ components:
         values:
           type: object
           additionalProperties:
-            $ref: '#/components/schemas/NullableFieldValue'
-          description: Field assignments of this item. A null field value clears an optional field. Attachment updates
-            can only clear existing attachments.
+            $ref: '#/components/schemas/RecordBatchFieldChange'
+          description: One change per field ID. Omitted fields keep their values.
+          minProperties: 1
           maxProperties: 80
           propertyNames:
             $ref: '#/components/schemas/Id'
         assigneeIds:
-          type: array
-          items:
-            $ref: '#/components/schemas/Id'
-          description: Replace the assignees. An empty array clears them. Applications may not change assignees.
+          $ref: '#/components/schemas/RecordBatchAssigneeChange'
         schedule:
           $ref: '#/components/schemas/Schedule'
           description: Replace the schedule. An empty object clears it.
+        sprintId:
+          $ref: '#/components/schemas/RecordBatchSprint'
       additionalProperties: false
     WorkItemBatchItem:
       type: object
@@ -49835,7 +50681,99 @@ components:
           maxProperties: 80
           propertyNames:
             $ref: '#/components/schemas/Id'
+        values:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/NullableFieldValue'
+          description: Ordinary edits by field ID, as in updateRecord. Null clears an optional field. A field may occur
+            in only one of values and transitionValues.
+          minProperties: 1
+          maxProperties: 80
+          propertyNames:
+            $ref: '#/components/schemas/Id'
+        assigneeIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Replace this item's assignees. An empty list clears them. Omission keeps the current assignments.
+          maxItems: 50
+          uniqueItems: true
       additionalProperties: false
+    RecordBatchFieldChange:
+      oneOf:
+      - type: object
+        required:
+        - set
+        properties:
+          set:
+            $ref: '#/components/schemas/NullableFieldValue'
+        additionalProperties: false
+      - type: object
+        properties:
+          add:
+            type: array
+            items:
+              type: string
+              minLength: 1
+              maxLength: 128
+            minItems: 1
+            maxItems: 100
+            uniqueItems: true
+          remove:
+            type: array
+            items:
+              type: string
+              minLength: 1
+              maxLength: 128
+            minItems: 1
+            maxItems: 100
+            uniqueItems: true
+        additionalProperties: false
+        minProperties: 1
+      description: Use set for a field value, including null to clear an optional field. An attachment field accepts
+        only a clear. Only multi_select, multi_member and tags accept add, remove or both. Each list and the result allow
+        up to 100 distinct IDs or 50 distinct tags. The two lists must be disjoint. Keep the order of retained values
+        and append new values in request order. A missing removal or an existing addition has no effect.
+    RecordBatchAssigneeChange:
+      oneOf:
+      - type: object
+        required:
+        - set
+        properties:
+          set:
+            type: array
+            items:
+              $ref: '#/components/schemas/Id'
+            maxItems: 50
+            uniqueItems: true
+        additionalProperties: false
+      - type: object
+        properties:
+          add:
+            type: array
+            items:
+              $ref: '#/components/schemas/Id'
+            minItems: 1
+            maxItems: 50
+            uniqueItems: true
+          remove:
+            type: array
+            items:
+              $ref: '#/components/schemas/Id'
+            minItems: 1
+            maxItems: 50
+            uniqueItems: true
+        additionalProperties: false
+        minProperties: 1
+      description: Members can replace the list with set (an empty array clears), or supply add, remove or both with
+        disjoint IDs. Adding an existing assignee or removing an absent one has no effect. The result may have up to
+        50 assignees.
+    RecordBatchSprint:
+      oneOf:
+      - $ref: '#/components/schemas/WorkItemId'
+      - type: 'null'
+      description: A member can set a readable, mutable sprint in this project with status category todo or in_progress.
+        Send null to remove the sprint. Omit sprintId to leave membership unchanged.
     CopyRecordInput:
       type: object
       properties:
@@ -50099,6 +51037,19 @@ components:
           description: Why the action is not allowed, or what it waits for.
         message:
           type: string
+        completionTips:
+          type: string
+          description: Plain text from the active node in the pinned workflow. Show before confirmation. Present only
+            for a manual confirm target with a configured tip.
+          minLength: 1
+          maxLength: 1000
+          examples:
+          - Check the release notes before confirming.
+      dependentSchemas:
+        completionTips:
+          properties:
+            action:
+              const: confirm
     RecordTransitionTarget:
       type: object
       required:
@@ -50214,6 +51165,7 @@ components:
           - title
           - assignees
           - schedule
+          - sprint
         code:
           type: string
         message:
@@ -50722,8 +51674,8 @@ components:
           - transition
           - archive
           - delete
-          description: update needs values, assigneeIds or schedule. transition needs status and accepts transitionValues.
-            archive and delete accept no other member.
+          description: update needs at least one of values, assigneeIds, schedule or sprintId. transition needs status
+            and accepts transitionValues. archive and delete accept no changes.
         expectedConfigRevision:
           $ref: '#/components/schemas/Revision'
         items:
@@ -50737,16 +51689,14 @@ components:
         values:
           type: object
           additionalProperties:
-            $ref: '#/components/schemas/NullableFieldValue'
-          description: Field values for every item. A null value clears an optional field. Attachments can only be cleared.
+            $ref: '#/components/schemas/RecordBatchFieldChange'
+          description: One change per field ID. Omitted fields keep their values.
+          minProperties: 1
           maxProperties: 80
           propertyNames:
             $ref: '#/components/schemas/Id'
         assigneeIds:
-          type: array
-          items:
-            $ref: '#/components/schemas/Id'
-          description: Replace the assignees of every item. An empty array clears them.
+          $ref: '#/components/schemas/RecordBatchAssigneeChange'
         schedule:
           $ref: '#/components/schemas/Schedule'
           description: Replace the schedule of every item. An empty object clears it.
@@ -50761,7 +51711,45 @@ components:
           maxProperties: 80
           propertyNames:
             $ref: '#/components/schemas/Id'
+        sprintId:
+          $ref: '#/components/schemas/RecordBatchSprint'
+      description: One action and one set of changes for all selected work items.
       additionalProperties: false
+      oneOf:
+      - properties:
+          action:
+            const: update
+          status: false
+          transitionValues: false
+        anyOf:
+        - required:
+          - values
+        - required:
+          - assigneeIds
+        - required:
+          - schedule
+        - required:
+          - sprintId
+      - properties:
+          action:
+            const: transition
+          values: false
+          assigneeIds: false
+          schedule: false
+          sprintId: false
+        required:
+        - status
+      - properties:
+          action:
+            enum:
+            - archive
+            - delete
+          values: false
+          assigneeIds: false
+          schedule: false
+          sprintId: false
+          status: false
+          transitionValues: false
     RecordBatch:
       type: object
       required:
@@ -51049,7 +52037,8 @@ components:
       properties:
         query:
           $ref: '#/components/schemas/RecordSetQuery'
-          description: The items to group. Omit to group every active item. The sort has no effect.
+          description: The items to group. Omit to group every active item. Sorting applies to cards within each window.
+            It does not affect group order or counts.
         groupBy:
           $ref: '#/components/schemas/RecordGroupBy'
         search:
@@ -51066,6 +52055,43 @@ components:
           $ref: '#/components/schemas/BoardSwimlaneBy'
           description: Use with groupBy.property set to status. Pass the view's board.swimlaneBy or choose a lane dimension
             for this query. Omit for one-dimensional grouping even when the view has lanes.
+        windows:
+          type: array
+          items:
+            type: object
+            required:
+            - statusId
+            - limit
+            properties:
+              statusId:
+                $ref: '#/components/schemas/Id'
+              laneKey:
+                $ref: '#/components/schemas/Id'
+                description: Member or option ID. With swimlaneBy, omit for the lane without a value. Without swimlaneBy,
+                  omit to read the entire column.
+              offset:
+                type: integer
+                description: Zero-based position in this cell.
+                minimum: 0
+                maximum: 1000000
+                default: 0
+              limit:
+                type: integer
+                minimum: 1
+                maximum: 50
+            additionalProperties: false
+          description: Only for status groups. One window per distinct (statusId, laneKey). The sum of limits cannot
+            exceed 200, including cards repeated across lanes.
+          minItems: 1
+          maxItems: 25
+          uniqueItems: true
+        fieldIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Projection for all windows, as in queryRecords. Omit for the view columns or all readable fields.
+            An empty list selects no custom fields.
+          maxItems: 84
       additionalProperties: false
       dependentSchemas:
         swimlaneBy:
@@ -51076,6 +52102,28 @@ components:
               properties:
                 property:
                   const: status
+        windows:
+          properties:
+            groupBy:
+              required:
+              - property
+              properties:
+                property:
+                  const: status
+            search: false
+          if:
+            not:
+              required:
+              - swimlaneBy
+          then:
+            properties:
+              windows:
+                items:
+                  properties:
+                    laneKey: false
+      dependentRequired:
+        fieldIds:
+        - windows
     RecordGroupBy:
       type: object
       properties:
@@ -51148,6 +52196,53 @@ components:
             columns, regardless of limit or swimlaneBy. Counts use the caller's visible items after the saved criteria,
             selected quickFilterIds and query filters. Members can see different counts and warnings.
           maxItems: 1000
+        windows:
+          type: array
+          items:
+            type: object
+            required:
+            - statusId
+            - offset
+            - count
+            - items
+            properties:
+              statusId:
+                $ref: '#/components/schemas/Id'
+              laneKey:
+                $ref: '#/components/schemas/Id'
+                description: Member or option ID. Absent for the lane without a value or a column requested without swimlaneBy.
+              offset:
+                type: integer
+                minimum: 0
+                maximum: 1000000
+              count:
+                type: integer
+                description: All matching cards in this cell before paging, including zero.
+                minimum: 0
+              items:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - record
+                  - capabilities
+                  - transitionTargets
+                  properties:
+                    record:
+                      $ref: '#/components/schemas/WorkItemQuerySnapshot'
+                    capabilities:
+                      $ref: '#/components/schemas/RecordCapabilityItem'
+                      description: The caller's actions and writable fields for this record.
+                    transitionTargets:
+                      $ref: '#/components/schemas/RecordTransitionTargetItem'
+                      description: Direct transitions or node actions for this record, as in listRecordTransitionTargets.
+                description: Cards in query order. Continue at offset plus the length of items while that sum is below
+                  count.
+                maxItems: 50
+          description: Present exactly when requested. One window per request in input order, including empty and past-end
+            pages. Group truncation does not truncate these pages.
+          minItems: 1
+          maxItems: 25
       description: 'With swimlaneBy, groups are status columns. Each column and each lane counts distinct items across
         the whole query. Items with unreadable lane values count towards total, their column and unreadable. They have
         no lane or cell.
@@ -51206,11 +52301,7 @@ components:
         count:
           type: integer
           minimum: 1
-      description: Read a cell with queryRecords using the same query, statusIds containing only this status and an offset
-        starting at 0. For assignees, use assigneeId or unassigned=true. To retain an existing assigneeId, add a filter
-        on property assignee with operator any_of and the lane ID in a one-element array. For a field, filter on fieldId
-        with operator eq and the option ID as value, or is_empty without a value. Combine extra conditions with existing
-        filters using all.
+      description: A nonempty intersection. Use its statusId and laneKey in groupRecords windows to read the cards.
     RecordColumnLimit:
       type: object
       required:
