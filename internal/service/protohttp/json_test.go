@@ -3,6 +3,7 @@ package protohttp
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -86,6 +87,12 @@ func TestDocumentExamplesBindToMessages(t *testing.T) {
 			if example, ok := v["example"].(map[string]any); ok {
 				schema, _ := v["schema"].(map[string]any)
 				if all, ok := schema["allOf"].([]any); ok && len(all) > 0 {
+					// Properties that the response adds inline have no field in the message.
+					properties, _ := schema["properties"].(map[string]any)
+					example = maps.Clone(example)
+					for name := range properties {
+						delete(example, name)
+					}
 					schema, _ = all[0].(map[string]any)
 				}
 				ref, ok := schema["$ref"].(string)

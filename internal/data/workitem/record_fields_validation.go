@@ -779,27 +779,22 @@ func claimRecordAttachments(ctx context.Context, tx *sql.Tx, actor workitembiz.A
 }
 
 func (facts *recordFacts) attachmentFields(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string, changedIDs []string) ([]string, error) {
-	var fields []string
-	var err error
 	if facts != nil {
+		var fields []string
 		for _, id := range changedIDs {
 			if facts.fields[typeID][id].Kind == attachmentFieldKind {
 				fields = append(fields, id)
 			}
 		}
-	} else {
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM field_defs WHERE (tenant_id, project_id, type_id, kind) = ($1, $2, $3, $4)
-		AND id = ANY($5::text[]) ORDER BY id`, tenantID, projectID, typeID, attachmentFieldKind, changedIDs)
-		fields, err = scanRows(rows, err, func(row scanner) (string, error) {
-			var id string
-			err := row.Scan(&id)
-			return id, err
-		})
-		if err != nil {
-			return nil, err
-		}
+		return fields, nil
 	}
-	return fields, nil
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM field_defs WHERE (tenant_id, project_id, type_id, kind) = ($1, $2, $3, $4)
+		AND id = ANY($5::text[]) ORDER BY id`, tenantID, projectID, typeID, attachmentFieldKind, changedIDs)
+	return scanRows(rows, err, func(row scanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	})
 }
 
 func (facts *recordFacts) recordAttachmentChanges(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string, record workitembiz.Record,

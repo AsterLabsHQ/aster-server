@@ -31,7 +31,6 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/schedule"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/search"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/views"
-	workitem3 "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/review"
 	search2 "github.com/AsterLabsHQ/aster-server/internal/data/search"
 	"github.com/AsterLabsHQ/aster-server/internal/data/webhook"
@@ -85,7 +84,7 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	platformCalendarAuthorization := planning.CalendarAuthorization(service)
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	importexportService := workitem2.NewImportRepo(txManager, workitemService, planningService, hooks)
-	service2 := workitem3.NewService(txManager)
+	service2 := workitem2.NewQueryService(txManager)
 	exports := workitem2.NewExportRepo(txManager, service2, store)
 	reviewService := workitem2.NewReviewRepo(txManager, workitemService)
 	usecase := review2.NewUsecase(reviewService)
