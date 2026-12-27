@@ -161,7 +161,7 @@ func ProjectRoleDefaultKeyLimits(definition *configmodel.ProjectDefinition) map[
 			continue
 		}
 		for _, node := range workflow.NodeFlow.Nodes {
-			if node.AssigneeDefaults == nil || effectiveNodeAssigneeMode(node) != nodeAssigneeModeDirect {
+			if node.AssigneeDefaults == nil || node.AssigneeMode != nodeAssigneeModeDirect {
 				continue
 			}
 			for _, rule := range node.AssigneeDefaults.Rules {
@@ -177,13 +177,6 @@ func ProjectRoleDefaultKeyLimits(definition *configmodel.ProjectDefinition) map[
 		}
 	}
 	return limits
-}
-
-func effectiveNodeAssigneeMode(node configmodel.ProjectWorkflowNode) string {
-	if node.AssigneeMode == "" {
-		return nodeAssigneeModeRoleLinked
-	}
-	return node.AssigneeMode
 }
 
 // CheckProjectRoleDefaultAdoptionTx verifies that existing role default bindings

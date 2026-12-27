@@ -12,6 +12,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
 const recordBatchLifecycleOperation = "batch_record_lifecycle"
@@ -109,7 +110,7 @@ func (s *Service) ApplyRecordBatchLifecycle(ctx context.Context, actor workitemb
 	if err != nil {
 		return workitembiz.RecordBatchLifecycleResult{}, err
 	}
-	receiptScope := newIdempotencyReceiptScope(actor, projectID, recordBatchLifecycleOperation, input.IdempotencyKey)
+	receiptScope := workitemmodel.NewIdempotencyReceiptScope(actor, projectID, recordBatchLifecycleOperation, input.IdempotencyKey)
 	var result workitembiz.RecordBatchLifecycleResult
 	err = s.writeRecordBatchLifecycle(ctx, actor, projectID, input.Action, func(access recordAccess, revision int64) error {
 		if input.IdempotencyKey != "" {
@@ -278,7 +279,7 @@ func (s *Service) planRecordBatchLifecycle(ctx context.Context, access recordAcc
 	return plan, nil
 }
 
-func (access recordAccess) replayRecordBatchLifecycle(ctx context.Context, scope idempotencyReceiptScope, digest [sha256.Size]byte,
+func (access recordAccess) replayRecordBatchLifecycle(ctx context.Context, scope workitemmodel.IdempotencyReceiptScope, digest [sha256.Size]byte,
 	result *workitembiz.RecordBatchLifecycleResult,
 ) (bool, error) {
 	accepted, err := lookupIdempotencyReceipt(ctx, access.tx, scope)
@@ -286,7 +287,7 @@ func (access recordAccess) replayRecordBatchLifecycle(ctx context.Context, scope
 		return false, err
 	}
 	var receipt recordBatchLifecycleReceipt
-	if err := json.Unmarshal(accepted.response, &receipt); err != nil {
+	if err := json.Unmarshal(accepted.Response, &receipt); err != nil {
 		return false, err
 	}
 	*result = receipt.RecordBatchLifecycleResult
@@ -305,7 +306,7 @@ func (access recordAccess) replayRecordBatchLifecycle(ctx context.Context, scope
 			return false, err
 		}
 	}
-	if err := accepted.requireHash(digest, idempotencyConflictMessage); err != nil {
+	if err := accepted.RequireHash(digest, idempotencyConflictMessage); err != nil {
 		return false, err
 	}
 	return true, nil

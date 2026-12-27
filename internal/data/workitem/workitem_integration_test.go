@@ -180,11 +180,11 @@ func TestWorkItemDomainCollabLifecycleOnPostgres(t *testing.T) {
 		tenantID, projectID, admin.MemberID(), editor.MemberID(), viewer.MemberID())
 	execWI(t, db, `INSERT INTO entity_types (tenant_id, project_id, id, key, name) VALUES ($1, $2, $3, $3, 'Task')`, tenantID, projectID, typeID)
 	execWI(t, db, `INSERT INTO field_defs (tenant_id, project_id, type_id, id, key, name, kind) VALUES ($1, $2, $3, $4, $4, 'Proof', 'attachment')`, tenantID, projectID, typeID, fieldID)
-	execWI(t, db, `INSERT INTO project_record_flows (tenant_id, project_id, config_revision, type_id, flow_key, snapshot) VALUES ($1, $2, 1, $3, 'default', '{}'::jsonb)`, tenantID, projectID, typeID)
+	execWI(t, db, `INSERT INTO project_record_flows (tenant_id, project_id, config_revision, type_id, flow_key, snapshot) VALUES ($1, $2, 1, $3, '', '{}'::jsonb)`, tenantID, projectID, typeID)
 
 	recordID := uuid.Must(uuid.NewV7()).String()
 	execWI(t, db, `INSERT INTO records (tenant_id, project_id, id, type_id, title, status, config_revision, flow_key, created_by_member_id)
-		VALUES ($1, $2, $3, $4, 'Collab Item', 'todo', 1, 'default', $5)`, tenantID, projectID, recordID, typeID, admin.MemberID())
+		VALUES ($1, $2, $3, $4, 'Collab Item', 'todo', 1, '', $5)`, tenantID, projectID, recordID, typeID, admin.MemberID())
 
 	searchSpy := &recordingSearchWriter{}
 	var events []string
@@ -378,7 +378,7 @@ func TestWorkItemDomainLinksLifecycleOnPostgres(t *testing.T) {
 	execWI(t, db, `INSERT INTO relation_defs (tenant_id, project_id, id, name, reverse_name, source_type_id, target_type_id, source_max, target_max, hierarchy)
 		VALUES ($1, $2, 'rel-plain', 'Relates', 'Related by', $3, $3, 1, NULL, false),
 		       ($1, $2, 'rel-parent', 'Parent', 'Child', $3, $3, NULL, 1, true)`, tenantID, projectID, typeID)
-	execWI(t, db, `INSERT INTO project_record_flows (tenant_id, project_id, config_revision, type_id, flow_key, snapshot) VALUES ($1, $2, 1, $3, 'default', '{}'::jsonb)`, tenantID, projectID, typeID)
+	execWI(t, db, `INSERT INTO project_record_flows (tenant_id, project_id, config_revision, type_id, flow_key, snapshot) VALUES ($1, $2, 1, $3, '', '{}'::jsonb)`, tenantID, projectID, typeID)
 
 	recA := uuid.Must(uuid.NewV7()).String()
 	recB := uuid.Must(uuid.NewV7()).String()
@@ -386,7 +386,7 @@ func TestWorkItemDomainLinksLifecycleOnPostgres(t *testing.T) {
 	recD := uuid.Must(uuid.NewV7()).String()
 	for _, r := range []struct{ id, title string }{{recA, "Item A"}, {recB, "Item B"}, {recC, "Item C"}, {recD, "Item D"}} {
 		execWI(t, db, `INSERT INTO records (tenant_id, project_id, id, type_id, title, status, config_revision, flow_key, created_by_member_id)
-			VALUES ($1, $2, $3, $4, $5, 'todo', 1, 'default', $6)`, tenantID, projectID, r.id, typeID, r.title, admin.MemberID())
+			VALUES ($1, $2, $3, $4, $5, 'todo', 1, '', $6)`, tenantID, projectID, r.id, typeID, r.title, admin.MemberID())
 	}
 
 	var events []string

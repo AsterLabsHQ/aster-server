@@ -18,7 +18,7 @@ const (
 )
 
 // Match the registered template exactly. New routes, including GETs, need an
-// explicit review before legacy agent member tokens can use them. The normal
+// explicit review before agent member tokens can use them. The normal
 // credential and resource checks still apply.
 func agentTokenRead(entry routeauth.HTTPEntry) bool {
 	return slices.Contains(agentTokenReadPaths[entry.Method], entry.Path)

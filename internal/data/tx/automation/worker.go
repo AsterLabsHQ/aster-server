@@ -56,13 +56,6 @@ type WorkerCollaborators struct {
 	MetricDigestChannel                                                           func(context.Context, *sql.Tx, string, string, string) (notificationmodel.ChannelDelivery, error)
 }
 
-// PrepareActionExecution checks the pinned installation and source for step 0.
-func PrepareActionExecution(ctx context.Context, tx *sql.Tx, actor automationmodel.Actor, rule AutomationRuleRevision, configRevision int64,
-	source automationmodel.WorkerSource, runID string, dryRun bool, verifyReceipt func() error,
-) (*ActionExecution, error) {
-	return PrepareStepExecution(ctx, tx, actor, rule, configRevision, source, runID, 0, dryRun, verifyReceipt)
-}
-
 // PrepareStepExecution checks the pinned installation, source and step index. For an
 // execution, the caller verifies the successful receipt in the same transaction.
 func PrepareStepExecution(ctx context.Context, tx *sql.Tx, actor automationmodel.Actor, rule AutomationRuleRevision, configRevision int64,
@@ -84,16 +77,8 @@ func PrepareStepExecution(ctx context.Context, tx *sql.Tx, actor automationmodel
 		return nil, errs.Conflict("stale_config_revision", "自动化执行时项目配置已更新")
 	}
 	var actions []automationmodel.AutomationAction
-	if len(execution.ActionsJSON) > 0 {
-		if err := json.Unmarshal(execution.ActionsJSON, &actions); err != nil {
-			return nil, err
-		}
-	} else {
-		var single automationmodel.AutomationAction
-		if err := json.Unmarshal(execution.ActionJSON, &single); err != nil {
-			return nil, err
-		}
-		actions = []automationmodel.AutomationAction{single}
+	if err := json.Unmarshal(execution.ActionsJSON, &actions); err != nil {
+		return nil, err
 	}
 	if stepIndex >= len(actions) {
 		return nil, automationmodel.AuthorityUnavailable()
@@ -104,7 +89,7 @@ func PrepareStepExecution(ctx context.Context, tx *sql.Tx, actor automationmodel
 		return nil, automationmodel.AssignmentForbidden()
 	}
 	if !dryRun {
-		if execution.UsedRuns[runID] || execution.UsedSteps[runID][stepIndex] || verifyReceipt == nil {
+		if execution.UsedSteps[runID][stepIndex] || verifyReceipt == nil {
 			return nil, automationmodel.AuthorityUnavailable()
 		}
 		if err := verifyReceipt(); err != nil {
@@ -117,12 +102,6 @@ func PrepareStepExecution(ctx context.Context, tx *sql.Tx, actor automationmodel
 			execution.UsedSteps[runID] = make(map[int]bool)
 		}
 		execution.UsedSteps[runID][stepIndex] = true
-		if len(actions) == 1 {
-			if execution.UsedRuns == nil {
-				execution.UsedRuns = make(map[string]bool)
-			}
-			execution.UsedRuns[runID] = true
-		}
 	}
 	command := &ActionExecution{
 		Execution: execution, SourceID: source.ID, SourceRevision: source.Revision, RunID: runID, StepIndex: stepIndex, DryRun: dryRun, Action: actions[stepIndex],

@@ -46,7 +46,7 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 	if len(release.Configuration.Types) != 2 {
 		t.Fatal("space administrator could not manage this project's own definition")
 	}
-	private, err := repo.WorkItems.CreateRecord(ctx, workItemActor(projectAdmin), project.ID, workitemmodel.CreateWorkItemInput{Title: "仅参与人可见", TypeID: "requirement"}, "")
+	private, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(projectAdmin), project.ID, workitemmodel.CreateWorkItemInput{Title: "仅参与人可见", TypeID: "requirement"}, "")
 	must(t, err)
 
 	for _, membership := range []string{"none", "viewer", "editor"} {
@@ -57,7 +57,7 @@ func TestProjectConfigurationAndMigrationManagersOnPostgres(t *testing.T) {
 			}
 			_, err := repo.WorkItems.Record(ctx, workItemActor(spaceAdmin), project.ID, private.ID)
 			requireStatus(t, err, http.StatusNotFound)
-			public, err := repo.WorkItems.CreateRecord(ctx, workItemActor(projectAdmin), project.ID, workitemmodel.CreateWorkItemInput{
+			public, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(projectAdmin), project.ID, workitemmodel.CreateWorkItemInput{
 				Title: "可升级的缺陷", TypeID: "bug",
 				RoleAssignments: map[string][]string{"developer": {projectAdmin.MemberID}},
 				Values:          map[string]json.RawMessage{"evidence": json.RawMessage(`"隐藏内容"`)},

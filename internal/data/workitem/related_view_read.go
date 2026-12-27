@@ -15,6 +15,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
@@ -47,10 +48,10 @@ type detailRelatedRecordKey struct {
 }
 
 type detailRelatedPosition struct {
-	Version  int       `json:"v"`
-	Scope    string    `json:"scope"`
-	Revision string    `json:"revision"`
-	At       time.Time `json:"at"`
+	Scope    string     `json:"scope"`
+	Revision string     `json:"revision"`
+	At       *time.Time `json:"at,omitempty"`
+	Digest   string     `json:"anchor,omitempty"`
 	detailRelatedRecordKey
 }
 
@@ -132,9 +133,6 @@ func (s *Service) readRecordRelatedViewPage(ctx context.Context, actor workitemb
 			}
 			scope = recordQueryChecksum([]byte(scope + "\x00instance-settings"))
 			graph = recordQueryChecksum([]byte(graph + "\x00" + strconv.FormatInt(settings.Revision, 10)))
-			if err := checkRelatedViewSettingsCursorGraph(input.Cursor, scope, graph); err != nil {
-				return err
-			}
 		}
 		effective := effectiveRecordRelatedViewOperations(settings, view.definition)
 		inherited := implicit && !settings.HasOverride && effective != nil && effective.Active()
@@ -142,21 +140,14 @@ func (s *Service) readRecordRelatedViewPage(ctx context.Context, actor workitemb
 			operations = *effective
 		}
 		activeOperations := operations.Active()
-		var position detailRelatedPosition
-		var operationPosition relatedViewOperationCursor
-		var operationScope string
-		if activeOperations {
-			if settingsScope {
-				operationScope = scope
-			} else if inherited {
-				operationScope = recordQueryChecksum([]byte(scope + "\x00configured-defaults"))
+		if activeOperations && !settingsScope {
+			if inherited {
+				scope = recordQueryChecksum([]byte(scope + "\x00configured-defaults"))
 			} else {
-				operationScope = recordRelatedViewOperationsScope(operations, scope)
+				scope = recordRelatedViewOperationsScope(operations, scope)
 			}
-			operationPosition, err = decodeRelatedViewOperationCursor(input.Cursor, operationScope, graph)
-		} else {
-			position, err = decodeDetailRelatedPosition(input.Cursor, scope, graph)
 		}
+		position, err := decodeDetailRelatedPosition(input.Cursor, scope, graph, activeOperations)
 		if err != nil {
 			return err
 		}
@@ -187,7 +178,7 @@ func (s *Service) readRecordRelatedViewPage(ctx context.Context, actor workitemb
 					available = configuredRelatedViewColumns(view.definition.Columns)
 				}
 				rows, err = queryRecordRelatedViewOperationsStatic(ctx, anchor, sources, view.definition.Columns, available,
-					operations, operationPosition, limit+1)
+					operations, position, limit+1)
 				if err != nil {
 					return err
 				}
@@ -201,7 +192,7 @@ func (s *Service) readRecordRelatedViewPage(ctx context.Context, actor workitemb
 		}
 		if len(rows) > limit {
 			last := rows[limit-1]
-			raw, err := relatedViewContinuation(last, scope, operationScope, graph)
+			raw, err := relatedViewContinuation(last, scope, graph, activeOperations)
 			if err != nil {
 				return err
 			}
@@ -248,54 +239,40 @@ func (s *Service) readConfiguredDetailTree(ctx context.Context, anchor crossSpac
 	}, nil
 }
 
-func checkRelatedViewSettingsCursorGraph(value, scope, graph string) error {
-	if value == "" || len(value) > 2048 {
-		return nil
+func relatedViewContinuation(row detailRelatedRow, scope, graph string, operations bool) ([]byte, error) {
+	position := detailRelatedPosition{Scope: scope, Revision: graph, detailRelatedRecordKey: row.detailRelatedRecordKey}
+	if operations {
+		position.Digest = relatedViewOperationDigest(row)
+	} else {
+		position.At = &row.at
 	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(value)
-	if err != nil {
-		return nil
-	}
-	var cursor struct {
-		Version  int    `json:"v"`
-		Scope    string `json:"scope"`
-		Revision string `json:"revision"`
-	}
-	if json.Unmarshal(raw, &cursor) == nil && (cursor.Version == 1 || cursor.Version == 2) &&
-		cursor.Scope == scope && cursor.Revision != "" && cursor.Revision != graph {
-		return conflict("stale_query_cursor", "关联视图的配置、关系或设置已更改，请重新加载")
-	}
-	return nil
+	return json.Marshal(position)
 }
 
-func relatedViewContinuation(row detailRelatedRow, scope, operationScope, graph string) ([]byte, error) {
-	if operationScope != "" {
-		return json.Marshal(relatedViewOperationCursor{Version: 2, Scope: operationScope, Graph: graph,
-			Digest: relatedViewOperationDigest(row), detailRelatedRecordKey: row.detailRelatedRecordKey})
-	}
-	return json.Marshal(detailRelatedPosition{Version: 1, Scope: scope, Revision: graph, At: row.at,
-		detailRelatedRecordKey: row.detailRelatedRecordKey})
-}
-
-func decodeDetailRelatedPosition(value, scope, graph string) (detailRelatedPosition, error) {
+func decodeDetailRelatedPosition(value, scope, graph string, operations bool) (detailRelatedPosition, error) {
 	if value == "" {
 		return detailRelatedPosition{}, nil
 	}
 	invalidCursor := invalid("invalid_cursor", "关联视图分页标识无效")
-	if len(value) > 2048 {
-		return detailRelatedPosition{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(value)
-	if err != nil {
-		return detailRelatedPosition{}, invalidCursor
-	}
 	var position detailRelatedPosition
-	if err := json.Unmarshal(raw, &position); err != nil || position.Version != 1 || position.Scope != scope ||
-		position.At.IsZero() || !workitembiz.ConfigIdentifier.MatchString(position.ProjectID) || !workitembiz.ValidWorkItemID(position.RecordID) {
+	if !validate.DecodeCursor(value, 2048, &position) ||
+		!validate.ValidCursorDigest(position.Revision) || !workitembiz.ConfigIdentifier.MatchString(position.ProjectID) ||
+		!workitembiz.ValidWorkItemID(position.RecordID) || (position.At == nil) == (position.Digest == "") ||
+		(position.At != nil && position.At.IsZero()) || (position.Digest != "" && !validate.ValidCursorDigest(position.Digest)) {
 		return detailRelatedPosition{}, invalidCursor
 	}
+	if position.Scope != scope {
+		return detailRelatedPosition{}, invalid("invalid_cursor", "关联视图分页标识无效或不属于此查询")
+	}
+	// Saved settings can change the ordering mode between pages.
 	if position.Revision != graph {
+		if operations != (position.Digest != "") {
+			return detailRelatedPosition{}, conflict("stale_query_cursor", "关联视图的配置、关系或设置已更改，请重新加载")
+		}
 		return detailRelatedPosition{}, conflict("stale_query_cursor", "关联视图的配置、关系或项目授权已更改，请重新加载")
+	}
+	if operations != (position.Digest != "") {
+		return detailRelatedPosition{}, invalidCursor
 	}
 	return position, nil
 }
@@ -399,8 +376,8 @@ func (source detailRelatedSource) read(ctx context.Context, anchor crossSpaceLin
 	limit int) ([]detailRelatedRow, error) {
 	var at *time.Time
 	var recordID *string
-	if !position.At.IsZero() {
-		at, recordID = &position.At, &position.RecordID
+	if position.At != nil {
+		at, recordID = position.At, &position.RecordID
 	}
 	access := anchor.access
 	const projection = `SELECT r.project_id,r.id,r.created_at`
@@ -607,37 +584,6 @@ func recordRelatedViewOperationsColumns(operations RecordRelatedViewOperations, 
 		columns = append(columns, relatedViewOperationColumn{id: id, kind: kind, mapped: definition.Kind == "field"})
 	}
 	return columns, nil
-}
-
-type relatedViewOperationCursor struct {
-	Version int    `json:"v"`
-	Scope   string `json:"scope"`
-	Graph   string `json:"revision"`
-	Digest  string `json:"anchor"`
-	detailRelatedRecordKey
-}
-
-func decodeRelatedViewOperationCursor(value, scope, graph string) (relatedViewOperationCursor, error) {
-	if value == "" {
-		return relatedViewOperationCursor{}, nil
-	}
-	invalidCursor := invalid("invalid_cursor", "关联视图分页标识无效或不属于此查询")
-	if len(value) > 2048 {
-		return relatedViewOperationCursor{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(value)
-	if err != nil {
-		return relatedViewOperationCursor{}, invalidCursor
-	}
-	var cursor relatedViewOperationCursor
-	if err := json.Unmarshal(raw, &cursor); err != nil || cursor.Version != 2 || cursor.Scope != scope ||
-		len(cursor.Digest) != len(recordQueryChecksum(nil)) || !workitembiz.ConfigIdentifier.MatchString(cursor.ProjectID) || !workitembiz.ValidWorkItemID(cursor.RecordID) {
-		return relatedViewOperationCursor{}, invalidCursor
-	}
-	if cursor.Graph != graph {
-		return relatedViewOperationCursor{}, conflict("stale_query_cursor", "关联视图的配置、关系或项目授权已更改，请重新加载")
-	}
-	return cursor, nil
 }
 
 func relatedViewOperationDigest(row detailRelatedRow) string {

@@ -13,7 +13,7 @@ func TestTemplateImportRewritesDetailMetricChartReferences(t *testing.T) {
 	constant, sortDimension := "2", 0
 	source.Types[0].DetailMetricCharts = []ProjectDetailMetricChart{
 		{Key: "outgoing", Name: "交付得分", Source: ProjectDetailMetricSource{Kind: "relation", RelationID: "delivers", Direction: "forward"},
-			Query: PanoramaMetricQueryInput{Dimension: &PanoramaMetricDimension{Kind: "column", ColumnID: "score"},
+			Query: PanoramaMetricQueryInput{Dimensions: []PanoramaMetricDimension{{Kind: "column", ColumnID: "score"}},
 				Filter: &RecordQueryFilter{Any: []RecordQueryFilter{{FieldID: "score", Operator: "gte", Value: json.RawMessage(`2`)}}},
 				Measures: []PanoramaMetricMeasure{
 					{ID: "total", Operation: "sum", ColumnID: "score", Filter: &RecordQueryFilter{FieldID: "score", Operator: "is_set"}},
@@ -53,7 +53,7 @@ func TestTemplateImportRewritesDetailMetricChartReferences(t *testing.T) {
 	chart, children := kind.DetailMetricCharts[0], kind.DetailMetricCharts[1]
 	mappedField := indexed[field].TargetID
 	if chart.Key != "outgoing" || chart.Source.RelationID != indexed[relation].TargetID || chart.Source.Direction != "forward" ||
-		chart.Query.Dimension.ColumnID != mappedField || chart.Query.Filter.Any[0].FieldID != mappedField ||
+		len(chart.Query.Dimensions) != 1 || chart.Query.Dimensions[0].ColumnID != mappedField || chart.Query.Filter.Any[0].FieldID != mappedField ||
 		chart.Query.Measures[0].ColumnID != mappedField || chart.Query.Measures[0].Filter.FieldID != mappedField ||
 		chart.Query.Measures[1].Formula.Left.MeasureID != "total" || *chart.Display.Sort.Dimension != 0 ||
 		children.Key != "children" || children.Source.TypeID != indexed[peer].TargetID {
@@ -62,7 +62,7 @@ func TestTemplateImportRewritesDetailMetricChartReferences(t *testing.T) {
 	mustPlan(t, validateProjectPublication(imported))
 	*chart.Query.Measures[1].Formula.Right.Value = "9"
 	*chart.Display.Sort.Dimension = 1
-	if original := source.Types[0].DetailMetricCharts[0]; original.Query.Dimension.ColumnID != "score" ||
+	if original := source.Types[0].DetailMetricCharts[0]; len(original.Query.Dimensions) != 1 || original.Query.Dimensions[0].ColumnID != "score" ||
 		*original.Query.Measures[1].Formula.Right.Value != "2" || *original.Display.Sort.Dimension != 0 {
 		t.Fatalf("template copy modified source chart definitions: %+v", original)
 	}

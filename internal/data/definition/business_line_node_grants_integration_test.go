@@ -142,7 +142,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	must(t, err)
 	create := func(line string) workitemmodel.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+		item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "issue", Title: "发起评审", BusinessLineID: line,
 			RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {reviewer.MemberID, owner.MemberID}},
 		}, "")
@@ -166,7 +166,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	}
 	first := create("review")
 	override := workitemmodel.RecordNodeActionInput{Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "override_confirm", Reason: "值班代办一审"}
-	sealed, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+	sealed, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "guarded", Title: "仅创建者流转", BusinessLineID: "review",
 	}, "")
 	must(t, err)
@@ -256,7 +256,7 @@ func TestBusinessLineNodeGrantDelegatesWithoutBypassingRecordPoliciesOnPostgres(
 	if completed != 3 || returned != 1 {
 		t.Fatalf("unexpected delegated subscription events: %d completions, %d returns", completed, returned)
 	}
-	returnItem, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+	returnItem, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "guarded-return", Title: "回到受限节点", BusinessLineID: "review",
 	}, "")
 	must(t, err)

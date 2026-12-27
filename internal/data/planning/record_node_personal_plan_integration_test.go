@@ -53,7 +53,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{Title: "多人计划", TypeID: "delivery",
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{Title: "多人计划", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {first.MemberID, second.MemberID}, "developer": {first.MemberID}}}, "")
 	must(t, err)
 	plans := repo.Planning
@@ -258,7 +258,7 @@ func TestRecordNodePersonalPlanOnPostgres(t *testing.T) {
 	}
 	_, err = write(first, retained, scheduleA)
 	requireDomainError(t, err, http.StatusForbidden, "node_personal_plan_edit_forbidden")
-	newItem, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{Title: "新版排期", TypeID: "delivery"}, "")
+	newItem, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{Title: "新版排期", TypeID: "delivery"}, "")
 	must(t, err)
 	newPlan, err := plans.GetRecordNodePersonalPlan(ctx, planningActor(admin), project.ID, newItem.ID, "intake")
 	must(t, err)

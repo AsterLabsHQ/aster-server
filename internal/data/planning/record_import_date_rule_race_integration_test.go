@@ -48,7 +48,7 @@ func TestRecordImportReplicasDoNotCreateRowsWithoutDateRuleDiscoveryOnPostgres(t
 		return project
 	}
 	source, target := newProject("Date source"), newProject("Import destination")
-	upstream, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), source.ID, workitemmodel.CreateWorkItemInput{
+	upstream, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), source.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "peer-task", Title: "Upstream milestone",
 		Schedule: &workitemmodel.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
 	}, "")

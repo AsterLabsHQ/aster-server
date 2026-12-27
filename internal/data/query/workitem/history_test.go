@@ -120,16 +120,16 @@ func TestQueryRecordHistoryOnPostgres(t *testing.T) {
 	_, err = world.Definition.SetProjectMember(ctx, owner, project.ID, viewer.MemberID, "viewer")
 	must(err)
 
-	reqA, err := world.WorkItems.CreateRecord(ctx, itemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	reqA, err := world.WorkItems.CreateWorkItem(ctx, itemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "req", Title: "需求 A",
 		Values: map[string]json.RawMessage{"public_note": json.RawMessage(`"pub-1"`), "secret_note": json.RawMessage(`"sec-1"`)},
 	}, "")
 	must(err)
-	bugB, err := world.WorkItems.CreateRecord(ctx, itemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{
+	bugB, err := world.WorkItems.CreateWorkItem(ctx, itemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "缺陷 B",
 	}, "")
 	must(err)
-	hiddenC, err := world.WorkItems.CreateRecord(ctx, itemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	hiddenC, err := world.WorkItems.CreateWorkItem(ctx, itemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "secret_item", Title: "机密 C",
 	}, "")
 	must(err)

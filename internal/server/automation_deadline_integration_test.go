@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -54,13 +55,13 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		configmodel.ProjectFieldBinding{FieldID: "private_date", ReadRoleIDs: []string{"qa"}},
 	)
 	preset := automationmodel.AutomationTemplate{
-		ID: "launch-overdue", Name: "上线日期逾期标记",
+		ID: "launch-overdue", Name: "上线日期逾期标记", ConditionMatch: "all",
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "bug", FieldID: "launch",
 			Deadline: &automationmodel.AutomationDeadline{Source: "date_field", OffsetDays: 1, LocalTime: "16:00", TimeZone: "UTC"}},
-		Conditions: []automationmodel.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage("\"urgent\"")}},
-		Action: automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "eq", Value: json.RawMessage("\"urgent\"")}},
+		Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{
 			"evidence": json.RawMessage("\"已逾期\""),
-		}},
+		}}},
 	}
 	template, err := world.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, admin), configmodel.CreateTemplateInput{
 		Name: "期限自动化模板", SpaceID: space.ID, DraftOnly: true,
@@ -91,7 +92,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 	credential, err := world.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
 	installationID := credential.Installation.ID
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 
 	server := memberTestHandler(t, world, admin, api.Config{})
@@ -131,7 +132,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 			must(t, err)
 			input.Values["launch"] = raw
 		}
-		result, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
+		result, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
 		must(t, err)
 		return result
 	}
@@ -167,10 +168,10 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		Name: "截止日前标记", InstallationID: installationID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "bug",
 			Deadline: &automationmodel.AutomationDeadline{Source: "planned_due_date", OffsetDays: -1, LocalTime: "09:30", TimeZone: "Asia/Shanghai"}},
-		Conditions: []automationmodel.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage("\"urgent\"")}},
-		Action: automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "eq", Value: json.RawMessage("\"urgent\"")}},
+		Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{
 			"evidence": json.RawMessage("\"已到临期\""),
-		}},
+		}}},
 	}
 	var rule automationmodel.AutomationRule
 	must(t, json.Unmarshal(request(http.MethodPut, "planned", ruleInput, http.StatusOK), &rule))
@@ -390,7 +391,7 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		t.Fatalf("OpenAPI deadline receipt did not round-trip: %s", body)
 	}
 	must(t, world.OpenPlatform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID))
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	revoked := newRecord("旧授权不能执行", "", nextDate.Format(time.DateOnly), "\"urgent\"")
 	next(customDeadline.AddDate(0, 0, 1))
@@ -423,14 +424,14 @@ func TestDeadlineAutomationSkipsTerminatedAndFrozenAndRefusesActionOnPostgres(t 
 	credential, err := world.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
 	installationID := credential.Installation.ID
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 
 	date := time.Now().UTC().AddDate(0, 0, 4).Truncate(24 * time.Hour)
 	deadline := date.AddDate(0, 0, -1).Add(10 * time.Hour)
 	newBug := func(title string) workitemmodel.Record {
 		t.Helper()
-		rec, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+		rec, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID:   "bug",
 			Title:    title,
 			Values:   map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)},
@@ -456,7 +457,7 @@ func TestDeadlineAutomationSkipsTerminatedAndFrozenAndRefusesActionOnPostgres(t 
 		Name: "临期标记", InstallationID: installationID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "bug",
 			Deadline: &automationmodel.AutomationDeadline{Source: "planned_due_date", OffsetDays: -1, LocalTime: "10:00", TimeZone: "UTC"}},
-		Action: automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"临期"`)}},
+		Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"临期"`)}}},
 	})
 	must(t, err)
 
@@ -477,7 +478,7 @@ func TestDeadlineAutomationSkipsTerminatedAndFrozenAndRefusesActionOnPostgres(t 
 	eventRule, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "on-create", automationmodel.AutomationRuleInput{
 		Name: "创建自动写字段", InstallationID: installationID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
-		Action:  automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"自动写入"`)}},
+		Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"自动写入"`)}}},
 	})
 	must(t, err)
 

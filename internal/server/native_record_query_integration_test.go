@@ -175,7 +175,7 @@ func TestRecordQueryPaginationAndAuthorizationOnPostgres(t *testing.T) {
 	must(t, err)
 	installation, err := repo.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, project.ID, "editor")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	appActor := issueViewFixtureApp(t, repo, installation, []string{openplatformbiz.ApplicationScopeWorkItemsRead})
 	appPage := query(appActor, workitemquery.RecordQueryInput{Limit: 2})
@@ -723,7 +723,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// 2. Template capture & copy preserves sprint settings; definition without sprint stays free of "sprint".
-	captured, err := world.Definition.CreateTemplate(ctx, adminDef, configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "迭代模板拷贝"})
+	captured, err := projectfixture.CaptureTemplate(ctx, world.Definition, adminDef, configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "迭代模板拷贝"})
 	must(t, err)
 	copiedProject, err := createViewFixtureProjectFromTemplate(ctx, world, adminDef, configmodel.CreateProjectInput{Name: "迭代拷贝项目", SpaceID: space.ID}, captured)
 	must(t, err)
@@ -933,7 +933,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	autoRule, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "auto-start-sprint", automationmodel.AutomationRuleInput{
 		Name: "自动开始迭代", InstallationID: cred.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.updated", TypeID: "iteration"},
-		Action:  automationmodel.AutomationAction{Kind: "transition_status", WorkflowID: "iter-flow", FromStatusID: "planned", ToStatusID: "active"},
+		Actions: []automationmodel.AutomationAction{{Kind: "transition_status", WorkflowID: "iter-flow", FromStatusID: "planned", ToStatusID: "active"}},
 	})
 	must(t, err)
 	sAuto := createItem("iteration", "Sprint Auto", "2026-07-01", nil, nil)
@@ -956,7 +956,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 		ExpectedRevision: autoRule.Revision,
 		Name:             "自动开始迭代", InstallationID: cred.Installation.ID, Enabled: false,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.updated", TypeID: "iteration"},
-		Action:  automationmodel.AutomationAction{Kind: "transition_status", WorkflowID: "iter-flow", FromStatusID: "planned", ToStatusID: "active"},
+		Actions: []automationmodel.AutomationAction{{Kind: "transition_status", WorkflowID: "iter-flow", FromStatusID: "planned", ToStatusID: "active"}},
 	})
 	must(t, err)
 
@@ -1321,7 +1321,7 @@ func TestFieldOptionsCascadingFiltersAndWritingPathsOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// 1. Choosing a parent option on create fails with 400 field_option_has_children.
-	_, err = world.WorkItems.CreateRecord(ctx, adminWI, project.ID, workitemmodel.CreateWorkItemInput{
+	_, err = world.WorkItems.CreateWorkItem(ctx, adminWI, project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "父级不可选",
 		Values: map[string]json.RawMessage{"category": json.RawMessage(`"sub"`)},
 	}, "")
@@ -1374,9 +1374,9 @@ func TestFieldOptionsCascadingFiltersAndWritingPathsOnPostgres(t *testing.T) {
 		Name:    "按叶子统计",
 		Display: viewsmodel.MetricChartDisplay{Type: "table"},
 		Query: viewsmodel.PanoramaMetricQueryInput{
-			Filter:    &viewsmodel.RecordQueryFilter{FieldID: "category", Operator: "eq", Value: json.RawMessage(`"硬件"`)},
-			Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "column", ColumnID: "category"},
-			Measures:  []viewsmodel.PanoramaMetricMeasure{{ID: "cnt", Operation: "count"}},
+			Filter:     &viewsmodel.RecordQueryFilter{FieldID: "category", Operator: "eq", Value: json.RawMessage(`"硬件"`)},
+			Dimensions: []viewsmodel.PanoramaMetricDimension{{Kind: "column", ColumnID: "category"}},
+			Measures:   []viewsmodel.PanoramaMetricMeasure{{ID: "cnt", Operation: "count"}},
 		},
 	})
 	must(t, err)
@@ -1384,9 +1384,10 @@ func TestFieldOptionsCascadingFiltersAndWritingPathsOnPostgres(t *testing.T) {
 	must(t, err)
 	bucketCounts := make(map[string]int64, len(metricResult.Buckets))
 	for _, b := range metricResult.Buckets {
-		if b.Key != nil {
-			bucketCounts[*b.Key] = b.RowCount
+		if len(b.Keys) != 1 || b.Keys[0] == nil {
+			t.Fatalf("expected one category key per bucket: %+v", b)
 		}
+		bucketCounts[*b.Keys[0]] = b.RowCount
 	}
 	if len(bucketCounts) != 2 || bucketCounts["叶子A"] != 1 || bucketCounts["叶子B"] != 1 {
 		t.Fatalf("metric buckets by stored option under parent filter = %+v, want 叶子A=1 叶子B=1", bucketCounts)
@@ -1516,15 +1517,15 @@ func TestFieldOptionsCascadingFiltersAndWritingPathsOnPostgres(t *testing.T) {
 	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "disabled-target", automationmodel.AutomationRuleInput{
 		Name: "写入停用选项", InstallationID: cred.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
-		Action:  automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"category": json.RawMessage(`"leaf_b"`)}},
+		Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"category": json.RawMessage(`"leaf_b"`)}}},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "field_option_disabled")
 
 	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "parent-cond", automationmodel.AutomationRuleInput{
 		Name: "父级条件匹配后代", InstallationID: cred.Installation.ID, Enabled: true,
 		Trigger:    automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
-		Conditions: []automationmodel.AutomationCondition{{FieldID: "category", Equals: json.RawMessage(`"root"`)}},
-		Action:     automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"note": json.RawMessage(`"自动化命中"`), "category": json.RawMessage(`"leaf_a"`)}},
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "category", Operator: "eq", Value: json.RawMessage(`"root"`)}},
+		Actions:    []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"note": json.RawMessage(`"自动化命中"`), "category": json.RawMessage(`"leaf_a"`)}}},
 	})
 	must(t, err)
 	autoTarget := createBug("触发级联条件", map[string]json.RawMessage{"category": json.RawMessage(`"leaf_a"`)})

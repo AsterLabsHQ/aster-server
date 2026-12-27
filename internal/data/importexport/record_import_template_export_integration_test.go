@@ -13,6 +13,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/importexport"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -143,7 +144,7 @@ func TestRecordImportTemplateOnPostgres(t *testing.T) {
 	must(t, err)
 	inst, err := repo.OpenPlatform.InstallApplication(ctx, testSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: writeScopes})
 	must(t, err)
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, inst.Installation.ID, project.ID, "editor")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, inst.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	appActor := issueEventTestPrincipal(t, repo, inst, writeScopes)
 	appTpl, err := importer.RecordImportTemplate(ctx, importExportActorForTest(t, appActor), project.ID, "bug", "csv")
@@ -198,16 +199,16 @@ func TestRecordExportFormatAndImportableAlignmentOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
-	visibleReq, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	visibleReq, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "requirement", Title: "可见需求", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
-	hiddenReq, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	hiddenReq, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "requirement", Title: "隐藏需求",
 	}, "")
 	must(t, err)
 
-	bug1, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	bug1, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:      "bug",
 		Title:       "可导入导出测试",
 		AssigneeIDs: []string{admin.MemberID, editor.MemberID},

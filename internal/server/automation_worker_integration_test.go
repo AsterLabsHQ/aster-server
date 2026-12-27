@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"encoding/json"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"slices"
 	"testing"
@@ -39,26 +40,26 @@ func TestAutomationWorkerOnPostgres(t *testing.T) {
 	install, err := world.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
 	installationID := install.Installation.ID
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 
 	makeBug := func(title, priority string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title,
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title,
 			Values: map[string]json.RawMessage{"priority": json.RawMessage(priority)}}, "")
 		must(t, err)
 		return record
 	}
 	old := makeBug("启用前创建", `"urgent"`)
 	trigger := automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"}
-	conditions := []automationmodel.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)}}
+	conditions := []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"urgent"`)}}
 	setInput := automationmodel.AutomationRuleInput{Name: "写入验证", InstallationID: installationID, Enabled: true, Trigger: trigger,
-		Conditions: conditions, Action: automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"verified"`)}}}
+		Conditions: conditions, Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"verified"`)}}}}
 	createInput := automationmodel.AutomationRuleInput{Name: "生成需求", InstallationID: installationID, Enabled: true, Trigger: trigger,
-		Conditions: conditions, Action: automationmodel.AutomationAction{Kind: "create_record", TypeID: "requirement", Title: "自动生成的需求"}}
+		Conditions: conditions, Actions: []automationmodel.AutomationAction{{Kind: "create_record", TypeID: "requirement", Title: "自动生成的需求"}}}
 	clearInput := automationmodel.AutomationRuleInput{Name: "尝试清空必填字段", InstallationID: installationID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.updated", TypeID: "bug", FieldID: "evidence"},
-		Action:  automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`null`)}}}
+		Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`null`)}}}}
 	for id, rule := range map[string]automationmodel.AutomationRuleInput{"set": setInput, "spawn": createInput, "clear": clearInput} {
 		_, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, id, rule)
 		must(t, err)
@@ -176,7 +177,7 @@ func TestAutomationWorkerOnPostgres(t *testing.T) {
 		}
 	}
 	must(t, world.OpenPlatform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID))
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	revoked := makeBug("旧授权代次", `"urgent"`)
 	drainAutomation(t, ctx, world)
@@ -189,7 +190,7 @@ func TestAutomationWorkerOnPostgres(t *testing.T) {
 	must(t, err)
 	oldRule, err := world.Automation.GetAutomationRuleRevision(ctx, automationActorForAPITest(t, admin), project.ID, run.RuleID, run.RuleRevision)
 	must(t, err)
-	if paused.Enabled || !oldRule.Enabled || oldRule.Revision != run.RuleRevision || oldRule.Action.Kind != "set_fields" {
+	if paused.Enabled || !oldRule.Enabled || oldRule.Revision != run.RuleRevision || len(oldRule.Actions) != 1 || oldRule.Actions[0].Kind != "set_fields" {
 		t.Fatalf("a receipt could not resolve its original rule: paused=%+v old=%+v", paused, oldRule)
 	}
 	assertCount(`SELECT count(*) FROM automation_runs WHERE tenant_id=$1 AND project_id=$2`, 7)

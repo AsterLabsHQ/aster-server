@@ -121,7 +121,7 @@ reach identity. See the [startup guide](docs/services.md) and [example settings]
 | `dynamic` | Register and discover instances through Nacos. Compose uses this mode for all five backends and both gateways. |
 | `k8s` | Watch EndpointSlices for Service `identity` in `ONES_DISCOVERY_NAMESPACE`. Grant the four callers [namespaced access](deploy/helm/aster-server/templates/services.yaml). The [Helm chart](docs/kubernetes.md) sets it up. |
 
-Both `dynamic` and `k8s` use [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/1910d5649a99df325e4bd0e577c587607400c1f6/business/support/identity/v1/identity.proto)
+Both `dynamic` and `k8s` use [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/3c1cfc280b9e00bf88423f6b79e361c69eab6ed2/business/support/identity/v1/identity.proto)
 with the existing RPC certificates. Backends ignore service URL settings in these modes.
 Use `k8s` for discovery testing only until the backend and gateway mTLS rollout is verified.
 
@@ -156,12 +156,10 @@ stack also work from a source archive.
 ## Database Initialization
 
 Run `ones migrate` as the schema owner against an empty PostgreSQL 17 database.
-It applies the migrations in order and installs the generated service grants
-and startup checks. Rerun it on an existing database with the same baseline
-before deploying changed grants. B1b extends the B2 baseline with `records.runtime_lock`,
-bringing the total to 20 tables with a NULL-only `runtime_lock` column.
-Rebuild local databases created with the B2 or an earlier baseline from an
-empty database. Otherwise, startup fails with `RuntimeSchemaBehind`.
+It applies the migration chain starting at `0001_baseline.sql` and installs the
+service grants and startup checks. Rerun it on a database with the same
+baseline before deploying changed grants. A baseline checksum mismatch
+causes `RuntimeSchemaBehind` and requires rebuilding from an empty database.
 For [Compose](docs/compose.md), run `docker compose down -v` followed by
 `docker compose up -d --build` only after confirming that all project volumes,
 including data and credentials, can be discarded.

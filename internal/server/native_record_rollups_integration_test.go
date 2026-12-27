@@ -135,7 +135,7 @@ func TestRecordRollupAuthorizationOnPostgres(t *testing.T) {
 	must(t, err)
 	credential, err := repo.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: application.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, "viewer")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	readOnlyApp := issueViewFixtureApp(t, repo, credential, []string{openplatformbiz.ApplicationScopeWorkItemsRead})
 	appResult := get(readOnlyApp, root.ID)

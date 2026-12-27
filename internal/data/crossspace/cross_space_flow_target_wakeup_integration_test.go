@@ -94,7 +94,7 @@ func TestCrossSpaceFlowTargetWakeOnPostgres(t *testing.T) {
 		if workflow == flowID {
 			input.RoleAssignments = map[string][]string{"qa": {owner.MemberID}}
 		}
-		item, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), projectID, input, "")
+		item, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), projectID, input, "")
 		must(t, err)
 		return item
 	}

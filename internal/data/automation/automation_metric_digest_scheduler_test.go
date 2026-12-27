@@ -35,7 +35,7 @@ func TestMetricDigestDomainFailureKeepsReceiptOnPostgres(t *testing.T) {
 	}
 	var rule automationRuleRevision
 	rule.Revision = 1
-	rule.Action.Kind = automationSendMetricDigest
+	rule.Actions = []AutomationAction{{Kind: automationSendMetricDigest}}
 	rule.ScheduleGeneration = sql.NullInt64{Int64: 1, Valid: true}
 	now := time.Now().UTC()
 	advanced, err := service.runMetricDigestOccurrence(ctx, tx.Tx, rule, automationMetricDigestCandidate{scheduledFor: now, date: now})

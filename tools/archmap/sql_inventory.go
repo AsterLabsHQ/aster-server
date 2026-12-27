@@ -214,10 +214,9 @@ func migrationChain(root, dir string) ([]string, error) {
 	return paths, nil
 }
 
-// The immutable shared 0002 reads the baseline checksum inside a DO block
-// and uses EXECUTE for a schema-qualified REVOKE. Match its LF digest, never
-// its name alone, so no edited or appended SQL inherits the exception.
-const grantUpgradeSHA256 = "7598f92b0d9ad4d3c9f9b0c6fa4399bb1d9dd677fbc87170b5225da910917a88"
+// Shared 0002 uses EXECUTE for a schema-qualified REVOKE.
+// Pin its LF digest so no edited or appended SQL inherits the exception.
+const grantStateSHA256 = "e9a79884e1a0b305964c31d16b418124062a70aa596d1dec6c25c07a888c4696"
 
 func checkMigrationFile(file, source string) error {
 	options, _, err := migrate.ParseHeader(source)
@@ -254,7 +253,7 @@ func checkMigrationFile(file, source string) error {
 		case "execute":
 			return fmt.Errorf("line %d: EXECUTE in migration", statement[0].line)
 		case "do":
-			if fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ReplaceAll(source, "\r\n", "\n")))) == grantUpgradeSHA256 {
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ReplaceAll(source, "\r\n", "\n")))) == grantStateSHA256 {
 				continue
 			}
 		}
@@ -293,14 +292,11 @@ func checkInfraTemplate(root string) error {
 }
 
 func checkMigrationLedger(file string, statement []sqlToken, procedure bool) error {
-	// Preserve the frozen baseline's status projection. A writable CTE
-	// must not acquire the same exception as a plain ledger read.
-	readOnly := !procedure && sqlIs(statement, 0, "create", "view", "runtime_schema_status") && len(sqlWrites(statement)) == 0
 	for i, tok := range statement {
 		if tok.is("\\") {
 			return fmt.Errorf("line %d: migration cannot use psql commands", tok.line)
 		}
-		if !readOnly && tok.name() && tok.value == "schema_migrations" {
+		if tok.name() && tok.value == "schema_migrations" {
 			return fmt.Errorf("line %d: migration ledger belongs to schema/migrate", tok.line)
 		}
 		if procedure && dynamicExecuteAt(statement, i) {

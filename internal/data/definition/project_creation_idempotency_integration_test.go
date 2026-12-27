@@ -118,7 +118,7 @@ func exerciseProjectCreationIdempotency(t *testing.T, db *sql.DB, repo *projectf
 	}
 	draft.Types[0].Name = "版本二缺陷"
 	publishDefinitionTemplate(t, repo, owner, space.ID, draft)
-	template, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(owner), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "幂等空间模板"})
+	template, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(owner), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "幂等空间模板"})
 	must(t, err)
 	fromTemplate := configmodel.CreateProjectInput{Name: "从项目模板建项", SpaceID: space.ID, TemplateID: template.ID, IdempotencyKey: "template-source"}
 	copy := create(owner, fromTemplate)

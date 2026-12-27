@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 )
@@ -187,7 +188,8 @@ func workflowMigrationTestFlow(ids ...string) recordFlowSnapshot {
 		Roles:    []configmodel.ProjectRoleDefinition{{ID: "qa", Key: "qa"}},
 	}
 	for i, id := range ids {
-		flow.NodeFlow.Nodes = append(flow.NodeFlow.Nodes, configmodel.ProjectWorkflowNode{ID: id, Name: id, Completion: "any", RoleIDs: []string{"qa"}})
+		flow.NodeFlow.Nodes = append(flow.NodeFlow.Nodes, configmodel.ProjectWorkflowNode{ID: id, Name: id, Completion: "any", AssigneeMode: nodeAssigneeModeRoleLinked,
+			DefaultScheduleMode: configengine.NodeScheduleModeNodeTotal, RoleIDs: []string{"qa"}})
 		if i > 0 {
 			flow.NodeFlow.Edges = append(flow.NodeFlow.Edges, configmodel.ProjectNodeEdge{From: ids[i-1], To: id})
 		}

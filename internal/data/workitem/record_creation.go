@@ -101,17 +101,15 @@ func (c *RecordCreation) Reload(ctx context.Context, id string) (workitembiz.Rec
 
 // RecordCreationRequest holds the validated public command and idempotency scope.
 type RecordCreationRequest struct {
-	service             *Service
-	actor               workitembiz.Actor
-	projectID           string
-	input               workitembiz.CreateWorkItemInput
-	public              bool
-	guardedInitialLinks bool
-	viewAnchorProject   string
-	dateRules           workitemmodel.DateRulePlan
-	dateRuleProjects    []string
-	receiptScope        idempotencyReceiptScope
-	digest              [sha256.Size]byte
+	service           *Service
+	actor             workitembiz.Actor
+	projectID         string
+	input             workitembiz.CreateWorkItemInput
+	viewAnchorProject string
+	dateRules         workitemmodel.DateRulePlan
+	dateRuleProjects  []string
+	receiptScope      workitemmodel.IdempotencyReceiptScope
+	digest            [sha256.Size]byte
 }
 
 func (r *RecordCreationRequest) LockScope(ctx context.Context, tx *sql.Tx, allowShared bool) (RecordCreationScope, error) {
@@ -130,12 +128,12 @@ func (r *RecordCreationRequest) Authorize(ctx context.Context, locked RecordCrea
 	if err != nil {
 		return nil, nil, err
 	}
-	if (r.public || r.guardedInitialLinks || r.input.CrossSpaceRelatedView != nil) && r.actor.IsApplication() {
-		if err := appInstallationAccess(ctx, tx, r.actor, applicationScopeWorkItemsRead, r.public && !locked.sharedProject); err != nil {
+	if r.actor.IsApplication() {
+		if err := appInstallationAccess(ctx, tx, r.actor, applicationScopeWorkItemsRead, !locked.sharedProject); err != nil {
 			return nil, nil, err
 		}
 	}
-	if r.receiptScope.key != "" {
+	if r.receiptScope.Key != "" {
 		if err := lockIdempotencyReceiptScope(ctx, tx, r.receiptScope); err != nil {
 			return nil, nil, err
 		}
@@ -228,17 +226,17 @@ func (r *RecordCreationRequest) replay(ctx context.Context, access recordAccess)
 		return nil, err
 	}
 	var previous createRecordReceipt
-	if err := json.Unmarshal(accepted.response, &previous); err != nil {
+	if err := json.Unmarshal(accepted.Response, &previous); err != nil {
 		return nil, err
 	}
 	record, err := r.service.projectRecordReplay(ctx, access.tx, access, r.actor.TenantID(), r.projectID, previous.Record, false, previous.TaskTemplateSelectorFieldID)
 	if err != nil {
 		return nil, err
 	}
-	if err := accepted.requireHash(r.digest, idempotencyConflictMessage); err != nil {
+	if err := accepted.RequireHash(r.digest, idempotencyConflictMessage); err != nil {
 		return nil, err
 	}
-	if r.public && !previous.WorkItemRevision.Valid() {
+	if !previous.WorkItemRevision.Valid() {
 		return nil, errors.New("create work item receipt has no scoped revision")
 	}
 	record.WorkItemRevision = previous.WorkItemRevision
@@ -251,13 +249,11 @@ func (r *RecordCreationRequest) Complete(ctx context.Context, creation *RecordCr
 	if err != nil {
 		return workitembiz.Record{}, err
 	}
-	if r.public || r.receiptScope.key != "" {
-		result.WorkItemRevision, err = access.workItemRevision(ctx, result.ID, authzsql.NotDeleted)
-		if err != nil {
-			return workitembiz.Record{}, err
-		}
+	result.WorkItemRevision, err = access.workItemRevision(ctx, result.ID, authzsql.NotDeleted)
+	if err != nil {
+		return workitembiz.Record{}, err
 	}
-	if r.receiptScope.key != "" {
+	if r.receiptScope.Key != "" {
 		receipt := createRecordReceipt{
 			Record: recordReceipt(result, record.Values), WorkItemRevision: result.WorkItemRevision, TaskTemplateSelectorFieldID: selectorFieldID,
 		}

@@ -53,7 +53,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	entryInput := workitemmodel.CreateWorkItemInput{TypeID: "type", Title: "既有事项", AssigneeIDs: []string{editor.MemberID}}
-	entry, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), fixtureID, entryInput, "fixture-create")
+	entry, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), fixtureID, entryInput, "fixture-create")
 	must(t, err)
 
 	for _, test := range []struct {
@@ -78,7 +78,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	if len(myWork.Items) != 1 || myWork.Items[0].Project.SpaceID != fixtureSpaceID || myWork.Items[0].Record.ID != entry.ID {
 		t.Fatalf("missing project space in my work: %+v", myWork)
 	}
-	replay, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), fixtureID, entryInput, "fixture-create")
+	replay, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), fixtureID, entryInput, "fixture-create")
 	must(t, err)
 	if replay.ID != entry.ID || replay.Revision != entry.Revision {
 		t.Fatalf("create replay changed the member idempotency response: %+v", replay)

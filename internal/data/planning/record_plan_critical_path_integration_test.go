@@ -41,7 +41,7 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 	must(t, err)
 	// Intentionally do NOT add editor to projectB yet, to test inaccessible cross-project peer!
 
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectA.ID, workitemmodel.CreateWorkItemInput{
+	root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), projectA.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "主需求",
 	}, "")
 	must(t, err)
@@ -49,27 +49,27 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 	// Non-critical chain: t3 (06-01..06-01) -FF-> t4 (06-02..06-03)
 	// Unscheduled: tUnsched
 	// Hidden restricted task (only admin sees it): tSecret (06-01..06-12 -> much later end date!)
-	t1, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectA.ID, workitemmodel.CreateWorkItemInput{
+	t1, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), projectA.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "关键一", Schedule: &workitemmodel.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"},
 	}, "")
 	must(t, err)
-	t2, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectA.ID, workitemmodel.CreateWorkItemInput{
+	t2, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), projectA.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "关键二", Schedule: &workitemmodel.Schedule{StartDate: "2026-06-03", DueDate: "2026-06-05"},
 	}, "")
 	must(t, err)
-	t3, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectA.ID, workitemmodel.CreateWorkItemInput{
+	t3, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), projectA.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "支线一", Schedule: &workitemmodel.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-01"},
 	}, "")
 	must(t, err)
-	t4, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectA.ID, workitemmodel.CreateWorkItemInput{
+	t4, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), projectA.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "支线二", Schedule: &workitemmodel.Schedule{StartDate: "2026-06-02", DueDate: "2026-06-03"},
 	}, "")
 	must(t, err)
-	tUnsched, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectA.ID, workitemmodel.CreateWorkItemInput{
+	tUnsched, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), projectA.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "未排期任务",
 	}, "")
 	must(t, err)
-	tSecret, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectA.ID, workitemmodel.CreateWorkItemInput{
+	tSecret, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), projectA.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "secret-task", OwnerID: root.ID, Title: "机密任务", Schedule: &workitemmodel.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-12"},
 	}, "")
 	must(t, err)
@@ -125,11 +125,11 @@ func TestRecordPlanCriticalPathOnPostgres(t *testing.T) {
 	}
 
 	// Now add a cross-project predecessor in projectB (ends 2026-06-04) -> FS -> t4 (2026-06-02..2026-06-03).
-	peerRoot, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectB.ID, workitemmodel.CreateWorkItemInput{
+	peerRoot, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), projectB.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "外部主需求",
 	}, "")
 	must(t, err)
-	peerTask, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectB.ID, workitemmodel.CreateWorkItemInput{
+	peerTask, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), projectB.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "open-task", OwnerID: peerRoot.ID, Title: "外部前置任务", Schedule: &workitemmodel.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-04"},
 	}, "")
 	must(t, err)

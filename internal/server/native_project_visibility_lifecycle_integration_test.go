@@ -117,7 +117,7 @@ func TestProjectVisibilityLifecycleOnPostgres(t *testing.T) {
 	if len(grants) != 0 {
 		t.Fatalf("application grant catalog exposed a deleted project: %+v", grants)
 	}
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, credential.Installation.ID, project.ID, "viewer")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	_, err = repo.OpenPlatform.EventSubscriptions(ctx, testSubscriptionActor(t, app), project.ID)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")

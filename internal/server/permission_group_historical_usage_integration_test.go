@@ -78,7 +78,7 @@ func TestSpacePermissionGroupHistoricalUsageOnPostgres(t *testing.T) {
 				"late_public": json.RawMessage(`"` + privateValue + `"`),
 			}
 		}
-		result, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, input, "")
+		result, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, input, "")
 		must(t, err)
 		return result
 	}

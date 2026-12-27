@@ -73,10 +73,10 @@ func TestProjectTemplateRoutes(t *testing.T) {
 		method, path, body, contains string
 		status                       int
 	}{
-		{http.MethodPost, templates, `{"projectId":"source","name":"Reusable","draftOnly":true}`, `"id":"local-template"`, 201},
+		{http.MethodPost, templates, `{"projectId":"source","capturePreviewHash":"` + templateCaptureTestHash + `","name":"Reusable","draftOnly":true}`, `"id":"local-template"`, 201},
 		{http.MethodGet, templates + "/drafts", "", `"items":[]`, 200},
 		{http.MethodGet, template + "/draft", "", "", 200},
-		{http.MethodPut, template + "/draft", `{"draftRevision":1,"name":"Reusable","projectId":"source","modules":[]}`, "", 200},
+		{http.MethodPut, template + "/draft", `{"draftRevision":1,"name":"Reusable","projectId":"source","capturePreviewHash":"` + templateCaptureTestHash + `","modules":[]}`, "", 200},
 		{http.MethodPut, template + "/draft", `{"draftRevision":2,"name":"Reusable","modules":[{"typeId":"feature","TypeId":"task"}]}`, "invalid_json", 400},
 		{http.MethodPut, template + "/draft", `{"draftRevision":2,"name":"Reusable","sharedViews":null}`, "invalid_json", 400},
 		{http.MethodPost, template + "/draft:publish", `{"draftRevision":0}`, "invalid_revision", 400},
@@ -100,7 +100,8 @@ func TestProjectTemplateRoutes(t *testing.T) {
 		}
 	}
 	if data.template != "configured" || data.actor.TenantID() != "tenant" || data.actor.MemberID() != "member" ||
-		!data.newTemplate.DraftOnly || data.draft.DraftRevision != 1 || data.draft.ProjectID != "source" ||
+		!data.newTemplate.DraftOnly || data.newTemplate.CapturePreviewHash != templateCaptureTestHash ||
+		data.draft.CapturePreviewHash != templateCaptureTestHash || data.draft.DraftRevision != 1 || data.draft.ProjectID != "source" ||
 		data.draft.Modules == nil || len(*data.draft.Modules) != 0 || data.draft.SharedViews != nil ||
 		data.published != 3 || !data.publishedAuto || data.previewed != 2 || data.newProject.TemplateRevision != 1 || !data.newProject.IncludeSampleData ||
 		data.newProject.TemplateParts == nil || len(*data.newProject.TemplateParts) != 0 {
@@ -118,7 +119,7 @@ func TestSpaceAuthoredProjectTemplateRoutes(t *testing.T) {
 		status             int
 	}{
 		{http.MethodPost, templates, `{"name":"No project","spaceId":"space"}`, 400},
-		{http.MethodPost, templates, `{"name":"Mixed","projectId":"source","spaceId":"space","draftOnly":true}`, 400},
+		{http.MethodPost, templates, `{"name":"Mixed","projectId":"source","capturePreviewHash":"` + templateCaptureTestHash + `","spaceId":"space","draftOnly":true}`, 400},
 		{http.MethodPost, templates, `{"name":"No project","spaceId":"space","draftOnly":true}`, 201},
 		{http.MethodPut, draft, `{"name":"No project","draftRevision":1,"modules":[]}`, 200},
 	} {
@@ -145,7 +146,7 @@ func TestProjectTemplateDefinitionDraftRoutes(t *testing.T) {
 		method, path, body string
 		status             int
 	}{
-		{http.MethodPost, templates, `{"name":"Captured","projectId":"source","draftOnly":true}`, http.StatusCreated},
+		{http.MethodPost, templates, `{"name":"Captured","projectId":"source","capturePreviewHash":"` + templateCaptureTestHash + `","draftOnly":true}`, http.StatusCreated},
 		{http.MethodPost, templates, `{"name":"Blank","spaceId":"space","draftOnly":true}`, http.StatusCreated},
 		{http.MethodPut, draft, `{"name":"Independent","draftRevision":1,"definition":{"fields":[],"Fields":[]}}`, http.StatusBadRequest},
 		{http.MethodPut, draft, `{"name":"Independent","draftRevision":1,"definition":{"fields":[{"id":"quantity","key":"quantity","name":"Quantity","kind":"number"}],"types":[{"id":"issue","key":"issue","name":"Issue","workflowSelectionRules":[{"id":"choose","workflowId":"flow","businessLineKey":"portfolio"}],"roleDefaultRules":[{"id":"assign","roleId":"owner","bindingKey":"portfolio-owner","businessLineKey":"portfolio"}]}]}}`, http.StatusOK},
@@ -294,7 +295,7 @@ func TestProjectTemplatePublicationValidationRoute(t *testing.T) {
 	}
 }
 
-const clearFieldAutomationPresetJSON = `{"id":"clear-note","name":"Clear note","trigger":{"eventType":"work_item.created","typeId":"task"},"conditions":[],"action":{"kind":"set_fields","values":{"notes":null}}}`
+const clearFieldAutomationPresetJSON = `{"id":"clear-note","name":"Clear note","trigger":{"eventType":"work_item.created","typeId":"task"},"conditionMatch":"all","conditions":[],"actions":[{"kind":"set_fields","values":{"notes":null}}]}`
 
 func TestProjectTemplateDraftAutomationJSON(t *testing.T) {
 	data := &projectTemplateTestStore{}
@@ -306,6 +307,8 @@ func TestProjectTemplateDraftAutomationJSON(t *testing.T) {
 		status        int
 	}{
 		{"clear field", `[` + valid + `]`, http.StatusOK},
+		{"invalid condition match", `[` + strings.Replace(valid, `"conditionMatch":"all"`, `"conditionMatch":"invalid"`, 1) + `]`, http.StatusBadRequest},
+		{"empty actions", `[` + strings.Replace(valid, `[{"kind":"set_fields","values":{"notes":null}}]`, `[]`, 1) + `]`, http.StatusBadRequest},
 		{"source identity", `[{"installationId":"source",` + valid[1:] + `]`, http.StatusBadRequest},
 		{"runtime enabled flag", `[{"enabled":true,` + valid[1:] + `]`, http.StatusBadRequest},
 		{"duplicate assignment", `[` + strings.Replace(valid, `"notes":null`, `"notes":null,"notes":"replacement"`, 1) + `]`, http.StatusBadRequest},
@@ -323,7 +326,7 @@ func TestProjectTemplateDraftAutomationJSON(t *testing.T) {
 		})
 	}
 	if data.draft.AutomationTemplates == nil || len(*data.draft.AutomationTemplates) != 1 ||
-		string((*data.draft.AutomationTemplates)[0].Action.Values["notes"]) != "null" {
+		len((*data.draft.AutomationTemplates)[0].Actions) != 1 || string((*data.draft.AutomationTemplates)[0].Actions[0].Values["notes"]) != "null" {
 		t.Fatalf("clear-field preset was not forwarded to storage: %+v", data.draft.AutomationTemplates)
 	}
 }

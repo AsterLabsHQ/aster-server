@@ -107,7 +107,7 @@ func validateAutomationTemplates(templates []AutomationTemplate, types []Type, d
 }
 
 func validateAutomationTemplateReferences(preset AutomationTemplate, kinds map[string]Type, definition *ProjectDefinition) error {
-	if err := ValidateAutomationRuleReferences(kinds, definition, preset.Trigger, preset.EffectiveConditionMatch(), preset.Conditions, preset.EffectiveActions()); err != nil {
+	if err := ValidateAutomationRuleReferences(kinds, definition, preset.Trigger, preset.ConditionMatch, preset.Conditions, preset.Actions); err != nil {
 		return AutomationTemplateError(preset.ID, err)
 	}
 	return nil
@@ -127,7 +127,7 @@ func CollectProjectAutomationIssues(config ProjectConfig, definition *ProjectDef
 	}
 	for _, rule := range rules {
 		location := TemplatePublicationLocation{Section: "automationRules", ID: rule.ID, Name: rule.Name}
-		for _, action := range rule.EffectiveActions() {
+		for _, action := range rule.Actions {
 			target := fields[automationActionTarget(rule.Trigger, action)]
 			if len(target) == 0 {
 				continue
@@ -392,6 +392,7 @@ func ValidateAutomationCollectionFilterReferences(filters []AutomationCollection
 		if !AutomationCollectionFilterNeedsWorkflow(filter) {
 			continue
 		}
+		// A type without a bound workflow runs on the default one, which has no ID.
 		if len(workflowIDs) == 0 && filter.Kind == AutomationCollectionFilterStatus && filter.WorkflowID == "" &&
 			source.Workflow != nil && automationWorkflowContainsCollectionStatuses(source.Workflow.Statuses, filter.StatusIDs) {
 			continue
@@ -423,10 +424,6 @@ func automationWorkflowContainsCollectionStatuses(statuses []WorkflowStatus, ids
 		}
 	}
 	return true
-}
-
-func ValidateAutomationTriggerShape(trigger AutomationTrigger, conditions []AutomationCondition, action AutomationAction) error {
-	return ValidateAutomationRuleShape(trigger, "", conditions, []AutomationAction{action})
 }
 
 func ValidateAutomationRuleShape(trigger AutomationTrigger, conditionMatch string, conditions []AutomationCondition, actions []AutomationAction) error {
@@ -488,9 +485,13 @@ func ValidateAutomationRuleShape(trigger AutomationTrigger, conditionMatch strin
 	if trigger.StatusID != "" && trigger.EventType != "work_item.status_changed" && trigger.EventType != AutomationDwellEventType {
 		return invalidAutomationDefinition("只有状态流转事件可按目标状态触发")
 	}
-	if (trigger.NodeID != "" || trigger.WorkflowID != "") && trigger.EventType != "work_item.node_completed" &&
-		trigger.EventType != "work_item.node_activated" && !automationmodel.IsScheduledTrigger(trigger) {
-		return invalidAutomationDefinition("只有节点激活或完成事件可按工作流或节点触发")
+	if trigger.EventType != "work_item.node_completed" && trigger.EventType != "work_item.node_activated" {
+		if trigger.NodeID != "" {
+			return invalidAutomationDefinition("只有节点激活或完成事件可按单个节点触发")
+		}
+		if trigger.WorkflowID != "" && !automationmodel.IsScheduledTrigger(trigger) {
+			return invalidAutomationDefinition("只有节点事件和定时触发器可按工作流触发")
+		}
 	}
 	if !configIdentifier.MatchString(trigger.TypeID) || len(conditions) > MaxAutomationConditions {
 		return invalidAutomationDefinition("请选择触发工作项类型，检查条件与字段数量")
@@ -557,20 +558,15 @@ func validAutomationConditionShape(condition AutomationCondition) bool {
 			return false
 		}
 	}
-	hasEquals := len(bytes.TrimSpace(condition.Equals)) > 0
 	hasValue := len(bytes.TrimSpace(condition.Value)) > 0
-	if hasEquals && hasValue {
-		return false
-	}
-	switch condition.EffectiveOperator() {
-	case automationmodel.ConditionOperatorEquals:
-		return hasEquals || hasValue
-	case automationmodel.ConditionOperatorNotEquals, automationmodel.ConditionOperatorAnyOf,
-		automationmodel.ConditionOperatorNoneOf, automationmodel.ConditionOperatorGreater,
-		automationmodel.ConditionOperatorLess, automationmodel.ConditionOperatorContains:
-		return !hasEquals && hasValue
+	switch condition.Operator {
+	case automationmodel.ConditionOperatorEquals, automationmodel.ConditionOperatorNotEquals,
+		automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf,
+		automationmodel.ConditionOperatorGreater, automationmodel.ConditionOperatorLess,
+		automationmodel.ConditionOperatorContains:
+		return hasValue
 	case automationmodel.ConditionOperatorIsEmpty, automationmodel.ConditionOperatorIsSet:
-		return !hasEquals && !hasValue
+		return !hasValue
 	default:
 		return false
 	}
@@ -632,8 +628,8 @@ func validateAutomationNodeIDs(trigger AutomationTrigger) error {
 	if !automationmodel.IsNodeDeadline(trigger) && !automationmodel.IsNodeDwell(trigger) {
 		return invalidAutomationDefinition("只有节点计划日期和节点停留触发器可以选择多个节点")
 	}
-	if trigger.NodeID != "" || len(trigger.NodeIDs) < 1 || len(trigger.NodeIDs) > MaxProjectNodeFlowNodes {
-		return invalidAutomationDefinition("节点列表须包含 1 至 50 个节点，且不能与单节点筛选同时配置")
+	if len(trigger.NodeIDs) < 1 || len(trigger.NodeIDs) > MaxProjectNodeFlowNodes {
+		return invalidAutomationDefinition("节点列表须包含 1 至 50 个节点")
 	}
 	seen := make(map[string]bool, len(trigger.NodeIDs))
 	for _, id := range trigger.NodeIDs {
@@ -655,13 +651,12 @@ func validateAutomationDwellTrigger(trigger AutomationTrigger) error {
 	}
 	switch dwell.Source {
 	case AutomationDwellStatus:
-		if !configIdentifier.MatchString(trigger.StatusID) || trigger.NodeID != "" ||
+		if !configIdentifier.MatchString(trigger.StatusID) ||
 			(trigger.WorkflowID != "" && !configIdentifier.MatchString(trigger.WorkflowID)) {
 			return invalidAutomationDefinition("状态停留触发器须选择有效状态，并可限定状态工作流")
 		}
 	case AutomationDwellNode:
-		if !configIdentifier.MatchString(trigger.WorkflowID) || trigger.StatusID != "" ||
-			(trigger.NodeID != "" && !configIdentifier.MatchString(trigger.NodeID)) {
+		if !configIdentifier.MatchString(trigger.WorkflowID) || trigger.StatusID != "" {
 			return invalidAutomationDefinition("节点停留触发器须选择有效节点工作流，并可限定节点")
 		}
 	default:
@@ -688,15 +683,14 @@ func validateAutomationDeadlineTrigger(trigger AutomationTrigger) error {
 		if trigger.FieldID != "" {
 			return invalidAutomationDefinition("使用节点计划日期时无需选择日期字段")
 		}
-		if !configIdentifier.MatchString(trigger.WorkflowID) ||
-			(trigger.NodeID != "" && !configIdentifier.MatchString(trigger.NodeID)) {
+		if !configIdentifier.MatchString(trigger.WorkflowID) {
 			return invalidAutomationDefinition("请为节点计划日期选择有效的节点工作流和可选节点")
 		}
 	default:
 		return invalidAutomationDefinition("请选择有效的日期来源")
 	}
 	if (deadline.Source == AutomationDeadlinePlannedDueDate || deadline.Source == AutomationDeadlineDateField) &&
-		(trigger.WorkflowID != "" || trigger.NodeID != "") {
+		trigger.WorkflowID != "" {
 		return invalidAutomationDefinition("计划截止日期和日期字段触发器不使用工作流或节点筛选")
 	}
 	if deadline.OffsetDays < -365 || deadline.OffsetDays > 365 {
@@ -916,13 +910,17 @@ func validateAutomationNotificationRecipient(trigger AutomationTrigger, selector
 }
 
 func validateAutomationNotificationNodeTrigger(trigger AutomationTrigger) error {
-	if trigger.EventType != "work_item.node_completed" && trigger.EventType != "work_item.node_activated" &&
-		!automationmodel.IsNodeDeadline(trigger) && !automationmodel.IsNodeDwell(trigger) {
+	selected := false
+	switch {
+	case automationmodel.IsNodeDeadline(trigger), automationmodel.IsNodeDwell(trigger):
+		selected = trigger.NodeID == "" && len(trigger.NodeIDs) > 0
+	case trigger.EventType == "work_item.node_activated", trigger.EventType == "work_item.node_completed":
+		selected = trigger.NodeIDs == nil && (configIdentifier.MatchString(trigger.NodeID) ||
+			(trigger.EventType == "work_item.node_activated" && trigger.NodeID == ""))
+	default:
 		return invalidAutomationDefinition("通知触发节点负责人须使用节点计划日期、节点停留、节点开始或节点完成触发器")
 	}
-	if !configIdentifier.MatchString(trigger.WorkflowID) ||
-		(trigger.NodeID != "" && !configIdentifier.MatchString(trigger.NodeID)) ||
-		(trigger.EventType != "work_item.node_activated" && trigger.NodeID == "" && len(trigger.NodeIDs) == 0) {
+	if !configIdentifier.MatchString(trigger.WorkflowID) || !selected {
 		return invalidAutomationDefinition("通知节点负责人须明确选择工作流和节点")
 	}
 	return nil
@@ -938,18 +936,19 @@ func ValidateAutomationNotificationNodeWorkflow(definition *ProjectDefinition, t
 	}
 	flow := definition.Workflows[index].NodeFlow
 	selected := trigger.NodeIDs
-	if trigger.NodeID != "" {
+	if trigger.EventType == "work_item.node_activated" || trigger.EventType == "work_item.node_completed" {
+		if trigger.NodeID == "" {
+			if !slices.ContainsFunc(flow.Nodes, notificationNodeSupported) {
+				return invalidAutomationNotificationNode()
+			}
+			return nil
+		}
 		selected = []string{trigger.NodeID}
 	}
 	for _, id := range selected {
 		if _, ok := AutomationNotificationNode(flow, id); !ok {
 			return invalidAutomationNotificationNode()
 		}
-	}
-	if len(selected) == 0 && !slices.ContainsFunc(flow.Nodes, func(node ProjectWorkflowNode) bool {
-		return notificationNodeSupported(node)
-	}) {
-		return invalidAutomationNotificationNode()
 	}
 	return nil
 }
@@ -987,11 +986,6 @@ func ValidateAutomationNotificationRoleReferences(definition *ProjectDefinition,
 	return nil
 }
 
-func ValidateAutomationReferences(kinds map[string]Type, definition *ProjectDefinition,
-	trigger AutomationTrigger, conditions []AutomationCondition, action AutomationAction) error {
-	return ValidateAutomationRuleReferences(kinds, definition, trigger, "", conditions, []AutomationAction{action})
-}
-
 func ValidateAutomationRuleReferences(kinds map[string]Type, definition *ProjectDefinition,
 	trigger AutomationTrigger, conditionMatch string, conditions []AutomationCondition, actions []AutomationAction) error {
 	if err := ValidateAutomationRuleReferencesWithWorkflowCheck(kinds, definition, trigger, conditionMatch, conditions, actions, true); err != nil {
@@ -1011,11 +1005,6 @@ func ValidateAutomationRuleReferences(kinds map[string]Type, definition *Project
 		}
 	}
 	return nil
-}
-
-func ValidateAutomationReferencesWithWorkflowCheck(kinds map[string]Type, definition *ProjectDefinition,
-	trigger AutomationTrigger, conditions []AutomationCondition, action AutomationAction, checkWorkflow bool) error {
-	return ValidateAutomationRuleReferencesWithWorkflowCheck(kinds, definition, trigger, "", conditions, []AutomationAction{action}, checkWorkflow)
 }
 
 func ValidateAutomationRuleReferencesWithWorkflowCheck(kinds map[string]Type, definition *ProjectDefinition,
@@ -1184,8 +1173,8 @@ func validAutomationConditionReferences(kinds map[string]Type, source Type, fiel
 		if !validAutomationConditionShape(condition) {
 			return false
 		}
-		op := condition.EffectiveOperator()
-		operand := condition.EffectiveOperand()
+		op := condition.Operator
+		operand := condition.Value
 		if condition.Property != "" {
 			if !validAutomationPropertyCondition(condition.Property, op, operand, kinds, source, definition, checkWorkflow, &allowedStatuses) {
 				return false

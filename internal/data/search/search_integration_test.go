@@ -160,10 +160,10 @@ func TestSearchDomainWriterRecentAndReindexOnPostgres(t *testing.T) {
 		VALUES ($1, $2, $3::uuid, $4::uuid, $5, '**评论要点**', 1, $6, $6)`,
 		tenantID, projectID, recID, commentID, adminID, tBase)
 	execDomainSearchSQL(t, ctx, db, `INSERT INTO project_views (tenant_id, project_id, id, visibility, revision, access_mode, settings, created_by_member_id, created_at, updated_at, search_metadata_changed_at)
-		VALUES ($1, $2, $3, 'shared', 1, 'project', '{"name":"项目视图","visibility":"shared","criteriaAudience":"view_readers","typeId":"bug","mode":"list"}'::jsonb, $4, $5, $5, $5)`,
+		VALUES ($1, $2, $3, 'shared', 1, 'project', '{"scope":"condition","name":"项目视图","visibility":"shared","criteriaAudience":"view_readers","typeId":"bug","mode":"list"}'::jsonb, $4, $5, $5, $5)`,
 		tenantID, projectID, projViewID, adminID, tBase)
 	execDomainSearchSQL(t, ctx, db, `INSERT INTO panorama_views (tenant_id, space_id, id, visibility, revision, access_mode, settings, created_by_member_id, created_at, updated_at, search_metadata_changed_at)
-		VALUES ($1, $2, $3, 'shared', 1, 'space', jsonb_build_object('name', '空间全景', 'spaceId', $2::text, 'visibility', 'shared'), $4, $5, $5, $5)`,
+		VALUES ($1, $2, $3, 'shared', 1, 'space', jsonb_build_object('scope', 'condition', 'name', '空间全景', 'spaceId', $2::text, 'visibility', 'shared'), $4, $5, $5, $5)`,
 		tenantID, spaceID, panoViewID, adminID, tBase)
 	execDomainSearchSQL(t, ctx, db, `INSERT INTO metric_boards (tenant_id, space_id, project_id, id, name, filters, revision, access_mode, created_at, updated_at, search_metadata_changed_at)
 		VALUES ($1, $2, $3, $4::uuid, '项目看板', '{}'::jsonb, 1, 'project', $6, $6, $6),

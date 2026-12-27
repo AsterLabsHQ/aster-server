@@ -40,9 +40,9 @@ func TestSpaceRecycleDependenciesOnPostgres(t *testing.T) {
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(owner), configmodel.CreateProjectInput{
 			Name: name, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 		must(t, err)
-		root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: name}, "")
+		root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: name}, "")
 		must(t, err)
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "date-task", Title: name + "排期", OwnerID: root.ID}, "")
+		task, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "date-task", Title: name + "排期", OwnerID: root.ID}, "")
 		must(t, err)
 		return endpoint{projectID: project.ID, rootID: root.ID, taskID: task.ID}
 	}

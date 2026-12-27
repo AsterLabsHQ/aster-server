@@ -417,7 +417,7 @@ func (access recordAccess) loadRecordNodeActionAdmission(ctx context.Context, re
 	var allRolesAssigned bool
 	if !overriding {
 		var explicit []string
-		if effectiveNodeAssigneeMode(node) != nodeAssigneeModeRoleLinked {
+		if node.AssigneeMode != nodeAssigneeModeRoleLinked {
 			sets, err := loadRecordNodeAssigneeSets(ctx, tx, actor.TenantID(), projectID, recordID)
 			if err != nil {
 				return nil, err
@@ -528,7 +528,7 @@ func canBusinessLineDelegateNodeAction(role string, node configmodel.ProjectWork
 }
 
 func recordNodeOwnerRequired(node configmodel.ProjectWorkflowNode) error {
-	if effectiveNodeAssigneeMode(node) == nodeAssigneeModeRoleLinked {
+	if node.AssigneeMode == nodeAssigneeModeRoleLinked {
 		return forbidden("node_role_required", "当前成员须分配到此节点的负责人角色")
 	}
 	return forbidden("node_assignee_required", "当前成员须分配为此节点的负责人")

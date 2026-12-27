@@ -30,7 +30,7 @@ func TestProjectDetailMetricChartDefinition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if charts[0].Name != "子任务投入" || charts[0].Query.Object != "" || len(charts[0].Display.MeasureIDs) != 1 {
+	if charts[0].Name != "子任务投入" || charts[0].Query.Object != "work_item" || len(charts[0].Display.MeasureIDs) != 1 {
 		t.Fatalf("detail metric chart is not canonical: %+v", charts[0])
 	}
 	assertCode := func(t *testing.T, err error, want string) {

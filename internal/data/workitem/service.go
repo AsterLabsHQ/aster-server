@@ -10,7 +10,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
-	"encoding/json"
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
@@ -195,7 +194,6 @@ func Writer(writes RecordWriteCollaborators) workitemtx.Writer {
 		RecordCommands:           recordCommandWriter{effects: writes},
 		RecordLifecycle:          recordLifecycleWriter{effects: writes},
 		RecordNumbering:          recordNumberingWriter{},
-		IdempotencyReceipts:      idempotencyReceiptWriter{},
 		RecordAssignments:        recordAssignmentWriter{},
 		RecordNodes:              recordNodeWriter{nodeStarts: writes.NodeStarts},
 		RecordNodeReads:          NodeReader(writes.NodeStarts),
@@ -395,15 +393,8 @@ func decodeRecordHistoryPosition(cursor, scope string) (recordHistoryPosition, e
 		return recordHistoryPosition{}, nil
 	}
 	invalidCursor := invalid("invalid_cursor", "工作项动态分页标识无效")
-	if len(cursor) > 512 {
-		return recordHistoryPosition{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return recordHistoryPosition{}, invalidCursor
-	}
 	var position recordHistoryPosition
-	if err := json.Unmarshal(raw, &position); err != nil || position.Scope != scope || position.At == nil || position.At.IsZero() ||
+	if !validate.DecodeCursor(cursor, 512, &position) || position.Scope != scope || position.At == nil || position.At.IsZero() ||
 		!workitembiz.ConfigIdentifier.MatchString(position.ID) {
 		return recordHistoryPosition{}, invalidCursor
 	}
@@ -414,15 +405,8 @@ func myWorkPosition(cursor string) (string, string, error) {
 	if cursor == "" {
 		return "", "", nil
 	}
-	if len(cursor) > 512 {
-		return "", "", invalid("invalid_cursor", "待办分页标识无效")
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return "", "", invalid("invalid_cursor", "待办分页标识无效")
-	}
 	var position []string
-	if err := json.Unmarshal(raw, &position); err != nil || len(position) != 2 ||
+	if !validate.DecodeCursor(cursor, 512, &position) || len(position) != 2 ||
 		!workitembiz.ConfigIdentifier.MatchString(position[0]) || !workitembiz.ValidWorkItemID(position[1]) {
 		return "", "", invalid("invalid_cursor", "待办分页标识无效")
 	}

@@ -57,10 +57,9 @@ func TestCurrentTenantProfileTransport(t *testing.T) {
 			}
 		}
 	}
-	assertProfile(map[string]string{"id": `"tenant"`, "name": `"工作区"`, "createdAt": "null", "updatedAt": "null"})
 	created := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
 	updated := created.Add(time.Hour)
-	data.profile.Slug, data.profile.CreatedAt, data.profile.UpdatedAt = "workspace", &created, &updated
+	data.profile.Slug, data.profile.CreatedAt, data.profile.UpdatedAt = "workspace", created, updated
 	assertProfile(map[string]string{"id": `"tenant"`, "name": `"工作区"`, "slug": `"workspace"`,
 		"createdAt": `"2026-11-28T00:00:00Z"`, "updatedAt": `"2026-11-28T01:00:00Z"`})
 }

@@ -79,22 +79,14 @@ func LoadAutomationRuleExecutionTx(ctx context.Context, tx *sql.Tx, rule automat
 	if err != nil || rule.ID == "" || rule.Revision < 1 {
 		return ctx, automationmodel.Actor{}, automationmodel.AuthorityUnavailable()
 	}
-	actions := rule.EffectiveActions()
-	actionsJSON, err := json.Marshal(actions)
+	actionsJSON, err := json.Marshal(rule.Actions)
 	if err != nil {
 		return ctx, automationmodel.Actor{}, err
-	}
-	var actionJSON []byte
-	if len(actions) == 1 {
-		actionJSON, err = json.Marshal(actions[0])
-		if err != nil {
-			return ctx, automationmodel.Actor{}, err
-		}
 	}
 	execution := &automationtx.InstallationExecution{
 		Tx: tx, Subject: subject, ProjectID: rule.ProjectID, ProjectRevision: grant.ProjectRevision,
 		AuthorizationID: grant.AuthorizationID, InstallationLocked: lock, RuleID: rule.ID,
-		RuleRevision: rule.Revision, SourceTypeID: rule.Trigger.TypeID, ActionJSON: actionJSON, ActionsJSON: actionsJSON,
+		RuleRevision: rule.Revision, SourceTypeID: rule.Trigger.TypeID, ActionsJSON: actionsJSON,
 	}
 	// Keep the ordinary installation usable so a denied assignment gets its own receipt.
 	if automationmodel.AssignmentAuthorized(rule.AssignmentGeneration, grant.AssignmentGeneration) {

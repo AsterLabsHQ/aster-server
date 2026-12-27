@@ -76,14 +76,14 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	planRule := automationmodel.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "delivery", WorkflowID: "delivery-flow",
 		NodeIDs: []string{"review"}, Deadline: &automationmodel.AutomationDeadline{Source: "node_planned_due", LocalTime: "12:00", TimeZone: "UTC"}}
 	dwellRule := automationmodel.AutomationTrigger{EventType: "work_item.dwell_elapsed", TypeID: "delivery", WorkflowID: "delivery-flow",
-		NodeID: "review", Dwell: &automationmodel.AutomationDwell{Source: "node", DurationMinutes: 5}}
+		NodeIDs: []string{"review"}, Dwell: &automationmodel.AutomationDwell{Source: "node", DurationMinutes: 5}}
 	completionRule := automationmodel.AutomationTrigger{EventType: completed, TypeID: "delivery", WorkflowID: "delivery-flow", NodeID: "intake"}
 	makeRule := func(trigger automationmodel.AutomationTrigger, message string) automationmodel.AutomationRuleInput {
 		return automationmodel.AutomationRuleInput{
 			Name: message, InstallationID: installation.Installation.ID, Enabled: true, Trigger: trigger,
-			Action: automationmodel.AutomationAction{Kind: "send_notification",
+			Actions: []automationmodel.AutomationAction{{Kind: "send_notification",
 				Recipients:           []automationmodel.AutomationNotificationRecipient{{Kind: "trigger_node_assignees"}},
-				NotificationTemplate: &notificationmodel.NotificationTemplate{Title: message, Paragraphs: []string{"节点：{{node}}"}}},
+				NotificationTemplate: &notificationmodel.NotificationTemplate{Title: message, Paragraphs: []string{"节点：{{node}}"}}}},
 		}
 	}
 	for _, trigger := range []automationmodel.AutomationTrigger{
@@ -104,14 +104,14 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	planPath := "/open/v1/projects/" + project.ID + "/automation-rules/planned"
 	var saved automationmodel.AutomationRule
 	call(owner, http.MethodPut, planPath, makeRule(planRule, "节点即将到期"), &saved)
-	if len(saved.Action.Recipients) != 1 || saved.Action.Recipients[0].Kind != "trigger_node_assignees" ||
+	if len(saved.Actions) != 1 || len(saved.Actions[0].Recipients) != 1 || saved.Actions[0].Recipients[0].Kind != "trigger_node_assignees" ||
 		!slices.Equal(saved.Trigger.NodeIDs, []string{"review"}) {
 		t.Fatalf("HTTP did not preserve node notification authoring: %+v", saved)
 	}
 
 	create := func(title string) workitemmodel.Record {
 		t.Helper()
-		row, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: title,
+		row, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: title,
 			AssigneeIDs: []string{itemAssignee.MemberID},
 			RoleAssignments: map[string][]string{
 				"lead": {owner.MemberID}, "qa": {nodeReviewer.MemberID, nextLead.MemberID},

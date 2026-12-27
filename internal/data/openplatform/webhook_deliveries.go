@@ -59,14 +59,14 @@ func webhookDeliveryCursor(cursor string, row eventSubscriptionRow) (int64, erro
 		return 0, nil
 	}
 	invalidCursor := errs.Invalid("invalid_cursor", "Webhook 投递分页标识无效")
-	if len(cursor) != base64.RawURLEncoding.EncodedLen(eventCursorV2Size) {
+	if len(cursor) != base64.RawURLEncoding.EncodedLen(webhookDeliveryCursorSize) {
 		return 0, invalidCursor
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
-	if err != nil {
+	if err != nil || len(raw) != webhookDeliveryCursorSize {
 		return 0, invalidCursor
 	}
-	position, err := openSubscriptionPosition(row, raw, webhookDeliveryCursorDomain)
+	position, err := openWebhookDeliveryCursor(row, raw)
 	if err != nil {
 		return 0, err
 	}
@@ -119,7 +119,7 @@ func (s *Service) WebhookDeliveries(ctx context.Context, actor openplatformbiz.E
 		page.Items = make([]openplatformbiz.WebhookDelivery, 0, min(q.Limit, len(rows)))
 		if len(rows) > q.Limit {
 			rows = rows[:q.Limit]
-			page.NextCursor, err = sealSubscriptionPosition(subscription, rows[len(rows)-1].position, webhookDeliveryCursorDomain)
+			page.NextCursor, err = sealWebhookDeliveryCursor(subscription, rows[len(rows)-1].position)
 			if err != nil {
 				return err
 			}

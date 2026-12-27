@@ -133,11 +133,4 @@ func TestE6HTTPContractHeadersDetailsAndConcealedDenials(t *testing.T) {
 			}
 		})
 	}
-
-	// Verify errs.Error and errs.Error are identical types (zero-conversion alias).
-	var err error = errs.NotFound(errs.CodeProjectNotFound, "not found")
-	var legacy *errs.Error
-	if !errors.As(err, &legacy) || legacy.Code != errs.CodeProjectNotFound {
-		t.Fatalf("errs.Error alias did not match *errs.Error: %v", err)
-	}
 }

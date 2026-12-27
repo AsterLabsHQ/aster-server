@@ -26,10 +26,10 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 	baseline, err := repo.Planning.TenantWorkCalendar(ctx, testSubject(author))
 	must(t, err)
 	if baseline.StandardDailyMinutes != 480 || baseline.Revision != 0 {
-		t.Fatalf("calendar did not supply the legacy standard day: %+v", baseline)
+		t.Fatalf("calendar did not supply the default standard day: %+v", baseline)
 	}
 	const insertCalendar = `INSERT INTO tenant_work_calendar_revisions (tenant_id,revision,settings,actor_member_id,request_id)
-		VALUES ($1,1,$2::jsonb,$3,'legacy-fixture')`
+		VALUES ($1,1,$2::jsonb,$3,'calendar-fixture')`
 	_, err = db.ExecContext(ctx, insertCalendar, admin.TenantID,
 		`{"workingWeekdays":[1,2,3,4,5],"rules":[],"standardDailyMinutes":0}`, admin.MemberID)
 	if err == nil {
@@ -37,26 +37,26 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 	}
 	_, err = db.ExecContext(ctx, insertCalendar, admin.TenantID,
 		`{"workingWeekdays":[1,2,3,4,5],"rules":[]}`, admin.MemberID)
-	must(t, err)
-	stored, err := repo.Planning.TenantWorkCalendar(ctx, testSubject(author))
-	must(t, err)
-	if stored.StandardDailyMinutes != 480 || stored.Revision != 1 {
-		t.Fatalf("stored legacy calendar lost the 480-minute fallback: %+v", stored)
+	if err == nil {
+		t.Fatal("calendar storage accepted missing standard duration")
 	}
 	calendar, err := repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{
-		Revision: stored.Revision, WorkingWeekdays: []int{1, 2, 3, 4, 5}, StandardDailyMinutes: 420,
+		Revision: baseline.Revision, WorkingWeekdays: []int{1, 2, 3, 4, 5}, StandardDailyMinutes: 420,
 		Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-09", Working: false}, {Date: "2026-12-12", Working: true}},
 	})
 	must(t, err)
-	if calendar.Revision != 2 || calendar.StandardDailyMinutes != 420 {
+	if calendar.Revision != 1 || calendar.StandardDailyMinutes != 420 {
 		t.Fatalf("calendar did not publish the standard duration: %+v", calendar)
 	}
-	olderClient := calendar
-	olderClient.StandardDailyMinutes = 0
-	unchanged, err := repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, olderClient)
+	stale := calendar
+	missing := calendar
+	missing.StandardDailyMinutes = 0
+	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, missing)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_work_calendar")
+	unchanged, err := repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, calendar)
 	must(t, err)
 	if unchanged.Revision != calendar.Revision || unchanged.StandardDailyMinutes != 420 {
-		t.Fatalf("old client silently reset standard work time: %+v", unchanged)
+		t.Fatalf("identical submission changed standard work time: %+v", unchanged)
 	}
 
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "个人工时汇总")
@@ -77,7 +77,7 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 	first, second := project("研发一组"), project("研发二组")
 	create := func(projectID, kind, title string, assignees ...string) workitemmodel.Record {
 		t.Helper()
-		value, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: title, AssigneeIDs: assignees}, "")
+		value, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), projectID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: title, AssigneeIDs: assignees}, "")
 		must(t, err)
 		return value
 	}
@@ -212,6 +212,6 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 	if day := personal.Days[1]; day.StandardMinutes != 540 || day.AvailableMinutes != 0 || day.AvailableSaturationPercent != nil || day.SaturationPercent == nil {
 		t.Fatalf("a full absence still had capacity: %+v", day)
 	}
-	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, olderClient)
+	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, stale)
 	requireDomainError(t, err, http.StatusConflict, "stale_work_calendar_revision")
 }

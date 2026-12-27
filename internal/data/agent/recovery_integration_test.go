@@ -143,7 +143,7 @@ func TestMentionInitiatorDowngradeStopsAttempt(t *testing.T) {
 	db, s, cmd, r := newControlFixture(t)
 	ctx := t.Context()
 	execRuntimeSQL(t, db, `UPDATE agent_runs SET ready_at=clock_timestamp()+interval '1 day' WHERE id=$1`, r.ID)
-	comment := uuid.NewString()
+	comment := uuid.Must(uuid.NewV7()).String()
 	execRuntimeSQL(t, db, `INSERT INTO record_comments(tenant_id,project_id,record_id,id,author_member_id,body)
 		VALUES('demo',$1,$2,$3,'producer','核对镜头')`, r.ProjectID, r.RecordID, comment)
 	execRuntimeSQL(t, db, `INSERT INTO record_comment_mentions(tenant_id,project_id,record_id,comment_id,member_id,first_mentioned_revision)

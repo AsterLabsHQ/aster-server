@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -64,10 +65,10 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 				Frequency: "day", Every: 1, StartDate: day.Format(time.DateOnly), LocalTime: "08:00", TimeZone: "UTC",
 				Filters: []automationmodel.AutomationCollectionFilter{{Kind: "status", Operator: "not_in", WorkflowID: "issue-flow", StatusIDs: []string{"closed"}}},
 			}},
-		Conditions: []automationmodel.AutomationCondition{{FieldID: "eligible", Equals: json.RawMessage("true")}},
-		Action: automationmodel.AutomationAction{Kind: "send_notification",
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "eligible", Operator: "eq", Value: json.RawMessage("true")}},
+		Actions: []automationmodel.AutomationAction{{Kind: "send_notification",
 			Recipients:           []automationmodel.AutomationNotificationRecipient{{Kind: "record_assignees"}},
-			NotificationTemplate: &notificationmodel.NotificationTemplate{Title: message}},
+			NotificationTemplate: &notificationmodel.NotificationTemplate{Title: message}}},
 	}
 	server := memberTestHandler(t, world, owner, api.Config{})
 	path := "/open/v1/projects/" + project.ID + "/automation-rules/" + ruleID
@@ -92,13 +93,13 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	}
 	var rule automationmodel.AutomationRule
 	must(t, json.Unmarshal(request(http.MethodPut, "", input), &rule))
-	if rule.Action.Kind != "send_notification" || rule.Action.NotificationTemplate == nil || rule.Action.NotificationTemplate.Title != message {
+	if len(rule.Actions) != 1 || rule.Actions[0].Kind != "send_notification" || rule.Actions[0].NotificationTemplate == nil || rule.Actions[0].NotificationTemplate.Title != message {
 		t.Fatalf("collection authoring did not preserve its action: %+v", rule)
 	}
 
 	create := func(title, eligible, sealed string, ids ...string) workitemmodel.Record {
 		t.Helper()
-		item, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{
+		item, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "issue", Title: title, AssigneeIDs: ids,
 			Values: map[string]json.RawMessage{"eligible": json.RawMessage(eligible), "sealed": json.RawMessage(sealed)},
 		}, "")
@@ -264,7 +265,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 		t.Fatal("failed to open next occurrence")
 	}
 	must(t, world.OpenPlatform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, credential.Installation.ID, project.ID))
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, credential.Installation.ID, project.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	drain(secondSlot)
 	history := batches()

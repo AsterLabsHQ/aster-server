@@ -63,13 +63,13 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, who.MemberID, "viewer")
 		must(t, err)
 	}
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "实现阶段",
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "实现阶段",
 		RoleAssignments: map[string][]string{"lead": {author.MemberID, peer.MemberID}, "developer": {author.MemberID}, "qa": {peer.MemberID}},
 	}, "")
 	must(t, err)
 	makeRecord := func(kind, parent string) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: kind, OwnerID: parent}, "")
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: kind, OwnerID: parent}, "")
 		must(t, err)
 		return record
 	}

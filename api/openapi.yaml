@@ -1395,28 +1395,28 @@ paths:
       - Applications
       summary: Set the installation's role in a project that the tenant administrator also administers
       description: Rechecks the caller's current tenant and direct project authority under the write locks. Only an editor
-        may receive automationAssign. It defaults to false on a new grant and is cleared on downgrade. Omitting it on
-        an existing editor grant preserves the current setting. After revocation and regrant, publish a new revision
-        of each rule using set_assignees. This permission does not allow direct application changes to assignees.
+        may receive automationAssign. Send role and automationAssign on every write. A missing field returns 400 invalid_json.
+        After revocation and regrant, publish a new revision of each rule using set_assignees. This permission does not
+        allow direct application changes to assignees.
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              role: editor
+              automationAssign: true
             schema:
               type: object
               required:
               - role
+              - automationAssign
               properties:
                 role:
                   $ref: '#/components/schemas/ApplicationProjectRole'
                 automationAssign:
                   type: boolean
                   description: Allow set_assignees in project automation rules. Only an editor can receive this permission.
-                    Omission preserves it on an existing editor grant. New grants and viewer grants disable it.
               additionalProperties: false
               if:
-                required:
-                - automationAssign
                 properties:
                   automationAssign:
                     const: true
@@ -1424,6 +1424,7 @@ paths:
                 properties:
                   role:
                     const: editor
+        required: true
       responses:
         '200':
           description: Updated installation project grant
@@ -1431,6 +1432,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApplicationProjectGrant'
+        '400':
+          $ref: '#/components/responses/Error'
+          description: A role other than viewer or editor returns invalid_application_project_role. Setting automationAssign
+            to true for a viewer returns invalid_automation_assignment_grant.
         default:
           $ref: '#/components/responses/Error'
     delete:
@@ -1453,7 +1458,9 @@ paths:
       description: Includes work_item.deleted and work_item.recovered. Their public data contains only deletedAt or previousDeletedAt,
         respectively, along with the standard event envelope and work item ID. Delivery requires an emission-time public
         snapshot and current project and work-item access. Review element and issue signals carry only the workflow,
-        node, and generated work item identifiers.
+        node, and generated work item identifiers. Webhooks and subscription feeds deliver work_item.import_completed
+        with importId, mode, typeId, status, totalRows, createdRows, updatedRows, unchangedRows, failedRows and skippedRows.
+        Both create and update imports include every count, even when it is zero.
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -1586,18 +1593,16 @@ paths:
 
         Feed and checkpoint cursors have a fixed size independent of their anchors.
 
-        A valid cursor from the immediately preceding format can resume on the same project stream.
-
-        An unsupported feed cursor returns 400 invalid_cursor. Reconcile the project from a new checkpoint.
+        An invalid feed cursor returns 400 invalid_cursor.
 
         Continuations belong to the member or installation that read the page. Authorized readers may use the subscription''s
         start cursor.
 
-        If the last event delivered to the reader is missing or its position now refers to a different event,
+        If the last event delivered to the reader is missing or its position now refers to a different event, the API
+        returns 410 event_cursor_history_changed.
 
-        the API returns 410 event_cursor_history_changed. An old checkpoint whose stream position
-
-        cannot be resolved also returns this error. Reconcile the project from a new checkpoint.
+        If a visible event after the cursor is more than seven days old, the API returns 410 event_cursor_expired. For
+        any of these cursor errors, obtain a new checkpoint, reconcile the project and resume from that checkpoint.
 
         Events at or before the continuation position remain skipped. A currently filtered event after that position
         may become eligible later.
@@ -1606,8 +1611,6 @@ paths:
         as well as an active relation with currently visible endpoints.
 
         A member inspecting a subscription must also belong to both endpoint projects to read cross-space events.
-
-        When the cursor falls outside the replay window, reconcile the project and start at a new checkpoint.
 
         '
       security:
@@ -1698,7 +1701,8 @@ paths:
       tags:
       - Events
       summary: List webhook delivery outcomes for the subscription
-      description: Continue with the opaque nextCursor issued on the previous page for this subscription.
+      description: Continue with the opaque nextCursor issued on the previous page for this subscription. An invalid
+        delivery cursor returns 400 invalid_cursor.
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -1792,7 +1796,7 @@ paths:
       description: The tenant comes from the authenticated member. Application principals cannot use this route.
       responses:
         '200':
-          description: The current tenant profile. Historical timestamps can be unknown.
+          description: The current tenant profile, including its slug, creation time and last update time.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/RequestId'
@@ -2531,8 +2535,8 @@ paths:
       - Member Identity
       summary: Replace a group at its current revision as a tenant administrator
       description: 'Submit the name, active flag and full list of direct member IDs. Send departmentIds to replace department
-        bindings. An empty array clears them and omission preserves them. Disable a group by setting active to false.
-        References to the group retain its ID, and it grants no permissions while inactive.
+        bindings. An empty array clears them. If departmentIds is absent, the bindings stay unchanged. Disable a group
+        by setting active to false. References to the group retain its ID, and it grants no permissions while inactive.
 
         Roster and directory changes take effect in work item commands without publishing another project definition.
         An unchanged request at the current revision returns that revision.
@@ -2831,9 +2835,9 @@ paths:
       operationId: createAccountOrganization
       summary: Create an organization
       description: The account becomes the owner. 403 organization_creation_disabled means that only platform administrators
-        may do this. 409 organization_limit_reached means that the account created 3 organizations already. 409 tenant_slug_taken
-        and 400 invalid_tenant_slug concern the slug. 409 single_tenant_limit means that the deployment has one organization
-        only.
+        may do this. 409 organization_limit_reached means that the account created 3 organizations already. An unavailable
+        system name or a malformed slug returns 400 invalid_tenant_slug. A slug already in use returns 409 tenant_slug_taken.
+        409 single_tenant_limit means that the deployment has one organization only.
       security:
       - accountSessionCookie: []
       requestBody:
@@ -5111,13 +5115,22 @@ paths:
       - Views
       summary: Replace metric board sharing and grants
       description: Requires current owner administrator access and the current board revision. Use space for a space-wide
-        board, project for a project-wide board, or restricted for either owner.
+        board, project for a project-wide board, or restricted for either owner. Send both grants and groupGrants in
+        full. An empty groupGrants array clears group grants. A missing groupGrants array returns HTTP 400 invalid_json.
+        The policy allows at most 200 member and group grants combined.
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              mode: restricted
+              grants: []
+              groupGrants:
+              - groupId: reviewers
+                role: viewer
+              revision: 2
             schema:
               $ref: '#/components/schemas/MetricBoardAccessInput'
+        required: true
       responses:
         '200':
           description: The resulting sharing configuration and board revision.
@@ -5561,8 +5574,9 @@ paths:
         The 500-record limit applies to readable source candidates before per-record team authorization. Saved charts
         re-evaluate these permissions for each viewer.
 
-        The ordered dimensions array groups by up to four dimensions. Legacy requests with one dimension continue to
-        receive a single key.
+        The default object is work_item. To group results, supply one to four distinct entries in dimensions. Each bucket
+        returns a keys array in the same order, with null for missing values. Omit dimensions for one total bucket with
+        an empty keys array.
 
         Each base measure can apply its own additional filter. Bucket rowCount and the other measures keep their own
         record sets.
@@ -5575,16 +5589,30 @@ paths:
 
         '
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              dimensions:
+              - kind: project
+              measures:
+              - id: items
+                operation: count
             schema:
               $ref: '#/components/schemas/PanoramaMetricQueryInput'
+        required: true
       responses:
         '200':
           description: Authorized aggregate results.
           content:
             application/json:
+              example:
+                viewRevision: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+                buckets:
+                - keys:
+                  - project-a
+                  rowCount: 12
+                  values:
+                    items: '12'
               schema:
                 allOf:
                 - $ref: '#/components/schemas/PanoramaMetricResult'
@@ -5609,7 +5637,7 @@ paths:
       - Views
       summary: Read the objects contributing to one ad hoc metric bucket
       description: 'Resubmit the same query and the view revision returned by the aggregate response. Select its measure
-        ID and the full ordered bucket key tuple.
+        ID and copy the bucket''s keys array unchanged.
 
         The selected measure''s filter further narrows the readable objects. A numeric measure returns matching objects
         with readable numeric contributions. Panorama, source, work item, node and field permissions are evaluated for
@@ -6959,7 +6987,7 @@ paths:
       - Views
       summary: Save changes to visible panorama view settings
       description: 'Supply the settings revision from this caller''s view detail. The home space, visibility and scope
-        remain fixed.
+        remain fixed. Leave scope out of the update body, including for a fixed panorama view.
 
         Omitted settings retain their current values. A supplied sources or columns array replaces the caller-visible
         entries in that section and preserves settings the caller cannot read.
@@ -7053,8 +7081,8 @@ paths:
         Member grants name effective home-space members. Permission group grants name tenant-wide groups or groups from
         the home space.
 
-        Omitting groupGrants keeps the current group grants. Supply an empty array to clear them. The resulting policy
-        permits at most 200 member and group grants combined.
+        Send both grants and groupGrants in full. An empty groupGrants array clears group grants. A missing groupGrants
+        array returns HTTP 400 invalid_json. The resulting policy permits at most 200 member and group grants combined.
 
         Restricted access with both rosters empty admits home-space administrators. A collaborator can save view settings
         subject to current source permissions. Access to each source and its records and fields is evaluated for the
@@ -7062,11 +7090,18 @@ paths:
 
         '
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              mode: restricted
+              grants:
+              - memberId: reviewer
+                role: viewer
+              groupGrants: []
+              revision: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
             schema:
               $ref: '#/components/schemas/PanoramaViewAccessInput'
+        required: true
       responses:
         '200':
           description: Resulting access settings and opaque access revision.
@@ -7965,8 +8000,8 @@ paths:
       summary: Save a personal or shared project view
       description: 'Project members can save personal views. A shared view requires a project administrator.
 
-        A condition view selects work items from saved criteria. A fixed view requires a work item type and can start
-        empty or be seeded with active, visible work items of that type in the project.
+        The default scope is condition, which selects work items from saved criteria. A fixed view requires a work item
+        type and can start empty or be seeded with active, visible work items of that type in the project.
 
         Filter and formulaSort settings require a selected work item type. Metadata reads project settings using the
         caller''s current field permissions. Each query applies current record and field permissions.
@@ -8047,22 +8082,33 @@ paths:
 
         Collaborators can save readable settings while retaining stored criteria and protected columns.
 
-        They can replace visible column slots and can omit criteria or echo their visible projection.
+        They can replace visible column slots and may omit query criteria or echo the criteria they can see.
 
         Project administrators can replace all shared view criteria. A personal view owner can request a full criteria
         replacement.
 
-        Omitting scope preserves the current scope. The scope and the work item type of a fixed view are immutable.
+        An edit with mode board supplies the entire board. An empty object clears the settings. Editors without replacement
+        authority must send the board exactly as they see it. A mismatch returns HTTP 403 project_view_criteria_forbidden.
+
+        Scope defaults to condition and cannot change. For a fixed view, send scope fixed and its original typeId. A
+        different scope returns HTTP 409 immutable_view_scope. Changing the type of a fixed view returns HTTP 409 immutable_fixed_view_type.
 
         Manage fixed membership and view access through their own endpoints.
 
         '
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              name: Release checklist
+              visibility: shared
+              scope: fixed
+              typeId: task
+              mode: list
+              revision: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
             schema:
               $ref: '#/components/schemas/ProjectViewEditInput'
+        required: true
       responses:
         '200':
           description: Updated saved view
@@ -8326,8 +8372,8 @@ paths:
         Member grants name distinct active project members. Permission group grants may name a tenant-wide group or a
         group from the project''s space. A group must be active when adding or changing its grant.
 
-        Omitting groupGrants keeps the current group grants. Supply an empty array to clear them. The resulting policy
-        permits at most 200 member and group grants combined.
+        Send both grants and groupGrants in full. An empty groupGrants array clears group grants. A missing groupGrants
+        array returns HTTP 400 invalid_json. The resulting policy permits at most 200 member and group grants combined.
 
         Restricted access with both rosters empty admits project administrators.
 
@@ -8340,11 +8386,18 @@ paths:
 
         '
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              mode: restricted
+              grants: []
+              groupGrants:
+              - groupId: reviewers
+                role: collaborator
+              revision: 3
             schema:
               $ref: '#/components/schemas/ViewAccessInput'
+        required: true
       responses:
         '200':
           description: Resulting access settings and view revision
@@ -8852,16 +8905,25 @@ paths:
       description: 'Requires a tenant administrator and the current revision. Rule order determines precedence. Equivalent
         updates return the current revision.
 
-        Omission of standardDailyMinutes or dailyWorkTimeLimitMinutes preserves the corresponding current value. Set
-        dailyWorkTimeLimitMinutes to zero to remove the cap.
+        Send standardDailyMinutes as an integer from 1 to 1440. A missing or invalid value returns 400 invalid_json.
+        Leave out dailyWorkTimeLimitMinutes to retain the current cap or set it to zero to remove the cap.
 
         '
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              revision: 0
+              standardDailyMinutes: 420
+              workingWeekdays:
+              - 1
+              - 2
+              - 3
+              - 4
+              - 5
             schema:
               $ref: '#/components/schemas/TenantWorkCalendarInput'
+        required: true
       responses:
         '200':
           description: Published calendar.
@@ -8879,7 +8941,9 @@ paths:
     post:
       operationId: previewTenantWorkCalendar
       summary: Resolve working and nonworking days for a date range
-      description: The inclusive date range may contain up to 366 days. Tenant administrators may preview draft rules.
+      description: The inclusive date range may contain up to 366 days. Tenant administrators may supply a draft calendar.
+        Its standardDailyMinutes must be an integer from 1 to 1440. A missing or invalid value in the draft returns 400
+        invalid_json.
       requestBody:
         required: true
         content:
@@ -8950,6 +9014,8 @@ paths:
                           type: string
                           description: Regional holiday name when source is holiday.
                     maxItems: 366
+        '400':
+          $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
   /open/v1/tenant/members/{memberId}/work-time:
@@ -11012,7 +11078,8 @@ paths:
       summary: List automation templates and their activation as a project administrator
       responses:
         '200':
-          description: Automation templates from the specified project configuration revision.
+          description: Templates from the specified project configuration revision. Each template includes conditionMatch
+            and an operator for every condition, including those in stopWhen.
           content:
             application/json:
               schema:
@@ -11034,6 +11101,7 @@ paths:
                             $ref: '#/components/schemas/AutomationRule'
                           activatedFromConfigRevision:
                             $ref: '#/components/schemas/Revision'
+                      - $ref: '#/components/schemas/AutomationStoredConditions'
                       unevaluatedProperties: false
         default:
           $ref: '#/components/responses/Error'
@@ -11063,6 +11131,7 @@ paths:
                       required:
                       - id
                       - name
+                      - automationAssign
                       properties:
                         id:
                           $ref: '#/components/schemas/Id'
@@ -11145,7 +11214,8 @@ paths:
       tags:
       - Automation
       summary: Read the current automation rule revision
-      description: The ordered actions include the target and mode for each set_assignees step.
+      description: Each revision includes conditionMatch and an operator for every condition, including those in stopWhen.
+        The ordered actions include the target and mode for each set_assignees step.
       responses:
         '200':
           $ref: '#/components/responses/AutomationRuleResult'
@@ -11158,7 +11228,15 @@ paths:
       summary: Publish a project automation rule revision
       description: 'An enabled event-triggered revision starts after the current project event position.
 
-        Scheduled triggers use the configured calendar date or elapsed time in a status or node.
+        Send 1 to 10 ordered actions. A recurring metric digest requires exactly one send_metric_digest action. Omitted
+        conditionMatch and operator default to all and eq.
+
+        Node date and node dwell triggers require workflowId. Use nodeIds to select nodes, even for one node. Omit nodeIds
+        to consider all eligible nodes unless notifying trigger_node_assignees. Node activation and completion events
+        use nodeId.
+
+        A transition_status action and a collection status filter require workflowId for a bound workflow. Omit it for
+        the unnamed default workflow.
 
         The installation must hold a current editor grant and approved events and work item scopes.
 
@@ -11174,21 +11252,45 @@ paths:
 
         A deleted rule ID cannot be reused.
 
-        A rule with several steps can be replaced only with actions. A request with action gets automation_multi_step_requires_actions,
-        so that an older client does not remove steps it cannot show.
-
         '
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              name: Remind reviewers of high-priority tasks
+              installationId: 0196a45e-e080-7711-825d-aea28ac98e18
+              enabled: true
+              trigger:
+                eventType: work_item.date_reached
+                typeId: task
+                workflowId: delivery
+                nodeIds:
+                - review
+                deadline:
+                  source: node_planned_due
+                  offsetDays: -1
+                  localTime: 09:00
+                  timeZone: UTC
+              conditionMatch: all
+              conditions:
+              - fieldId: priority
+                operator: eq
+                value: high
+              actions:
+              - kind: send_notification
+                recipients:
+                - kind: trigger_node_assignees
+                notificationTemplate:
+                  title: Review due tomorrow
             schema:
               $ref: '#/components/schemas/AutomationRuleInput'
+        required: true
       responses:
         '200':
           $ref: '#/components/responses/AutomationRuleResult'
         '400':
-          description: Invalid rule settings or an unavailable assignee, digest recipient or channel.
+          description: A missing or malformed actions array or an invalid selector format returns invalid_json. Invalid
+            rule settings or an unavailable assignee, digest recipient or channel also return 400.
           content:
             application/json:
               schema:
@@ -11301,7 +11403,8 @@ paths:
 
         evaluates the selected work item and resolves the trigger time, including future times.
 
-        For a rule based on nodes, omit nodeId to use the earliest eligible node. An enabled
+        For a node date or node dwell preview, use nodeId to test one selected node or omit it for the earliest eligible
+        node. An enabled
 
         dwell rule reports skipped with timing details if the threshold was reached before this
 
@@ -11779,9 +11882,8 @@ paths:
         '403':
           $ref: '#/components/responses/Error'
         '404':
-          $ref: '#/components/responses/Error'
-        '409':
-          description: Existing project fields conflict when converted into reusable definitions for the draft.
+          description: The project is missing or inaccessible, or the published configuration for the initial draft is
+            unavailable (project_config_not_found).
           headers:
             X-Request-ID:
               $ref: '#/components/headers/RequestId'
@@ -11803,6 +11905,14 @@ paths:
         configuration revision it is based on. The first save uses draft revision 0.
 
         A save changes the draft only. This operation accepts a JSON body of up to 1 MiB.
+
+        Each workflow node definition returns assigneeMode and defaultScheduleMode.
+
+        On input they default to role_linked and node_total, respectively. Use the
+
+        exact actionPolicy rule and selector names. Unknown or duplicate properties
+
+        and null rules or selectors return 400 invalid_json.
 
         Active reused definitions are read-only and changes to them are rejected.
 
@@ -13003,15 +13113,19 @@ paths:
       tags:
       - Projects
       summary: Update project settings
-      description: A project or home-space administrator can rename the project or change whether it accepts new access
-        requests. Omit accessRequestsEnabled to preserve the current setting. Disabling requests leaves pending requests
-        open. A name that changed meanwhile gives a conflict.
+      description: A human member who administers the project or its home space must supply name and expectedName. A
+        missing field returns 400 invalid_json. Without accessRequestsEnabled the setting stays unchanged, so a rename
+        never changes access. Disabling requests leaves pending requests open. A concurrent name change returns a conflict.
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              name: Launch
+              expectedName: Launch
+              accessRequestsEnabled: false
             schema:
               $ref: '#/components/schemas/UpdateProjectSettings'
+        required: true
       responses:
         '200':
           description: The saved settings.
@@ -14161,7 +14275,8 @@ paths:
       tags:
       - Spaces
       summary: Read a space's access request policy
-      description: Requires a member identity and current space administrator access.
+      description: Requires a member identity and current space administrator access. Policies start at revision 1. An
+        empty approver list closes new submissions.
       responses:
         '200':
           description: Current policy revision and designated approver member IDs.
@@ -14186,17 +14301,25 @@ paths:
       summary: Replace a space's designated access request approvers
       description: 'Requires a member identity and current space administrator access. Submit the
 
-        current revision and the full list of approver members. Approvers need active
+        current positive expectedRevision and the full list of approver members.
 
-        access to the space. An empty array clears the list and closes new submissions.
+        A nonpositive revision returns 400 invalid_space_access_policy. A stale revision
+
+        returns 409 stale_space_access_policy_revision. Approvers need active access
+
+        to the space. An empty array clears the list and closes new submissions.
 
         '
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              expectedRevision: 1
+              approverMemberIds:
+              - reviewer
             schema:
               $ref: '#/components/schemas/ReplaceSpaceAccessPolicy'
+        required: true
       responses:
         '200':
           description: Saved policy revision and approver member IDs.
@@ -14599,8 +14722,8 @@ paths:
       - Spaces
       summary: Replace a custom group at its current revision
       description: 'Space administrators submit the name, active flag and full list of direct member IDs. Send departmentIds
-        to replace department bindings. An empty array clears them and omission preserves them. The group stops granting
-        access while inactive and retains its ID for referenced policies.
+        to replace department bindings. An empty array clears them. If omitted, the bindings stay unchanged. The group
+        stops granting access while inactive and retains its ID for referenced policies.
 
         Roster and directory changes take effect for existing references on commit. Removing a space member revokes their
         custom group access in that space.
@@ -15010,9 +15133,9 @@ paths:
 
         configuration, the project''s published definition and a hash for the
 
-        requesting member. Takes no query parameters. Use the preview when creating a
+        requesting member. Takes no query parameters. For project capture or recapture, send projectId
 
-        template or recapturing a draft.
+        and the returned previewHash as capturePreviewHash.
 
         '
       responses:
@@ -15036,11 +15159,8 @@ paths:
         '403':
           $ref: '#/components/responses/Error'
         '404':
-          $ref: '#/components/responses/Error'
-        '409':
-          description: The source project is unpublished (project_unpublished), its managed definition is unavailable
-            (template_source_definition_missing), or its legacy definitions cannot be retained in independent mode (space_import_field_conflict
-            or template_capture_legacy_access_incompatible).
+          description: The project is missing or inaccessible (project_not_found), or its configuration revision is unavailable
+            (project_config_not_found).
           headers:
             X-Request-ID:
               $ref: '#/components/headers/RequestId'
@@ -15095,17 +15215,25 @@ paths:
 
         template is created in that space. Any current home-space administrator can
 
-        edit and publish the draft. An optional capturePreviewHash confirms the
+        edit and publish the draft. To capture a project, send projectId together
 
-        reviewed portable source for the requesting member.
+        with capturePreviewHash from this member''s preview. Omit both for a blank
+
+        or derived draft. A missing partner returns 400 invalid_template_capture_preview.
+
+        An empty projectId or malformed hash returns 400 invalid_json.
 
         '
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              name: Release workflow
+              projectId: launch
+              capturePreviewHash: a16e66e215d2976197aa1f3056c68e5cb1c5d9857d9d7c99789007bf7c9e9fed
             schema:
               $ref: '#/components/schemas/CreateTemplate'
+        required: true
       responses:
         '201':
           description: New template identity. Immediate publication starts at revision 1. A draft capture produces an
@@ -15310,27 +15438,38 @@ paths:
 
         edit the draft. Recapture replaces the draft from a project in the same
 
-        space, and the member must administer both the project and the space. An
+        space, and the member must administer both the project and the space. Send
 
-        optional capturePreviewHash confirms the reviewed snapshot for the requesting
+        projectId and capturePreviewHash from this member''s preview together for a
 
-        member. The server applies optional edits after confirmation, including full
+        recapture. Omit both for other edits. A missing partner returns 400
 
-        definition replacement. A recapture with no replacement sections saves the
+        invalid_template_capture_preview. An empty projectId or malformed hash returns
+
+        400 invalid_json. After confirmation the server applies any edits, including
+
+        full definition replacement. A recapture with no replacement sections saves the
 
         reviewed definition and settings. In other edits, omitted sections retain
 
-        their draft values. An empty array clears a portable section. Publication
+        their draft values. An empty array clears a portable section. Shared views
 
-        checks all references in the draft.
+        always return scope condition. Each returned workflow node definition includes
+
+        assigneeMode and defaultScheduleMode. Publication checks all references in the draft.
 
         '
       requestBody:
-        required: true
         content:
           application/json:
+            example:
+              draftRevision: 3
+              name: Release workflow
+              projectId: launch
+              capturePreviewHash: a16e66e215d2976197aa1f3056c68e5cb1c5d9857d9d7c99789007bf7c9e9fed
             schema:
               $ref: '#/components/schemas/SaveProjectTemplateDraft'
+        required: true
       responses:
         '200':
           description: Saved draft with its new revision. For drafts captured from a project, source project metadata
@@ -16535,8 +16674,8 @@ paths:
       summary: List comments on a visible work item
       description: 'Project members can read comments on a visible work item, including an archived one. The default
         list mixes roots and replies, newest first by creation time and ID. Use topLevel=true for roots only, each with
-        its latest replies, or parentId for one root''s live replies, oldest first. Both the flat and roots-only lists
-        show a redacted placeholder for a deleted root while it has live replies.
+        its latest replies, or the root''s canonical lowercase UUIDv7 as parentId for its live replies, oldest first.
+        Both the flat and roots-only lists show a redacted placeholder for a deleted root while it has live replies.
 
         A malformed parentId or combining it with topLevel=true returns 400 invalid_comment_parent. Use lowercase true
         or false for topLevel. Repeated list parameters, an invalid boolean or a cursor over 512 bytes return 400 invalid_query.
@@ -16581,9 +16720,9 @@ paths:
       - Records
       summary: Add a comment or reply to a work item
       description: 'Project editors and administrators can comment on visible work items, including frozen and terminated
-        items. The work item revision stays unchanged. Omit parentCommentId for a root. A reply requires a live root
-        on this item in the same project and tenant. A malformed parent ID or a parent that is missing, deleted, itself
-        a reply or outside this item returns 400 invalid_comment_parent.
+        items. The work item revision stays unchanged. Omit parentCommentId for a root. To reply, send the canonical
+        lowercase UUIDv7 of a live root on this item in the same project and tenant. A malformed parent ID or a parent
+        that is missing, deleted, itself a reply or outside this item returns 400 invalid_comment_parent.
 
         A reply can notify the root author and authors of live replies who still have access, excluding the sender. An
         explicit mention takes priority over a reply notice, which takes priority over a follow notice. Only an explicit
@@ -16649,9 +16788,9 @@ paths:
       tags:
       - Records
       summary: Read one comment on a visible work item
-      description: Project members can read a comment on a visible active or archived work item. A missing or deleted
-        comment returns record_comment_not_found (404). An inaccessible or deleted work item returns record_not_found
-        (404).
+      description: Project members can read a comment on a visible active or archived work item. A commentId that is
+        not a canonical lowercase UUIDv7 returns 400 invalid_identifier. A missing or deleted comment returns record_comment_not_found
+        (404). An inaccessible or deleted work item returns record_not_found (404).
       responses:
         '200':
           description: The comment.
@@ -16777,9 +16916,9 @@ paths:
         no history, notifications or webhooks.
 
         Supply the case-sensitive key in the path. Send no body, query or revision. The server ignores Idempotency-Key.
-        Malformed path segments return 400 invalid_path. After path validation, an invalid comment UUID returns 400 invalid_identifier
-        and an unsupported key returns 400 invalid_comment_reaction. Query parameters return 400 invalid_query and a
-        body returns 400 unexpected_request_body.
+        Malformed path segments return 400 invalid_path. After path validation, a commentId that is not a canonical lowercase
+        UUIDv7 returns 400 invalid_identifier and an unsupported key returns 400 invalid_comment_reaction. Query parameters
+        return 400 invalid_query and a body returns 400 unexpected_request_body.
 
         Viewers receive 403 project_read_only. An unavailable project, item or comment returns 404 project_not_found,
         record_not_found or record_comment_not_found respectively. Archived items and unpublished projects return 409
@@ -16813,9 +16952,9 @@ paths:
         leave revisions and timestamps unchanged and create no history, notifications or webhooks.
 
         Supply the case-sensitive key in the path. Send no body, query or revision. The server ignores Idempotency-Key.
-        Malformed path segments return 400 invalid_path. After path validation, an invalid comment UUID returns 400 invalid_identifier
-        and an unsupported key returns 400 invalid_comment_reaction. Query parameters return 400 invalid_query and a
-        body returns 400 unexpected_request_body.
+        Malformed path segments return 400 invalid_path. After path validation, a commentId that is not a canonical lowercase
+        UUIDv7 returns 400 invalid_identifier and an unsupported key returns 400 invalid_comment_reaction. Query parameters
+        return 400 invalid_query and a body returns 400 unexpected_request_body.
 
         Viewers receive 403 project_read_only. An unavailable project, item or comment returns 404 project_not_found,
         record_not_found or record_comment_not_found respectively. Archived items and unpublished projects return 409
@@ -17237,10 +17376,9 @@ paths:
       tags:
       - Configuration
       summary: Replace project mappings from portable fields to active cross-space relations
-      description: Bind relations whose approved local endpoint covers the field's type and workflow scope. An optional
-        candidateScope restricts new links through the bound relation. Omitting candidateScope on an unchanged field
-        and relation retains the saved scope. An empty object clears it. An empty array clears the project mappings.
-        A binding change does not delete business links.
+      description: Bind relations whose approved local endpoint covers the field's type and workflow scope. Send candidateScope
+        to restrict new links through the bound relation. Every binding carries candidateScope. An empty object means
+        no restriction. An empty array clears the project mappings. A binding change does not delete business links.
       requestBody:
         required: true
         content:
@@ -21985,7 +22123,8 @@ paths:
       - Records
       summary: Read a work item's pinned node flow and current attempts
       description: Authorized project members may read the pinned graph, permitted form fields, current state, and a
-        bounded window of recent attempts, including for archived work items.
+        bounded window of recent attempts, including for archived work items. Each node definition in nodeFlow.nodes
+        includes assigneeMode and defaultScheduleMode.
       responses:
         '200':
           $ref: '#/components/responses/RecordNodeFlowResult'
@@ -22923,6 +23062,29 @@ components:
         maxLength: 1024
       description: Opaque nextCursor from the same relation, anchor, query and actor.
   schemas:
+    StoredProjectNodeFlow:
+      properties:
+        nodes:
+          items:
+            required:
+            - assigneeMode
+            - defaultScheduleMode
+    StoredDefinitionDefaults:
+      properties:
+        workflows:
+          items:
+            properties:
+              nodeFlow:
+                $ref: '#/components/schemas/StoredProjectNodeFlow'
+        types:
+          items:
+            properties:
+              detailMetricCharts:
+                items:
+                  properties:
+                    query:
+                      required:
+                      - object
     CompoundFieldMetadataRule:
       if:
         properties:
@@ -22971,12 +23133,10 @@ components:
                 const: automation.recurring_scheduled
       then:
         properties:
+          conditionMatch:
+            const: all
           conditions:
             maxItems: 0
-          action:
-            properties:
-              kind:
-                const: send_metric_digest
           actions:
             maxItems: 1
             items:
@@ -22985,11 +23145,6 @@ components:
                   const: send_metric_digest
       else:
         properties:
-          action:
-            properties:
-              kind:
-                not:
-                  const: send_metric_digest
           actions:
             items:
               properties:
@@ -23021,11 +23176,7 @@ components:
       - required:
         - eventType
         - deadline
-        oneOf:
-        - required:
-          - nodeId
-        - required:
-          - nodeIds
+        - nodeIds
         properties:
           eventType:
             const: work_item.date_reached
@@ -23037,14 +23188,13 @@ components:
                 enum:
                 - node_planned_start
                 - node_planned_due
+        not:
+          required:
+          - nodeId
       - required:
         - eventType
         - dwell
-        oneOf:
-        - required:
-          - nodeId
-        - required:
-          - nodeIds
+        - nodeIds
         properties:
           eventType:
             const: work_item.dwell_elapsed
@@ -23054,14 +23204,17 @@ components:
             properties:
               source:
                 const: node
+        not:
+          required:
+          - nodeId
     AutomationNotificationTriggerAllowed:
       allOf:
       - if:
-          anyOf:
-          - required:
-            - action
-            properties:
-              action:
+          required:
+          - actions
+          properties:
+            actions:
+              contains:
                 required:
                 - recipients
                 properties:
@@ -23072,21 +23225,6 @@ components:
                       properties:
                         addedOnly:
                           const: true
-          - required:
-            - actions
-            properties:
-              actions:
-                contains:
-                  required:
-                  - recipients
-                  properties:
-                    recipients:
-                      contains:
-                        required:
-                        - addedOnly
-                        properties:
-                          addedOnly:
-                            const: true
         then:
           properties:
             trigger:
@@ -23094,11 +23232,11 @@ components:
                 eventType:
                   const: work_item.assignees_changed
       - if:
-          anyOf:
-          - required:
-            - action
-            properties:
-              action:
+          required:
+          - actions
+          properties:
+            actions:
+              contains:
                 required:
                 - recipients
                 properties:
@@ -23109,31 +23247,16 @@ components:
                       properties:
                         kind:
                           const: trigger_node_assignees
-          - required:
-            - actions
-            properties:
-              actions:
-                contains:
-                  required:
-                  - recipients
-                  properties:
-                    recipients:
-                      contains:
-                        required:
-                        - kind
-                        properties:
-                          kind:
-                            const: trigger_node_assignees
         then:
           properties:
             trigger:
               $ref: '#/components/schemas/AutomationNodeNotificationTrigger'
       - if:
-          anyOf:
-          - required:
-            - action
-            properties:
-              action:
+          required:
+          - actions
+          properties:
+            actions:
+              contains:
                 required:
                 - recipients
                 properties:
@@ -23144,21 +23267,6 @@ components:
                       properties:
                         kind:
                           const: trigger_actor
-          - required:
-            - actions
-            properties:
-              actions:
-                contains:
-                  required:
-                  - recipients
-                  properties:
-                    recipients:
-                      contains:
-                        required:
-                        - kind
-                        properties:
-                          kind:
-                            const: trigger_actor
         then:
           properties:
             trigger:
@@ -23201,6 +23309,25 @@ components:
                   properties:
                     filters:
                       minItems: 1
+    AutomationStoredConditions:
+      required:
+      - conditions
+      - conditionMatch
+      properties:
+        conditions:
+          items:
+            required:
+            - operator
+        trigger:
+          properties:
+            deadline:
+              properties:
+                recurrence:
+                  properties:
+                    stopWhen:
+                      items:
+                        required:
+                        - operator
     MemberWorkItemNotificationActions:
       if:
         required:
@@ -23382,6 +23509,7 @@ components:
           revision:
             $ref: '#/components/schemas/Revision'
             description: Source draft or release revision.
+      - $ref: '#/components/schemas/StoredDefinitionDefaults'
     BusinessDefinitionConfiguration:
       type: object
       required:
@@ -23891,8 +24019,7 @@ components:
           $ref: '#/components/schemas/Id'
           description: Portable key used when the caller omits a business line. Exactly one effectively active directory
             entry must use the key in the destination space.
-      description: Portable work item creation policy. Omission preserves the existing optional business line assignment
-        behavior.
+      description: Portable work item creation policy. Without a policy, business line assignment is optional.
       additionalProperties: false
       if:
         properties:
@@ -24175,6 +24302,9 @@ components:
         Team work time and team workload require explicit rules. Deletion and recovery from the recycle bin default to
         project administrators. Other actions use the workspace''s ordinary authorization when their rule is omitted.
         An empty rule grants only project administrators.
+
+        Use the exact property names. Each supplied rule must be an object. Duplicate names and null rules or selectors
+        return 400 invalid_json.
 
         Every rule is cumulative with the operation''s project, row, workflow, field, and application permissions.
 
@@ -24750,21 +24880,23 @@ components:
         autoCompleteOnDeliverables:
           type: boolean
           description: Enables automatic completion when this active node has satisfied its configured predecessors and
-            every required work item generated by the pinned definition and workflow epoch is active and completed. Omission
-            preserves linkage-triggered automatic completion.
+            every required work item generated by the pinned definition and workflow epoch is active and completed. By
+            default, links trigger automatic completion.
           default: false
         assigneeMode:
           type: string
           enum:
-          - ''
           - role_linked
           - direct
           - role_scope
           description: Role-linked nodes use the populated work item roles. Direct nodes use an explicit member set.
-            Role-scoped nodes use an explicit member set selected from the configured roles.
+            Role-scoped nodes use members selected from the configured roles. Drafts default to role_linked. Responses
+            always include the mode.
+          default: role_linked
         defaultScheduleMode:
           $ref: '#/components/schemas/NodeScheduleMode'
-          description: Optional default for new instances using this node definition. Omission keeps node-total planning.
+          description: Planning mode for new instances. Drafts default to node_total. Responses always include the mode.
+          default: node_total
         assigneeDefaults:
           $ref: '#/components/schemas/NodeAssigneeDefaults'
           description: Default assignee rules for direct or role-scoped nodes. Direct sources use project keys and role-scoped
@@ -24829,9 +24961,7 @@ components:
           roleIds:
             maxItems: 0
           assigneeMode:
-            enum:
-            - ''
-            - role_linked
+            const: role_linked
           defaultScheduleMode:
             const: node_total
           restricted:
@@ -24977,9 +25107,7 @@ components:
         then:
           properties:
             assigneeMode:
-              enum:
-              - ''
-              - role_linked
+              const: role_linked
       - if:
           required:
           - assigneeDefaults
@@ -26699,13 +26827,13 @@ components:
           description: Records of this type can have an optional owner work item.
         disabled:
           type: boolean
-          description: Creation is disabled in this project revision when true. On direct project publication, omission
-            preserves an existing type's value and defaults a new type to enabled. The type and existing records remain
-            readable under regular access rules.
+          description: Creation is disabled in this project revision when true. On direct project publication, an omitted
+            flag leaves an existing type unchanged and enables a new type. The type and existing records remain readable
+            under regular access rules.
         workTimeTracking:
           $ref: '#/components/schemas/WorkTimeTrackingMode'
-          description: On direct project publication, omission preserves the existing policy. Changes to managed types
-            are published from their definitions.
+          description: Direct project publication leaves the policy unchanged if omitted. Changes to managed types are
+            published from their definitions.
         overallSchedule:
           $ref: '#/components/schemas/WorkItemOverallSchedule'
           description: Materialized binding from the published definition for non-task types. Task types use the built-in
@@ -27439,7 +27567,7 @@ components:
           - node_team_workload
           - work_item_personal_workload
           - work_item_team_workload
-          description: 'The kind of object to aggregate. Work item metrics use readable panorama mappings.
+          description: 'The object to aggregate defaults to work_item. Work item metrics use readable panorama mappings.
 
             Node metrics use readable current nodes from the parent''s pinned workflow, with available estimates from
             published plans. Subtask metrics use readable active direct tasks of the selected parents.
@@ -27504,8 +27632,8 @@ components:
             project uses the union from selected teams linked to its own space. Active project membership, existing record
             and workload permissions remain required. Planning teams do not grant access to project data.
 
-            Omission preserves unfiltered workload. An unavailable team returns HTTP 404 planning_team_unavailable. A
-            change to the visible effective team scope can invalidate an existing drilldown cursor.
+            Without teamIds, no team filter applies. An unavailable team returns HTTP 404 planning_team_unavailable.
+            A change to the visible effective team scope can invalidate an existing drilldown cursor.
 
             '
           minItems: 1
@@ -27524,14 +27652,12 @@ components:
           $ref: '#/components/schemas/PanoramaQueryFilter'
           description: Filters the selected objects, using built-in column identifiers for node, subtask, contributor
             and scheduling metrics.
-        dimension:
-          $ref: '#/components/schemas/PanoramaMetricDimension'
-          description: Single-dimension form returning each bucket's key.
         dimensions:
           type: array
           items:
             $ref: '#/components/schemas/PanoramaMetricDimension'
-          description: Ordered distinct dimensions. Each bucket returns its keys in this same order.
+          description: Supply one to four distinct dimensions in grouping order. Omit dimensions for an ungrouped total.
+            Each bucket returns keys in the same order.
           minItems: 1
           maxItems: 4
           uniqueItems: true
@@ -27544,10 +27670,6 @@ components:
           maxItems: 8
           uniqueItems: true
       additionalProperties: false
-      not:
-        required:
-        - dimension
-        - dimensions
       if:
         required:
         - includeDirectSubtasks
@@ -27677,8 +27799,8 @@ components:
             - week
             - month
             - quarter
-            description: Groups dates by period. The key of a bucket is its first day, and weeks start on Monday. Only
-              for dates.
+            description: Groups dates by period. The corresponding entry in keys is the first day of the period. Weeks
+              start on Monday. Only for dates.
         additionalProperties: false
       - type: object
         required:
@@ -27703,8 +27825,8 @@ components:
             - week
             - month
             - quarter
-            description: Groups dates by period. The key of a bucket is its first day, and weeks start on Monday. The
-              default is day.
+            description: Groups dates by period. The corresponding entry in keys is the first day of the period. Weeks
+              start on Monday. The default is day.
         additionalProperties: false
       description: Optional grouping by source project, by one readable column of the selected object kind, or by a built-in
         date of work items. Periods without items have no bucket.
@@ -27841,9 +27963,9 @@ components:
               teamIds: false
               dateRange: false
               actualDateRange: false
-          description: 'Work item metrics over the related work items selected by the source. Column IDs refer to field
-            IDs of the source type. For hierarchy or node subtasks, specify the source type when using custom fields.
-            A relation selects its opposite endpoint type.
+          description: 'Work item metrics over the related work items selected by the source. Saved queries always include
+            object set to work_item. Column IDs refer to field IDs of the source type. For hierarchy or node subtasks,
+            specify the source type when using custom fields. A relation selects its opposite endpoint type.
 
             Publication binds select filter values to option IDs within the project. Republishing the same chart key
             and source type preserves each unchanged operand across label changes and other query edits. New operands
@@ -29611,6 +29733,8 @@ components:
           $ref: '#/components/schemas/ProjectNodeFlow'
           description: Pinned definition, or the draft definition in simulation. Authored defaults remain here after
             instance edits. Read the plan for the instance's effective dependencies.
+          allOf:
+          - $ref: '#/components/schemas/StoredProjectNodeFlow'
         forms:
           type: object
           additionalProperties:
@@ -29872,10 +29996,8 @@ components:
     RecordCommentId:
       type: string
       format: uuid
-      pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
-      not:
-        const: 00000000-0000-0000-0000-000000000000
-      description: Nonzero UUID in canonical lowercase form.
+      pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
+      description: Canonical lowercase UUIDv7 of a work item comment.
     WorkTimeTrackingMode:
       type: string
       enum:
@@ -30998,7 +31120,7 @@ components:
           maxItems: 1000
         reportingLines:
           $ref: '#/components/schemas/OrganizationReportingLines'
-          description: Omission preserves the current reporting graph. An empty array clears it.
+          description: If omitted, the current reporting graph stays unchanged. An empty array clears it.
       additionalProperties: false
     OrganizationDirectory:
       type: object
@@ -31204,6 +31326,7 @@ components:
       required:
       - id
       - name
+      - slug
       - createdAt
       - updatedAt
       properties:
@@ -31214,19 +31337,15 @@ components:
           type: string
         slug:
           type: string
-          description: Optional human-readable identifier. Omitted when not assigned.
-          pattern: ^[a-z][a-z0-9-]{0,62}$
+          description: Tenant subdomain label.
+          pattern: ^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$
         createdAt:
-          type:
-          - string
-          - 'null'
-          description: Tenant creation time or null when historically unknown.
+          type: string
+          description: Tenant creation time.
           format: date-time
         updatedAt:
-          type:
-          - string
-          - 'null'
-          description: Last profile change or null when historically unknown.
+          type: string
+          description: Time of the last tenant profile change.
           format: date-time
     TenantMember:
       type: object
@@ -31278,23 +31397,16 @@ components:
           - admin
           - owner
         createdAt:
-          type:
-          - string
-          - 'null'
-          description: Membership creation time. Legacy memberships whose original creation time is unavailable return
-            null.
+          type: string
+          description: Membership creation time.
           format: date-time
         updatedAt:
-          type:
-          - string
-          - 'null'
-          description: Time of provisioning or the latest membership profile or state change, when known.
+          type: string
+          description: Time of provisioning or the latest membership profile or state change.
           format: date-time
         joinedAt:
-          type:
-          - string
-          - 'null'
-          description: Admission time when known.
+          type: string
+          description: Time the member joined the tenant.
           format: date-time
         disabledAt:
           type:
@@ -31516,6 +31628,7 @@ components:
       - installationId
       - projectId
       - role
+      - automationAssign
       properties:
         installationId:
           $ref: '#/components/schemas/Id'
@@ -32018,18 +32131,26 @@ components:
               type: object
               required:
               - importId
+              - mode
               - typeId
               - status
               - totalRows
               - createdRows
+              - updatedRows
+              - unchangedRows
               - failedRows
               - skippedRows
               additionalProperties: false
-              description: Summary signal emitted when a queued bulk record import terminates. Requires project-wide
-                visibility of the imported work item type.
+              description: Webhooks and subscription feeds include all row counts, even when zero, for both create and
+                update imports. Delivery requires project-wide visibility of the imported work item type.
               properties:
                 importId:
                   $ref: '#/components/schemas/WorkItemId'
+                mode:
+                  type: string
+                  enum:
+                  - create
+                  - update
                 typeId:
                   $ref: '#/components/schemas/Id'
                 status:
@@ -32045,26 +32166,29 @@ components:
                 createdRows:
                   type: integer
                   minimum: 0
-                mode:
-                  type: string
-                  enum:
-                  - create
-                  - update
-                  description: Missing means create.
                 updatedRows:
                   type: integer
                   minimum: 0
-                  description: Present for mode update.
                 unchangedRows:
                   type: integer
                   minimum: 0
-                  description: Present for mode update.
                 failedRows:
                   type: integer
                   minimum: 0
                 skippedRows:
                   type: integer
                   minimum: 0
+              examples:
+              - importId: 019b76b1-5d7d-703e-8113-4eba4b56b34e
+                mode: create
+                typeId: delivery
+                status: succeeded
+                totalRows: 100
+                createdRows: 100
+                updatedRows: 0
+                unchangedRows: 0
+                failedRows: 0
+                skippedRows: 0
     BusinessLineChangedEventData:
       type: object
       required:
@@ -32907,6 +33031,15 @@ components:
             description: Explicitly replace query criteria or change a shared view audience. A shared view requires a
               direct project administrator.
       unevaluatedProperties: false
+      if:
+        required:
+        - mode
+        properties:
+          mode:
+            const: board
+      then:
+        required:
+        - board
     SavedViewWritableFields:
       type: object
       required:
@@ -32927,15 +33060,17 @@ components:
           enum:
           - view_readers
           - project_administrators
-          description: Shared views default to view_readers on create. On update, omission preserves the current audience.
-            A direct project administrator can change it with replaceCriteria. The view_readers audience requires readable
-            criteria and dependencies.
+          description: Shared views default to view_readers on create. Updates retain the current audience unless you
+            supply a new one. A direct project administrator can change it with replaceCriteria. The view_readers audience
+            requires readable criteria and dependencies.
         scope:
           type: string
           enum:
           - condition
           - fixed
-          description: Defaults to condition on create. On update, omission preserves the stored scope.
+          description: Defaults to condition on create and update. For a fixed view, send fixed and the original typeId
+            on every update.
+          default: condition
         typeId:
           $ref: '#/components/schemas/Id'
         mode:
@@ -32997,10 +33132,10 @@ components:
           maxItems: 10
         board:
           $ref: '#/components/schemas/ProjectBoardViewSettings'
-          description: Omission on update preserves the saved settings, even with replaceCriteria. Supply the complete
-            object to replace them or {} to clear them. Changing a shared board requires a direct project administrator.
-            Set replaceCriteria to true for an administrator-only audience or when editing your own private board as
-            a non-administrator.
+          description: Required when editing a view with mode board. An empty object means no board settings. A direct
+            project administrator can replace the entire board. Set replaceCriteria to true for an administrator-only
+            audience or to replace your own private board as a non-administrator. Other edits must echo the complete
+            visible board, or send an empty object when none is visible. Hidden settings remain unchanged on those edits.
         groupBy:
           $ref: '#/components/schemas/ViewGroupBy'
           description: What the client groups by when the view opens, for list and board views. Pass it to groupRecords.
@@ -33236,6 +33371,7 @@ components:
       - canQuery
       - canDelete
       - canManageAccess
+      - scope
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -33260,7 +33396,7 @@ components:
           enum:
           - condition
           - fixed
-          description: The fixed value identifies a fixed view. Omitted scope means condition.
+          description: The saved scope is condition or fixed.
         typeId:
           $ref: '#/components/schemas/Id'
         mode:
@@ -33419,6 +33555,7 @@ components:
       required:
       - mode
       - grants
+      - groupGrants
       - revision
       properties:
         mode:
@@ -33427,15 +33564,13 @@ components:
           $ref: '#/components/schemas/ViewAccessGrants'
         groupGrants:
           $ref: '#/components/schemas/ViewAccessGroupGrants'
-          description: Omission preserves the current permission group grants. An empty array clears them.
+          description: Complete list of permission group grants. Send an empty array to clear all group grants.
         revision:
           $ref: '#/components/schemas/Revision'
       additionalProperties: false
     ViewAccessResponse:
       allOf:
       - $ref: '#/components/schemas/ViewAccessInput'
-      - required:
-        - groupGrants
     FixedViewMembershipInput:
       type: object
       required:
@@ -33633,7 +33768,8 @@ components:
           - shared
         scope:
           $ref: '#/components/schemas/PanoramaViewScope'
-          description: Omission means condition scope.
+          description: Defaults to condition. Send fixed to select work items explicitly.
+          default: condition
         access:
           $ref: '#/components/schemas/PanoramaViewAccessSettings'
           description: Create-only access settings for a shared panorama view. Omission uses space access with empty
@@ -33781,6 +33917,7 @@ components:
       - canEdit
       - canDelete
       - canManageAccess
+      - scope
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -33795,7 +33932,7 @@ components:
           - shared
         scope:
           $ref: '#/components/schemas/PanoramaViewScope'
-          description: Fixed scope is explicit. Omitted scope means condition.
+          description: The saved scope is condition or fixed.
         accessMode:
           $ref: '#/components/schemas/PanoramaViewAccessMode'
         sort:
@@ -33920,6 +34057,7 @@ components:
       required:
       - mode
       - grants
+      - groupGrants
       - revision
       properties:
         mode:
@@ -33928,7 +34066,7 @@ components:
           $ref: '#/components/schemas/ViewAccessGrants'
         groupGrants:
           $ref: '#/components/schemas/ViewAccessGroupGrants'
-          description: Omission preserves the current permission group grants. An empty array clears them.
+          description: Complete list of permission group grants. Send an empty array to clear all group grants.
         revision:
           type: string
           pattern: ^[0-9a-f]{64}$
@@ -33936,8 +34074,6 @@ components:
     PanoramaViewAccessResponse:
       allOf:
       - $ref: '#/components/schemas/PanoramaViewAccessInput'
-      - required:
-        - groupGrants
     PanoramaReadRevision:
       type: string
       pattern: ^[0-9a-f]{64}$
@@ -34808,7 +34944,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PanoramaMetricBucket'
-          description: A query without a dimension returns one bucket with a null key.
+          description: An ungrouped query returns one total bucket with an empty keys array.
           maxItems: 200
         pivot:
           $ref: '#/components/schemas/MetricChartPivotResult'
@@ -34835,7 +34971,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PanoramaMetricBucket'
-          description: A query without a dimension returns one bucket with a null key.
+          description: An ungrouped query returns one total bucket with an empty keys array.
           maxItems: 200
         pivot:
           $ref: '#/components/schemas/MetricChartPivotResult'
@@ -34846,17 +34982,10 @@ components:
     PanoramaMetricBucket:
       type: object
       required:
-      - key
+      - keys
       - rowCount
       - values
       properties:
-        key:
-          type:
-          - string
-          - 'null'
-          description: Project ID or mapped column group key for the single-dimension form. A grand total or an empty
-            mapped value has a null key. Null is also returned with the dimensions array form.
-          maxLength: 4096
         keys:
           type: array
           items:
@@ -34864,9 +34993,8 @@ components:
             - string
             - 'null'
             maxLength: 4096
-          description: Returned only for the dimensions array form. Values match the dimension order, with null for an
-            empty mapped value.
-          minItems: 1
+          description: One entry per query dimension, in order. A missing grouping value has a null entry. An ungrouped
+            total has an empty array.
           maxItems: 4
         rowCount:
           type: integer
@@ -34888,11 +35016,11 @@ components:
           propertyNames:
             $ref: '#/components/schemas/Id'
       additionalProperties: false
-      dependentSchemas:
-        keys:
-          properties:
-            key:
-              type: 'null'
+      examples:
+      - keys: []
+        rowCount: 12
+        values:
+          items: '12'
     PanoramaMetricDrilldownInput:
       type: object
       required:
@@ -34910,9 +35038,8 @@ components:
             - 'null'
             minLength: 1
             maxLength: 4096
-          description: Full ordered bucket keys from the aggregate. Wrap a single key in an array, including a null key
-            for an empty mapped value. Supply an empty array for an ungrouped grand total. Text keys are nonempty and
-            at most 4096 bytes each.
+          description: Copy the keys array from the selected aggregate bucket, including null entries for missing values.
+            Use an empty array for an ungrouped total. Text keys are nonempty and at most 4096 bytes each.
           maxItems: 4
         measureId:
           $ref: '#/components/schemas/Id'
@@ -34947,9 +35074,8 @@ components:
             - 'null'
             minLength: 1
             maxLength: 4096
-          description: Full ordered bucket keys from the aggregate. Wrap a single key in an array, including a null key
-            for an empty mapped value. Supply an empty array for an ungrouped grand total. Text keys are nonempty and
-            at most 4096 bytes each.
+          description: Copy the keys array from the selected aggregate bucket, including null entries for missing values.
+            Use an empty array for an ungrouped total. Text keys are nonempty and at most 4096 bytes each.
           maxItems: 4
         measureId:
           $ref: '#/components/schemas/Id'
@@ -35338,6 +35464,7 @@ components:
       required:
       - mode
       - grants
+      - groupGrants
       - revision
       properties:
         mode:
@@ -35350,6 +35477,7 @@ components:
           $ref: '#/components/schemas/ViewAccessGrants'
         groupGrants:
           $ref: '#/components/schemas/ViewAccessGroupGrants'
+          description: Complete list of permission group grants. Send an empty array to clear all group grants.
         revision:
           $ref: '#/components/schemas/Revision'
       additionalProperties: false
@@ -35536,6 +35664,9 @@ components:
           $ref: '#/components/schemas/MetricBoardChartSource'
         query:
           $ref: '#/components/schemas/PanoramaMetricQueryInput'
+          description: When visible, the saved query includes its resolved object.
+          required:
+          - object
         display:
           $ref: '#/components/schemas/MetricChartDisplay'
         layout:
@@ -35868,8 +35999,10 @@ components:
           $ref: '#/components/schemas/MetricChartUpdateMode'
         query:
           $ref: '#/components/schemas/PanoramaMetricQueryInput'
-          description: The saved query is included only for callers who can edit the owner view and currently access
-            the configured criteria and metrics.
+          description: The saved query includes its resolved object. Only callers who can edit the owner view and access
+            the configured criteria and metrics can see it.
+          required:
+          - object
         display:
           $ref: '#/components/schemas/MetricChartDisplay'
           description: Included when the chart is available, including for readers without editing access.
@@ -36523,8 +36656,7 @@ components:
       type: integer
       minimum: 1
       maximum: 1440
-      description: Standard minutes per working day. The fallback for an unconfigured tenant or older revision is 480
-        minutes.
+      description: Standard minutes per working day. An unconfigured tenant uses 480 minutes.
     DailyWorkTimeLimitMinutes:
       type: integer
       minimum: 1
@@ -36622,6 +36754,7 @@ components:
       type: object
       required:
       - revision
+      - standardDailyMinutes
       - workingWeekdays
       properties:
         revision:
@@ -36769,8 +36902,6 @@ components:
           description: Whether the current member is a tenant administrator.
           readOnly: true
       unevaluatedProperties: false
-      required:
-      - standardDailyMinutes
     TenantWorkCalendarInput:
       $ref: '#/components/schemas/TenantWorkCalendarSettings'
       properties:
@@ -38295,7 +38426,8 @@ components:
           default: false
         scheduleLinked:
           type: boolean
-          description: Controls date linkage. Omission preserves the existing setting or leaves a new dependency unlinked.
+          description: Controls date linkage. If omitted, an existing setting stays unchanged and a new dependency starts
+            unlinked.
       additionalProperties: false
       if:
         required:
@@ -38840,8 +38972,8 @@ components:
           - finish_to_finish
         scheduleLinked:
           type: boolean
-          description: Whether the edge participates in plan date calculations. Plan reads return this value. On update,
-            omission preserves the existing value or enables date linkage on a new edge.
+          description: Whether the edge participates in plan date calculations. Plan reads return this value. If omitted
+            on update, an existing setting stays unchanged and a new edge starts with date linkage enabled.
       additionalProperties: false
     PlanTaskDependency:
       type: object
@@ -38859,8 +38991,8 @@ components:
           description: Requires the predecessor to finish before the dependent task starts or finishes, respectively.
         scheduleLinked:
           type: boolean
-          description: Whether the edge participates in plan date calculations. Plan reads return this value. On update,
-            omission preserves the existing value or enables date linkage on a new edge.
+          description: Whether the edge participates in plan date calculations. Plan reads return this value. If omitted
+            on update, an existing setting stays unchanged and a new edge starts with date linkage enabled.
       additionalProperties: false
     RecordPlan:
       type: object
@@ -41273,7 +41405,7 @@ components:
         revision:
           type: integer
           format: int64
-          minimum: 0
+          minimum: 1
         approverMemberIds:
           $ref: '#/components/schemas/SpaceAccessApproverMemberIds'
       additionalProperties: false
@@ -41286,7 +41418,7 @@ components:
         expectedRevision:
           type: integer
           format: int64
-          minimum: 0
+          minimum: 1
         approverMemberIds:
           $ref: '#/components/schemas/SpaceAccessApproverMemberIds'
       additionalProperties: false
@@ -41753,7 +41885,8 @@ components:
           maxLength: 120
         accessRequestsEnabled:
           type: boolean
-          description: Omit to keep the current access request setting.
+          description: Whether eligible home-space members can submit new project access requests. Omit it to leave the
+            setting unchanged. Disabling requests leaves pending requests open.
       additionalProperties: false
     BusinessLineDirectory:
       type: object
@@ -41940,7 +42073,7 @@ components:
         name:
           type: string
           description: The name when the event happened. For space_member and space_access_request the name of the member
-            or applicant. Missing for older events and for settings that have no name.
+            or applicant. Omitted for settings without a name.
       additionalProperties: false
     SpaceAuditEntry:
       type: object
@@ -41985,7 +42118,7 @@ components:
         properties:
           details:
             type: object
-            description: Approved metadata varies by event. Older or unknown events may return an empty object. Settings
+            description: Approved metadata varies by event. Events without approved details return an empty object. Settings
               changes list changedFields. The before and after snapshots can include revision and settings (spaceId,
               name, iconKey, baseTimeZone, showLateNodes), user group fields (id, spaceId, name, active, memberIds, departmentIds),
               department grants (adminDepartmentIds, memberDepartmentIds) or access policy (approverMemberIds). Grants
@@ -42089,23 +42222,21 @@ components:
             trigger and identifies a nonterminal status in a status-only workflow.
         nodeId:
           $ref: '#/components/schemas/Id'
-          description: Optional node selector for work_item.node_activated or work_item.node_completed. For a node-date
-            or node-dwell trigger, selects one node in workflowId. Omit both nodeId and nodeIds to consider all eligible
-            nodes in that workflow.
+          description: Select one node for work_item.node_activated or work_item.node_completed only. When notifying
+            trigger_node_assignees, node completion requires nodeId and node activation may omit it.
         nodeIds:
           type: array
           items:
             $ref: '#/components/schemas/Id'
-          description: Select specific nodes in workflowId for a node-date or node-dwell trigger. Mutually exclusive
-            with nodeId. Each selected node must belong to that workflow.
+          description: For node date and node dwell triggers only, select 1 to 50 distinct nodes in workflowId. Omit
+            to consider all eligible nodes in that workflow. Required when notifying trigger_node_assignees.
           minItems: 1
           maxItems: 50
           uniqueItems: true
         workflowId:
           $ref: '#/components/schemas/Id'
-          description: Optional workflow selector for work_item.node_activated, work_item.node_completed or a status
-            dwell trigger. Required for node-date and node-dwell triggers and identifies a node workflow bound to the
-            trigger work item type.
+          description: Required for node date and node dwell triggers and for trigger_node_assignees. Optional for other
+            node activation or completion events and for status dwell. Select a workflow bound to the work item type.
         includeImported:
           type: boolean
           description: Optional flag for work_item.created triggers. Defaults to false so bulk-imported work items do
@@ -42179,10 +42310,42 @@ components:
             eventType:
               const: work_item.updated
       allOf:
-      - not:
+      - if:
           required:
           - nodeId
-          - nodeIds
+        then:
+          properties:
+            eventType:
+              enum:
+              - work_item.node_activated
+              - work_item.node_completed
+      - if:
+          required:
+          - workflowId
+        then:
+          properties:
+            eventType:
+              enum:
+              - work_item.node_activated
+              - work_item.node_completed
+              - work_item.date_reached
+              - work_item.dwell_elapsed
+      - if:
+          required:
+          - statusId
+        then:
+          properties:
+            eventType:
+              enum:
+              - work_item.status_changed
+              - work_item.dwell_elapsed
+      - if:
+          required:
+          - includeImported
+        then:
+          properties:
+            eventType:
+              const: work_item.created
       - if:
           required:
           - nodeIds
@@ -42380,7 +42543,8 @@ components:
             - not_in
           workflowId:
             $ref: '#/components/schemas/Id'
-            description: Required for a work item type with authored workflow bindings. Omit for a legacy workflow.
+            description: Required when the type has a bound workflow. Select the workflow containing the statuses. Omit
+              workflowId when the type uses the unnamed default workflow.
           statusIds:
             $ref: '#/components/schemas/AutomationCollectionFilterIds'
         additionalProperties: false
@@ -42551,8 +42715,8 @@ components:
           maximum: 365
         stopWhen:
           $ref: '#/components/schemas/AutomationConditions'
-          description: Stop the recurrence when all supplied conditions match. Only public scalar work item fields are
-            eligible.
+          description: Stop the recurrence when all supplied conditions match. Use publicly readable fields or supported
+            built-in properties. Requests may omit operator for eq.
           minItems: 1
       additionalProperties: false
     AutomationDwell:
@@ -42585,12 +42749,6 @@ components:
         properties:
           fieldId:
             $ref: '#/components/schemas/Id'
-          equals:
-            type:
-            - boolean
-            - number
-            - string
-            description: The value for eq. Responses always use it for eq.
           operator:
             type: string
             enum:
@@ -42603,9 +42761,10 @@ components:
             - none_of
             - is_empty
             - is_set
-            description: Named as in RecordQueryFilter. gt and lt compare numbers, percentages and calendar dates. contains
-              searches a text without regard to case. any_of and none_of take a list of IDs or, for tags, up to 20 tag
-              labels. Missing values match neither eq nor ne, and they match none_of.
+            description: Defaults to eq in requests. Stored rules and templates always return the operator, including
+              in stopWhen. gt and lt compare numbers, percentages and calendar dates. contains ignores case. any_of and
+              none_of take a list of IDs or up to 20 tag labels. Missing values match neither eq nor ne, and they match
+              none_of.
             default: eq
           property:
             type: string
@@ -42629,17 +42788,14 @@ components:
                 maxLength: 128
               minItems: 1
               maxItems: 50
-            description: The value for the other operators. Accepted for eq as well.
+            description: Omit for is_empty and is_set. Supply a string array for any_of or none_of and a scalar for other
+              operators.
         additionalProperties: false
         oneOf:
         - required:
           - fieldId
         - required:
           - property
-        not:
-          required:
-          - equals
-          - value
         if:
           required:
           - operator
@@ -42650,14 +42806,29 @@ components:
               - is_set
         then:
           properties:
-            equals: false
             value: false
         else:
-          anyOf:
-          - required:
-            - equals
-          - required:
-            - value
+          required:
+          - value
+          if:
+            required:
+            - operator
+            properties:
+              operator:
+                enum:
+                - any_of
+                - none_of
+          then:
+            properties:
+              value:
+                type: array
+          else:
+            properties:
+              value:
+                type:
+                - string
+                - number
+                - boolean
       maxItems: 20
       description: Compared with the work item values at execution time. All conditions must match unless conditionMatch
         is any.
@@ -42685,8 +42856,8 @@ components:
           maxLength: 200
         workflowId:
           $ref: '#/components/schemas/Id'
-          description: Named status workflow for transition_status. Omit for types using the project or built-in default
-            status workflow without a named binding.
+          description: For transition_status, select the workflow containing both statuses. Required when the type has
+            a bound workflow. Omit it when the type uses the unnamed default workflow.
         fromStatusId:
           $ref: '#/components/schemas/Id'
           description: Current status required for transition_status. A different active status or pinned workflow skips
@@ -43078,6 +43249,7 @@ components:
       - id
       - name
       - trigger
+      - actions
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -43093,18 +43265,10 @@ components:
                 const: automation.recurring_scheduled
         conditions:
           $ref: '#/components/schemas/AutomationConditions'
-        action:
-          $ref: '#/components/schemas/AutomationAction'
-          description: The only step of a rule with one step. New clients use actions.
-          properties:
-            kind:
-              not:
-                enum:
-                - send_channel_message
-                - send_metric_digest
         conditionMatch:
           $ref: '#/components/schemas/AutomationConditionMatch'
-          description: all when omitted. Does not apply to collection filters or stopWhen.
+          description: Defaults to all in requests. Does not apply to collection filters or stopWhen.
+          default: all
         actions:
           type: array
           items:
@@ -43115,19 +43279,14 @@ components:
                   enum:
                   - send_channel_message
                   - send_metric_digest
-          description: 'Run in this order. The steps of a run are saved together: when one fails, none has an effect.
-            A step without work to do, such as a notification without recipients, is skipped alone. At most one send_notification
-            and one send_channel_message.'
+          description: Run in this order. If any step fails, the entire run rolls back. A step without work to do, such
+            as a notification without recipients, is skipped alone. Templates allow at most one send_notification and
+            exclude send_channel_message and send_metric_digest.
           minItems: 1
           maxItems: 10
       allOf:
       - $ref: '#/components/schemas/AutomationCollectionConditionsRequired'
       - $ref: '#/components/schemas/AutomationNotificationTriggerAllowed'
-      oneOf:
-      - required:
-        - action
-      - required:
-        - actions
     AutomationTemplate:
       allOf:
       - $ref: '#/components/schemas/AutomationTemplateFields'
@@ -43142,6 +43301,7 @@ components:
       - installationId
       - enabled
       - trigger
+      - actions
       properties:
         expectedRevision:
           type: integer
@@ -43162,19 +43322,17 @@ components:
           $ref: '#/components/schemas/AutomationTrigger'
         conditions:
           $ref: '#/components/schemas/AutomationConditions'
-        action:
-          $ref: '#/components/schemas/AutomationAction'
-          description: The only step of a rule with one step. New clients use actions.
         conditionMatch:
           $ref: '#/components/schemas/AutomationConditionMatch'
-          description: all when omitted. Does not apply to collection filters or stopWhen.
+          description: Defaults to all in requests. Does not apply to collection filters or stopWhen.
+          default: all
         actions:
           type: array
           items:
             $ref: '#/components/schemas/AutomationAction'
-          description: 'Run in this order. The steps of a run are saved together: when one fails, none has an effect.
-            A step without work to do, such as a notification without recipients, is skipped alone. At most one send_notification
-            and one send_channel_message.'
+          description: Run 1 to 10 steps in order. A failed step rolls back the run. A skipped step leaves the other
+            steps unaffected. Use at most one send_notification and one send_channel_message. A recurring schedule requires
+            a single send_metric_digest step.
           minItems: 1
           maxItems: 10
       additionalProperties: false
@@ -43182,11 +43340,6 @@ components:
       - $ref: '#/components/schemas/AutomationCollectionConditionsRequired'
       - $ref: '#/components/schemas/AutomationNotificationTriggerAllowed'
       - $ref: '#/components/schemas/AutomationMetricDigestRuleShape'
-      oneOf:
-      - required:
-        - action
-      - required:
-        - actions
     AutomationRule:
       type: object
       required:
@@ -43218,9 +43371,6 @@ components:
           $ref: '#/components/schemas/AutomationTrigger'
         conditions:
           $ref: '#/components/schemas/AutomationConditions'
-        action:
-          $ref: '#/components/schemas/AutomationAction'
-          description: Present when the rule has one step.
         updatedAt:
           type: string
           format: date-time
@@ -43230,15 +43380,17 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AutomationAction'
-          description: 'Run in this order. The steps of a run are saved together: when one fails, none has an effect.
-            A step without work to do, such as a notification without recipients, is skipped alone. At most one send_notification
-            and one send_channel_message.'
+          description: Run 1 to 10 steps in order. A failed step rolls back the run. A skipped step leaves the other
+            steps unaffected. Use at most one send_notification and one send_channel_message. A recurring schedule requires
+            a single send_metric_digest step.
           minItems: 1
           maxItems: 10
+      additionalProperties: false
       allOf:
       - $ref: '#/components/schemas/AutomationCollectionConditionsRequired'
       - $ref: '#/components/schemas/AutomationNotificationTriggerAllowed'
       - $ref: '#/components/schemas/AutomationMetricDigestRuleShape'
+      - $ref: '#/components/schemas/AutomationStoredConditions'
     AutomationPreviewInput:
       type: object
       properties:
@@ -43604,8 +43756,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AutomationRunStep'
-          description: One entry for each step of the rule, in order. A failed run names the failing step, and no step
-            has an effect. Absent for runs from before this property.
+          description: Ordered step results. A failed step rolls back the entire run. Runs that stop before executing
+            actions may omit the results.
       oneOf:
       - required:
         - eventId
@@ -44234,7 +44386,7 @@ components:
           $ref: '#/components/schemas/Id'
         capturePreviewHash:
           $ref: '#/components/schemas/TemplateCapturePreviewHash'
-          description: Confirmation hash from a preview of the source project for this member.
+          description: Required with projectId. Use the previewHash returned to this member by previewProjectTemplateCapture.
         spaceId:
           $ref: '#/components/schemas/Id'
           description: Home space for a blank or derived draft. A project capture uses the project's space.
@@ -44261,6 +44413,8 @@ components:
         - sourceTemplateRevision
         sourceTemplateRevision:
         - sourceTemplateId
+        projectId:
+        - capturePreviewHash
         capturePreviewHash:
         - projectId
       oneOf:
@@ -44358,6 +44512,7 @@ components:
     ProjectTemplateDefinition:
       allOf:
       - $ref: '#/components/schemas/BusinessDefinitionConfiguration'
+      - $ref: '#/components/schemas/StoredDefinitionDefaults'
       - type: object
         required:
         - revision
@@ -44383,6 +44538,8 @@ components:
             type: array
             items:
               $ref: '#/components/schemas/ProjectTemplateSharedView'
+              required:
+              - scope
     TemplateCapturePreviewHash:
       type: string
       pattern: ^[0-9a-f]{64}$
@@ -44414,6 +44571,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ProjectTemplateSharedView'
+            required:
+            - scope
       additionalProperties: false
     ProjectTemplatePublicationPreview:
       type: object
@@ -44827,6 +44986,8 @@ components:
             type: array
             items:
               $ref: '#/components/schemas/ProjectTemplateSharedView'
+              required:
+              - scope
     ProjectTemplateImportComponentKind:
       type: string
       enum:
@@ -45217,7 +45378,9 @@ components:
           description: Stored query audience carried into the destination project. Omission defaults to view_readers
             for new views.
         scope:
+          description: Template views always return condition. A draft may omit scope.
           const: condition
+          default: condition
         typeId:
           $ref: '#/components/schemas/Id'
         mode:
@@ -45355,11 +45518,12 @@ components:
           maxLength: 500
         projectId:
           $ref: '#/components/schemas/Id'
-          description: Optionally capture a project in the template's home space. Capturing requires administration of
-            both the source project and the home space.
+          description: To recapture a project in the template's home space, send its ID and capturePreviewHash together.
+            The caller must administer the project and the space.
         capturePreviewHash:
           $ref: '#/components/schemas/TemplateCapturePreviewHash'
-          description: Confirmation hash for the source snapshot, checked before applying edits to the draft.
+          description: Required with projectId. The server checks the requesting member's previewHash before applying
+            draft edits.
         definition:
           $ref: '#/components/schemas/BusinessDefinitionConfiguration'
           description: Complete replacement of the draft definition. During project capture, omission keeps the captured
@@ -45396,6 +45560,8 @@ components:
           maxItems: 50
       additionalProperties: false
       dependentRequired:
+        projectId:
+        - capturePreviewHash
         capturePreviewHash:
         - projectId
     ProjectDefinitionTemplateUpgrade:
@@ -45525,6 +45691,7 @@ components:
         configuration:
           allOf:
           - $ref: '#/components/schemas/BusinessDefinitionConfiguration'
+          - $ref: '#/components/schemas/StoredDefinitionDefaults'
           - required:
             - revision
         templateUpgrade:
@@ -46042,8 +46209,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AutomationTemplate'
-          description: Portable rules adopted into the project configuration. The project automation API manages activation
-            separately.
+            allOf:
+            - $ref: '#/components/schemas/AutomationStoredConditions'
+          description: Stored templates always include conditions, conditionMatch and an operator for each condition.
+            The project automation API manages activation separately.
           maxItems: 80
         recordNumberSeries:
           type: array
@@ -47412,6 +47581,7 @@ components:
       - typeId
       - fieldId
       - relationId
+      - candidateScope
       properties:
         typeId:
           $ref: '#/components/schemas/Id'
@@ -47421,6 +47591,7 @@ components:
           $ref: '#/components/schemas/Id'
         candidateScope:
           $ref: '#/components/schemas/CrossSpaceCandidateScope'
+          description: Restricts new links. An empty object means that the binding has no restrictions.
       additionalProperties: false
     CrossSpaceCandidateScope:
       type: object
@@ -52132,9 +52303,9 @@ components:
             the existing mentions and uses the same eligibility rules as creation.
         fileIds:
           $ref: '#/components/schemas/RecordCommentFileIds'
-          description: Omit to keep the files. An array replaces them in order, and an empty array removes them all.
-            Retained files can change position without a new claim. New uploads must meet the same requirements as on
-            creation.
+          description: If omitted, the files stay unchanged. An array replaces them in order, and an empty array removes
+            them all. Retained files can change position without a new claim. New uploads must meet the same requirements
+            as on creation.
       additionalProperties: false
     RecordFollower:
       type: object
@@ -52774,7 +52945,7 @@ components:
           - $ref: '#/components/schemas/Id'
           - const: ''
           description: Assign an effectively active business line from the project's space. An empty string clears the
-            assignment. Omission preserves the existing assignment.
+            assignment. If omitted, the assignment stays unchanged.
         status:
           $ref: '#/components/schemas/RecordStatus'
         roleAssignments:
@@ -52794,7 +52965,7 @@ components:
             $ref: '#/components/schemas/Id'
         schedule:
           $ref: '#/components/schemas/Schedule'
-          description: Replaces the schedule. Omit to keep it. An empty object clears it.
+          description: An omitted schedule stays unchanged. An empty object clears it. Other objects replace it.
         title:
           type: string
           minLength: 1

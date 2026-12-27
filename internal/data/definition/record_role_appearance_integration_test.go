@@ -67,7 +67,7 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "issue", Title: "两种角色都有确认资格", RoleAssignments: map[string][]string{
 			"qa": {reviewer.MemberID}, "engineering": {reviewer.MemberID}, "owner": {editor.MemberID},
 		},
@@ -99,7 +99,7 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	if len(appForm.RoleAppearanceOptions) != 0 {
 		t.Fatalf("application received member-only role options: %+v", appForm.RoleAppearanceOptions)
 	}
-	latest, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "新版限制切换"}, "")
+	latest, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "新版限制切换"}, "")
 	must(t, err)
 	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, latest.ID, workitemtx.UpdateRecordTxInput{
 		Revision: latest.Revision, RoleAppearanceOverrides: map[string]bool{"qa": false},
@@ -148,7 +148,7 @@ func TestRecordRoleAppearanceAndNodeVotesOnPostgres(t *testing.T) {
 	_, err = change(editor, item.ID, removed.Revision, "qa", false)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
 
-	private, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	private, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "private", Title: "撤权事务验收", RoleAssignments: map[string][]string{"qa": {reviewer.MemberID}},
 	}, "")
 	must(t, err)

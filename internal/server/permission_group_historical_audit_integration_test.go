@@ -68,7 +68,7 @@ func TestPermissionGroupHistoricalAuditOnPostgres(t *testing.T) {
 	value := json.RawMessage(`"` + privateValue + `"`)
 	create := func(values map[string]json.RawMessage) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "issue", Title: privateTitle, WorkflowID: "hotfix", Values: values,
 			RoleAssignments: map[string][]string{"qa": {reviewer.MemberID}},
 		}, "")
@@ -309,7 +309,7 @@ func TestPermissionGroupHistoricalNodeAuditOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, owner), project.ID)
 	must(t, err)
-	record, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{
+	record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "旧验证节点", RoleAssignments: map[string][]string{"lead": {owner.MemberID}},
 	}, "")
 	must(t, err)

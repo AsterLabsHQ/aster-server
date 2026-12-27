@@ -21,7 +21,7 @@ type crossSpaceFlowEvent struct {
 const crossSpaceFlowAutomaticTargetSQL = `EXISTS (
 	SELECT 1 FROM jsonb_array_elements(receiver_pin.snapshot#>'{nodeFlow,nodes}') target_node(item)
 	WHERE target_node.item->>'id'=configured.item#>>'{target,nodeId}' AND target_node.item->>'completion'='automatic'
-	AND COALESCE(target_node.item->>'assigneeMode','') IN ('','role_linked')
+	AND target_node.item->>'assigneeMode' = 'role_linked'
 	AND COALESCE(NULLIF(target_node.item->'roleIds','null'::jsonb),'[]'::jsonb)='[]'::jsonb
 	AND COALESCE(target_node.item->>'restricted','false')='false'
 	AND COALESCE(target_node.item->>'formId','')='' AND COALESCE(target_node.item->>'resourceId','')='')`

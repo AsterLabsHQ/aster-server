@@ -120,7 +120,7 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 		TypeID: "issue", Title: "目标业务线的事项", BusinessLineID: "alternate",
 		ExpectedBusinessLineDirectoryRevision: &mapped.Revision, ExpectedWorkflowID: &hotfix,
 	}
-	first, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, input, "business-line-routing")
+	first, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(editor), project.ID, input, "business-line-routing")
 	must(t, err)
 	assertRoute := func(item workitemmodel.Record, workflowID, qa string) {
 		t.Helper()
@@ -136,28 +136,28 @@ func TestBusinessLineRoutingThroughImportedTemplateOnPostgres(t *testing.T) {
 		{},
 	} {
 		command.TypeID, command.Title = "issue", "常规事项"
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, command, "")
+		item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(editor), project.ID, command, "")
 		must(t, err)
 		assertRoute(item, "ordinary", admin.MemberID)
 	}
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "外部 ID", BusinessLineID: "source-incident"}, "")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "外部 ID", BusinessLineID: "source-incident"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_business_line")
 
 	lines[0].RoutingKey = ""
 	lines[2].Active = false
 	latest := writeDirectory(target.ID, mapped.Revision, lines)
-	withoutRouting, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{
+	withoutRouting, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "issue", Title: "已清除路由的有效业务线", BusinessLineID: "team",
 		ExpectedBusinessLineDirectoryRevision: &latest.Revision,
 	}, "")
 	must(t, err)
 	assertRoute(withoutRouting, "ordinary", admin.MemberID)
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, input, "stale-new-record")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(editor), project.ID, input, "stale-new-record")
 	requireDomainError(t, err, http.StatusConflict, "stale_business_line_directory_revision")
 	input.ExpectedBusinessLineDirectoryRevision = &latest.Revision
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, input, "stale-new-record")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(editor), project.ID, input, "stale-new-record")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_business_line")
-	replayed, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, input, "business-line-routing")
+	replayed, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(editor), project.ID, input, "business-line-routing")
 	must(t, err)
 	if replayed.ID != first.ID || replayed.WorkflowID != first.WorkflowID {
 		t.Fatalf("successful idempotent receipt changed after directory revision: %+v", replayed)

@@ -96,19 +96,13 @@ func (s *Service) ReplaceProjectCrossSpaceFieldBindings(ctx context.Context, act
 	}
 	allowed := make(map[crossSpaceFieldBindingKey]ProjectCrossSpaceFieldBindingOption, len(result.Options))
 	for _, option := range result.Options {
-		allowed[fieldBindingKey(option.ProjectCrossSpaceFieldBinding)] = option
+		allowed[crossSpaceFieldBindingKey{option.TypeID, option.FieldID, option.RelationID}] = option
 	}
 	for i := range bindings {
 		binding := &bindings[i]
 		option, ok := allowed[fieldBindingKey(*binding)]
 		if !ok {
 			return crossspacebiz.ProjectCrossSpaceFieldBindings{}, invalid("invalid_cross_space_field_binding", "请选择当前字段可用且已获双边授权的跨空间关系")
-		}
-		if binding.CandidateScope == nil {
-			// Pre-scope clients can save an unchanged binding without widening it.
-			binding.CandidateScope = previous[fieldBindingKey(*binding)]
-		} else if binding.CandidateScope.Empty() {
-			binding.CandidateScope = nil
 		}
 		if path := changedCrossSpaceSharedPath(binding.CandidateScope, previous[fieldBindingKey(*binding)]); path != nil &&
 			!slices.ContainsFunc(option.SharedPathOptions, func(option CrossSpaceCandidateSharedPathOption) bool {
@@ -161,10 +155,8 @@ func loadCrossSpaceFieldBindings(ctx context.Context, tx *sql.Tx, tenantID, proj
 		if err := row.Scan(&binding.TypeID, &binding.FieldID, &binding.RelationID, &scope); err != nil {
 			return binding, err
 		}
-		if len(scope) != 0 {
-			if err := json.Unmarshal(scope, &binding.CandidateScope); err != nil {
-				return binding, err
-			}
+		if err := json.Unmarshal(scope, &binding.CandidateScope); err != nil {
+			return binding, err
 		}
 		return binding, nil
 	})
@@ -287,7 +279,7 @@ func normalizeCrossSpaceFieldBindings(input []ProjectCrossSpaceFieldBinding) ([]
 }
 
 func changedCrossSpaceSharedPath(scope, previous *CrossSpaceCandidateScope) *CrossSpaceCandidateSharedPath {
-	if scope == nil || scope.SharedPath == nil || (previous != nil && previous.SharedPath != nil && *previous.SharedPath == *scope.SharedPath) {
+	if scope.SharedPath == nil || (previous != nil && previous.SharedPath != nil && *previous.SharedPath == *scope.SharedPath) {
 		return nil
 	}
 	return scope.SharedPath

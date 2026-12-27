@@ -213,6 +213,7 @@ func seedDatabase(ctx context.Context, db *sql.DB, opts SeedOptions) (SeedReport
 		for table, want := range map[string]int{
 			"projects":               local.Projects,
 			"spaces":                 local.Spaces,
+			"space_access_policies":  local.Spaces,
 			"tenant_members":         local.Members,
 			"automation_rules":       local.AutomationProjects * 2,
 			"records":                local.TotalRecords,
@@ -387,17 +388,22 @@ func seedTenant(ctx context.Context, db *sql.DB, m *Manifest, scale Scale, proto
 
 		// 4. Spaces & space_members
 		spacesCopy := newCopyTable("spaces", "tenant_id", "id", "name", "icon_key", "base_time_zone", "show_late_nodes", "settings_revision", "created_at", "updated_at", "lifecycle_revision")
+		policiesCopy := newCopyTable("space_access_policies", "tenant_id", "space_id", "revision")
 		spaceMembersCopy := newCopyTable("space_members", "tenant_id", "space_id", "member_id", "role")
 		for s := 0; s < scale.Spaces; s++ {
 			sid := fmt.Sprintf("space-%04d", s)
 			spaceIDs[s] = sid
 			ts := benchBaseTime.Add(time.Duration(s) * time.Second)
 			spacesCopy.addBuffered(tenantID, sid, fmt.Sprintf("Bench Space %04d", s), "layers", "Asia/Shanghai", false, int64(1), ts, ts, int64(1))
+			policiesCopy.addBuffered(tenantID, sid, int64(1))
 			// Admin is admin in every space; restrictedMember is normal member in every space.
 			spaceMembersCopy.addBuffered(tenantID, sid, memberIDs[0], "admin")
 			spaceMembersCopy.addBuffered(tenantID, sid, memberIDs[1], "member")
 		}
 		if err := spacesCopy.flush(ctx, pgxConn); err != nil {
+			return err
+		}
+		if err := policiesCopy.flush(ctx, pgxConn); err != nil {
 			return err
 		}
 		for m := 2; m < scale.Members; m++ {
@@ -424,7 +430,7 @@ func seedTenant(ctx context.Context, db *sql.DB, m *Manifest, scale Scale, proto
 		cfgRevsCopy := newCopyTable("project_config_revisions", "tenant_id", "project_id", "revision", "snapshot", "published_at", "definition")
 		flowsCopy := newCopyTable("project_record_flows", "tenant_id", "project_id", "config_revision", "type_id", "flow_key", "snapshot")
 		projMembersCopy := newCopyTable("project_members", "tenant_id", "project_id", "member_id", "role")
-		appGrantsCopy := newCopyTable("application_project_grants", "tenant_id", "installation_id", "project_id", "role")
+		appGrantsCopy := newCopyTable("application_project_grants", "tenant_id", "installation_id", "project_id", "role", "automation_assign")
 
 		spaceMembersBySpace := make([][]int, scale.Spaces)
 		for m := 2; m < scale.Members; m++ {
@@ -488,7 +494,7 @@ func seedTenant(ctx context.Context, db *sql.DB, m *Manifest, scale Scale, proto
 				}
 				projMembersCopy.addBuffered(tenantID, pid, memberIDs[mIdx], role)
 			}
-			appGrantsCopy.addBuffered(tenantID, instID, pid, "editor")
+			appGrantsCopy.addBuffered(tenantID, instID, pid, "editor", false)
 			if len(projMembersCopy.rows) >= copyBatchLimit || len(fieldOptsCopy.rows) >= copyBatchLimit {
 				if err := flushProjectTables(); err != nil {
 					return err
@@ -1113,6 +1119,7 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 	}
 	panoramaID := "bench-panorama-view"
 	panoramaSettings := map[string]any{
+		"scope":      "condition",
 		"name":       "Bench Panorama View",
 		"spaceId":    space0,
 		"visibility": "shared",
@@ -1142,6 +1149,7 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 
 	// Panorama metric charts (2D grouped pivot + bar)
 	insertChart := func(ownerKind string, panID, projID, pvID any, boardID any, name string, query viewsmodel.PanoramaMetricQueryInput, display viewsmodel.MetricChartDisplay, boardSettings any) error {
+		query.Object = "work_item"
 		qJSON, err := json.Marshal(query)
 		if err != nil {
 			return err
@@ -1209,6 +1217,7 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 	proj0 := projectIDs[0]
 	pvID := "bench-project-view"
 	pvSettings := map[string]any{
+		"scope":            "condition",
 		"name":             "Bench Requirements Metrics View",
 		"typeId":           "requirement",
 		"mode":             "metrics",
@@ -1388,9 +1397,9 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 	// D. Split the database-wide automation budget across tenant-local projects.
 	autoCount := scale.AutomationProjects
 	trigger1 := `{"eventType":"work_item.node_activated","typeId":"requirement","workflowId":"requirement-node-flow"}`
-	action1 := `{"kind":"send_notification","recipients":[{"kind":"trigger_node_assignees"}],"notificationTemplate":{"title":"待处理节点：{{node}}","paragraphs":["{{workItem.title}} 已流转至你负责的节点。"]}}`
+	actions1 := `[{"kind":"send_notification","recipients":[{"kind":"trigger_node_assignees"}],"notificationTemplate":{"title":"待处理节点：{{node}}","paragraphs":["{{workItem.title}} 已流转至你负责的节点。"]}}]`
 	trigger2 := `{"eventType":"work_item.assignees_changed","typeId":"requirement"}`
-	action2 := `{"kind":"send_notification","recipients":[{"kind":"record_assignees","addedOnly":true}],"notificationTemplate":{"title":"你被设为需求负责人","paragraphs":["你是 {{workItem.title}} 的新增负责人。"]}}`
+	actions2 := `[{"kind":"send_notification","recipients":[{"kind":"record_assignees","addedOnly":true}],"notificationTemplate":{"title":"你被设为需求负责人","paragraphs":["你是 {{workItem.title}} 的新增负责人。"]}}]`
 
 	for i := 0; i < autoCount; i++ {
 		pid := projectIDs[i]
@@ -1401,19 +1410,19 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 			return fmt.Errorf("lookup automation auth id for %s: %w", pid, err)
 		}
 		for _, rule := range []struct {
-			ruleID, presetID, name, trigger, action string
+			ruleID, presetID, name, trigger, actions string
 		}{
-			{fmt.Sprintf("rule-node-%04d", i), "notify-node-assignees", "节点流转后通知负责人", trigger1, action1},
-			{fmt.Sprintf("rule-assign-%04d", i), "notify-added-assignees", "工作项新增负责人通知", trigger2, action2},
+			{fmt.Sprintf("rule-node-%04d", i), "notify-node-assignees", "节点流转后通知负责人", trigger1, actions1},
+			{fmt.Sprintf("rule-assign-%04d", i), "notify-added-assignees", "工作项新增负责人通知", trigger2, actions2},
 		} {
 			if _, err := conn.Exec(ctx,
 				`WITH rule AS (
 					INSERT INTO automation_rules (tenant_id, project_id, id, current_revision) VALUES ($1, $2, $3, 1)
 				)
 				INSERT INTO automation_rule_revisions
-				 (tenant_id, project_id, rule_id, revision, name, installation_id, authorization_id, enabled, trigger, conditions, action, start_position, created_by_member_id, created_at)
-				 VALUES ($1, $2, $3, 1, $4, $5, $6, true, $7::jsonb, '[]'::jsonb, $8::jsonb, 0, $9, $10)`,
-				tenantID, pid, rule.ruleID, rule.name, instID, authID, rule.trigger, rule.action, adminID, benchBaseTime); err != nil {
+				 (tenant_id, project_id, rule_id, revision, name, installation_id, authorization_id, enabled, trigger, condition_match, conditions, actions, start_position, created_by_member_id, created_at)
+				 VALUES ($1, $2, $3, 1, $4, $5, $6, true, $7::jsonb, 'all', '[]'::jsonb, $8::jsonb, 0, $9, $10)`,
+				tenantID, pid, rule.ruleID, rule.name, instID, authID, rule.trigger, rule.actions, adminID, benchBaseTime); err != nil {
 				return fmt.Errorf("insert automation rule %s: %w", rule.ruleID, err)
 			}
 			if _, err := conn.Exec(ctx,
@@ -1436,7 +1445,7 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 
 func collectRowCounts(ctx context.Context, db *sql.DB, tenantID string) (map[string]int64, error) {
 	tables := []string{
-		"tenant_members", "spaces", "projects", "records", "tasks",
+		"tenant_members", "spaces", "space_access_policies", "projects", "records", "tasks",
 		"task_dependencies", "record_links", "record_assignees", "record_followers",
 		"record_node_attempts", "record_comments", "audit_events",
 		"member_notifications", "member_follower_notifications",

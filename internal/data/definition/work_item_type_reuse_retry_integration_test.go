@@ -166,7 +166,7 @@ func TestWorkItemTypeReuseSourceTemplatePublicationResumesStoppedSyncOnPostgres(
 	template := publishDefinitionTemplate(t, repo, actor, space.ID, definition)
 	custom, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{Name: "模板来源项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: template.Revision})
 	must(t, err)
-	source, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(actor), configmodel.CreateTemplateInput{ProjectID: custom.ID, Name: "可复用模板"})
+	source, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(actor), configmodel.CreateTemplateInput{ProjectID: custom.ID, Name: "可复用模板"})
 	must(t, err)
 	target, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{Name: "模板复用目标", SpaceID: space.ID})
 	must(t, err)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
@@ -39,7 +40,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	source, target, third := createProject("上游排期"), createProject("下游排期"), createProject("第三计划")
 	create := func(project definitionmodel.Project, recordType, title string) workitemmodel.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: recordType, Title: title}, "")
+		item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: recordType, Title: title}, "")
 		must(t, err)
 		return item
 	}
@@ -142,7 +143,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	_, err = repo.Planning.PreviewCrossProjectPlanSchedule(ctx, planningActor(app), input)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, "editor")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	_, err = apply(app, input, forward.PreviewHash)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
@@ -195,7 +196,8 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	}
 	beforeCalendarChange := preview(admin, input)
 	calendar, err := repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{
-		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
+		StandardDailyMinutes: 480,
+		WorkingWeekdays:      []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
 	})
 	must(t, err)
 	_, err = apply(admin, input, beforeCalendarChange.PreviewHash)
@@ -217,11 +219,11 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	}
 
 	parent := create(third, "date-task", "本地依赖的共同上级")
-	branch, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), third.ID, workitemmodel.CreateWorkItemInput{
+	branch, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), third.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "含流程节点的计划", OwnerID: parent.ID,
 	}, "")
 	must(t, err)
-	sibling, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), third.ID, workitemmodel.CreateWorkItemInput{
+	sibling, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), third.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "date-task", Title: "关联的兄弟计划", OwnerID: parent.ID,
 	}, "")
 	must(t, err)
@@ -253,7 +255,7 @@ func TestCrossProjectPlanScheduleOnPostgres(t *testing.T) {
 	must(t, err)
 	// Both the sibling root and its child are reachable via cross-root native edges.
 	// Discovery must add the covering sibling root without depending on record ID order.
-	siblingChild, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), third.ID, workitemmodel.CreateWorkItemInput{
+	siblingChild, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), third.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "date-task", Title: "兄弟计划里的任务", OwnerID: sibling.ID,
 	}, "")
 	must(t, err)

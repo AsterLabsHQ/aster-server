@@ -547,7 +547,7 @@ func flowAtRevision(meta statusSpanRecordMeta, migrations []statusSpanMigration,
 			continue
 		}
 		if rev < evRev {
-			if latestChangeRev == 0 && (len(migrations) == 0 || evRev < migrations[0].recordRevision) && parsed[i].PreviousWorkflowID != "" {
+			if latestChangeRev == 0 && (len(migrations) == 0 || evRev < migrations[0].recordRevision) {
 				flowKey = parsed[i].PreviousWorkflowID
 			}
 			break
@@ -556,9 +556,7 @@ func flowAtRevision(meta statusSpanRecordMeta, migrations []statusSpanMigration,
 			if parsed[i].ProjectRevision > 0 {
 				flowRev = parsed[i].ProjectRevision
 			}
-			if parsed[i].WorkflowID != "" {
-				flowKey = parsed[i].WorkflowID
-			}
+			flowKey = parsed[i].WorkflowID
 			latestChangeRev = evRev
 		}
 	}

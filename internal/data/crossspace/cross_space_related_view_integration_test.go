@@ -75,14 +75,14 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	}
 	create := func(project definitionmodel.Project, title, workflow string, roles map[string][]string) workitemmodel.Record {
 		t.Helper()
-		item, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, WorkflowID: workflow, RoleAssignments: roles}, "")
+		item, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, WorkflowID: workflow, RoleAssignments: roles}, "")
 		must(t, err)
 		return item
 	}
 	anchor := create(source, "需求交付", "regular", map[string][]string{"qa": {reviewer.MemberID}})
 	first := create(firstPeer, "北区交付", "regular", nil)
 	second := create(firstPeer, "北区第二交付", "regular", nil)
-	private, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), firstPeer.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "未授权交付", WorkflowID: "regular",
+	private, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), firstPeer.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "未授权交付", WorkflowID: "regular",
 		Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"保密"`)}}, "")
 	must(t, err)
 	otherPeer := create(firstPeer, "非当前关系交付", "regular", nil)
@@ -122,7 +122,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	bind := func(project definitionmodel.Project, revision int64, relationID string) crossspacemodel.ProjectCrossSpaceFieldBindings {
 		t.Helper()
 		result, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID, crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{
-			ExpectedRevision: revision, Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: fieldID, RelationID: relationID}},
+			ExpectedRevision: revision, Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: fieldID, RelationID: relationID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}}},
 		})
 		must(t, err)
 		return result
@@ -185,7 +185,7 @@ func TestCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	must(t, err)
 	installation, err := world.OpenPlatform.InstallApplication(ctx, actorSubject(admin), admin.RequestID, openplatformbiz.InstallApplicationInput{ApplicationID: appDefinition.ID, Scopes: appDefinition.Scopes})
 	must(t, err)
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, source.ID, "viewer")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, source.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	token, err := world.OpenPlatform.IssueApplicationToken(ctx, installation.Installation.TenantID, installation.ClientID, installation.ClientSecret, appDefinition.Scopes)
 	must(t, err)

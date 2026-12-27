@@ -33,7 +33,7 @@ func cloneMetricChartDisplay(display metricsquery.MetricChartDisplay) metricsque
 }
 
 func normalizeMetricChartDisplay(display metricsquery.MetricChartDisplay, query metricsquery.PanoramaMetricQueryInput) (metricsquery.MetricChartDisplay, error) {
-	dimensionCount := len(metricDimensions(query))
+	dimensionCount := len(query.Dimensions)
 	display = cloneMetricChartDisplay(display)
 	if len(display.Dimensions) == 0 {
 		for index := range dimensionCount {

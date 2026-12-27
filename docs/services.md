@@ -16,9 +16,9 @@
 
 使用 PostgreSQL 17。先按[数据库初始化说明](../README.md#database-initialization)迁移并授权运行角色。按[配置样例](../configs/server.env.example)准备 `.env.local`，其中 `ONES_DATABASE_URL` 使用单体入口和通用工作进程的 `aster_runtime` 账号。消息中继单独使用 `aster_relay_runtime`。单租户模式要求恰好一个组织，空库先用 `bin/ones create-tenant` 创建，详见[运行说明](../README.md)。
 
-独立 HTTP 入口只接受本服务账号或回滚用的 `aster_runtime`。`ones relay-messages` 只接受 `aster_relay_runtime`。单体入口和其余 CLI 的全量自检只接受 `aster_runtime`、`ones_rt_*` 测试账号及迁移属主。入口与账号不符或服务账号未登记时返回 `RuntimeSchemaInsufficientPrivileges`。缺少状态视图时返回 `RuntimeSchemaMissing`。旧库缺少服务自检所需的 `role_grants_checksum` 列（SQLSTATE 42703）、基线或本账号摘要不匹配时返回 `RuntimeSchemaBehind`。基线一致时重新执行迁移和授权即可。
+独立 HTTP 入口只接受本服务账号或回滚用的 `aster_runtime`。`ones relay-messages` 只接受 `aster_relay_runtime`。单体入口和其余 CLI 的全量自检只接受 `aster_runtime`、`ones_rt_*` 测试账号及迁移属主。入口与账号不符或服务账号未登记时返回 `RuntimeSchemaInsufficientPrivileges`。缺少状态视图时返回 `RuntimeSchemaMissing`。迁移记录、基线或本账号摘要不匹配时返回 `RuntimeSchemaBehind`。基线一致时重新执行迁移和授权即可。
 
-B2 的过渡授权列 `runtime_lock` 已纳入单一基线。B1b 为 `records` 补充该列后共 20 张表使用。旧库校验和不匹配，需要重建空库并重新初始化。使用 Compose 时，确认本项目的全部卷可丢弃后执行 `docker compose down -v` 和 `docker compose up -d --build`。切换共享账号只适用于同一基线。详见[重建说明](compose.md)。
+共享库的 20 张表使用 `runtime_lock` 列授予锁读权限。基线摘要不同的数据库需要从空库重建。使用 Compose 时，确认本项目的全部卷可丢弃后执行 `docker compose down -v` 和 `docker compose up -d --build`。切换共享账号只适用于同一基线。详见[重建说明](compose.md)。
 
 五个服务各使用同一数据库、同一 schema 中的 `aster_<服务名>_runtime` 账号。在仅当前用户可读的 `.ones-db-local/` 目录中按服务名分别存放连接串。每个文件只写一行 URL，例如 `.ones-db-local/project` 只含 `aster_project_runtime` 的连接串。不要提交凭据。在仓库根目录运行以下 Bash 命令，按 Ctrl+C 结束本次启动的所有进程。
 
@@ -168,11 +168,11 @@ ONES_DATABASE_URL="$(< .ones-db-local/relay)" bin/ones relay-messages
 
 `ONES_DISCOVERY_MODE` 默认是 `static`。上面的本机脚本使用各服务的静态 HTTP 源站，身份校验仍走 `GET /open/v1/me`。此模式不开 gRPC 端口。旧版 `ones serve`、迁移和 worker 忽略拆分服务的发现配置。
 
-设为 `dynamic` 或 `k8s` 时，后端忽略 `ONES_<角色>_URL`。身份以外的四个服务每次验证成员或安装凭据时，通过 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/1910d5649a99df325e4bd0e577c587607400c1f6/business/support/identity/v1/identity.proto) 直接连接身份服务，传递原始 Host 和唯一选中的凭据。身份服务独立校验 Host、会话或令牌、成员状态或安装身份。RPC 最长 3 秒，受原请求更短的截止时间或取消信号约束。
+设为 `dynamic` 或 `k8s` 时，后端忽略 `ONES_<角色>_URL`。身份以外的四个服务每次验证成员或安装凭据时，通过 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/3c1cfc280b9e00bf88423f6b79e361c69eab6ed2/business/support/identity/v1/identity.proto) 直接连接身份服务，传递原始 Host 和唯一选中的凭据。身份服务独立校验 Host、会话或令牌、成员状态或安装身份。RPC 最长 3 秒，受原请求更短的截止时间或取消信号约束。
 
 两种模式的身份 RPC 都强制双向 TLS，客户端校验服务名 `aster.identity`。身份 RPC 默认监听 `127.0.0.1:9101`，通过 `ONES_IDENTITY_GRPC_ADDR` 调整。五个后端的业务端口在 `k8s` 下使用双向 TLS 的 HTTPS，在 `static` 和 `dynamic` 下仍使用明文 HTTP。
 
-滚动升级时，先升级全部 `identity` 副本，再升级四个调用方。回退时先回退调用方，再回退 `identity`。旧版身份服务返回的业务错误 `Unavailable` 不带 `identity.aster` 域的 `ErrorInfo`，新客户端会将其误判为传输失败。
+身份服务的业务错误 `Unavailable` 携带 `identity.aster` 域的 `ErrorInfo`。调用方通过该信息区分业务错误和传输失败。
 
 调用方在后台维护连接池，每次 RPC 轮询一次，跳过处于 `TransientFailure` 的连接（全部如此时仍按顺序选取），不在另一副本重放失败请求。摘除地址后立即停止新调用，等在途请求结束再关闭连接。
 

@@ -66,7 +66,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 		t.Helper()
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), projectInput(name))
 		must(t, err)
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		task, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "peer-task", Title: name,
 			Schedule: &workitemmodel.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
 		}, "")
@@ -164,7 +164,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT reject_auto_date_rules
 		CHECK (event_type <> 'work_item.cross_project_plan_date_rule_updated') NOT VALID`)
 	must(t, err)
-	if _, err := repo.WorkItems.CreateRecord(ctx, workItemActor(operator), main.ID, create, "auto-first"); err == nil {
+	if _, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(operator), main.ID, create, "auto-first"); err == nil {
 		t.Fatal("outbox failure should abort record creation and default rules")
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_auto_date_rules`)
@@ -176,7 +176,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	if len(recordsAfterFailure) != 0 || peerAfterFailure.Revision != downstream.Revision {
 		t.Fatal("failed automatic binding left a record or peer revision")
 	}
-	first, err := repo.WorkItems.CreateRecord(ctx, workItemActor(operator), main.ID, create, "auto-first")
+	first, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(operator), main.ID, create, "auto-first")
 	must(t, err)
 	if first.Revision != 2 || first.WorkflowID != workflow || first.BusinessLineID != "release-team" {
 		t.Fatalf("create response did not return latest revision after incoming rule: %+v", first)
@@ -202,7 +202,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 		t.Fatalf("creation did not initialize the visible nodes from stored source dates: %+v", dueByNode)
 	}
 	create.Title = "第二个交付"
-	second, err := repo.WorkItems.CreateRecord(ctx, workItemActor(operator), main.ID, create, "auto-second")
+	second, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(operator), main.ID, create, "auto-second")
 	must(t, err)
 	if len(rules(second)) != 2 {
 		t.Fatal("the second create failed to inherit the full existing peer scope")
@@ -224,20 +224,20 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	if len(hidden.Unavailable) != 1 || hidden.Unavailable[0].Key != "upstream" || !reflect.DeepEqual(hidden.Bindings, []planningmodel.ProjectCrossProjectDateRuleBinding{downBinding}) {
 		t.Fatalf("read lost peer authorization but exposed its endpoint: %+v", hidden)
 	}
-	replayed, err := repo.WorkItems.CreateRecord(ctx, workItemActor(operator), main.ID, create, "auto-second")
+	replayed, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(operator), main.ID, create, "auto-second")
 	must(t, err)
 	if replayed.ID != second.ID || replayed.Revision != second.Revision || len(rules(second)) != 2 {
 		t.Fatalf("idempotent replay under peer revocation changed the stored result: %+v", replayed)
 	}
 	create.Title = "来源不可读，排期留待处理"
-	deferred, err := repo.WorkItems.CreateRecord(ctx, workItemActor(operator), main.ID, create, "auto-deferred")
+	deferred, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(operator), main.ID, create, "auto-deferred")
 	must(t, err)
 	recordsAfterDeferred, err := repo.ProjectRecords(ctx, workItemActor(admin), main.ID)
 	must(t, err)
 	if len(recordsAfterDeferred) != 3 || deferred.Revision != 1 || len(rules(deferred)) != 0 {
 		t.Fatalf("peer authorization affected normal creation or left a partial rule batch: %+v", deferred)
 	}
-	unrelated, err := repo.WorkItems.CreateRecord(ctx, workItemActor(operator), main.ID, workitemmodel.CreateWorkItemInput{
+	unrelated, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(operator), main.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "无此预设的工作项", SkipBusinessLineDefault: true,
 	}, "plain")
 	must(t, err)
@@ -251,7 +251,7 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 		t.Fatalf("clearing defaults did not save a fresh revision: %+v", cleared)
 	}
 	create.Title = "停用默认绑定后创建"
-	plain, err := repo.WorkItems.CreateRecord(ctx, workItemActor(operator), main.ID, create, "defaults-cleared")
+	plain, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(operator), main.ID, create, "defaults-cleared")
 	must(t, err)
 	if len(rules(plain)) != 0 || len(rules(first)) != 2 {
 		t.Fatal("clearing defaults changed already materialized rules")
@@ -261,13 +261,13 @@ func TestProjectCrossProjectDateRuleBindingsOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), main.ID, limited.MemberID, "editor")
 	must(t, err)
 	create.Title = "编辑者创建普通交付事项"
-	beforeBinding, err := repo.WorkItems.CreateRecord(ctx, workItemActor(limited), main.ID, create, "editor-before-binding")
+	beforeBinding, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(limited), main.ID, create, "editor-before-binding")
 	must(t, err)
 	_, err = repo.Planning.ReplaceProjectCrossProjectDateRuleBindings(ctx, planningActor(admin), main.ID,
 		planningmodel.ReplaceProjectCrossProjectDateRuleBindingsInput{ExpectedRevision: cleared.Revision,
 			ExpectedConfigRevision: &cleared.ConfigRevision, Bindings: []planningmodel.ProjectCrossProjectDateRuleBinding{upBinding, downBinding}})
 	must(t, err)
-	afterBinding, err := repo.WorkItems.CreateRecord(ctx, workItemActor(limited), main.ID, create, "editor-after-binding")
+	afterBinding, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(limited), main.ID, create, "editor-after-binding")
 	must(t, err)
 	if beforeBinding.Revision != 1 || afterBinding.Revision != beforeBinding.Revision ||
 		afterBinding.WorkflowID != beforeBinding.WorkflowID || afterBinding.BusinessLineID != beforeBinding.BusinessLineID ||

@@ -31,11 +31,11 @@ func TestRecordPlanRestrictedSettingsAndActivityRevisionOnPostgres(t *testing.T)
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "计划"}, "")
+	root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "计划"}, "")
 	must(t, err)
 	createTask := func(title string) workitemmodel.Record {
 		t.Helper()
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "task", OwnerID: root.ID, Title: title}, "")
+		task, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "task", OwnerID: root.ID, Title: title}, "")
 		must(t, err)
 		return task
 	}

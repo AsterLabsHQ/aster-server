@@ -165,10 +165,6 @@ func previewRecordNodeConclusion(node ProjectWorkflowNode, attempt RecordNodeAtt
 	return completing, false
 }
 
-func effectiveNodeScheduleMode(node ProjectWorkflowNode) string {
-	return EffectiveNodeScheduleMode(node)
-}
-
 func expandProjectReviewElementPlan(plan, resourcePlan *ProjectPlanDeliverables, elements map[string]ProjectReviewElementDefinition) (*ProjectPlanDeliverables, error) {
 	return ExpandProjectReviewElementPlan(plan, resourcePlan, elements)
 }

@@ -112,7 +112,7 @@ func TestSpaceBusinessLinesOnPostgres(t *testing.T) {
 	must(t, err)
 
 	create := func(title, line, key string) (workitemmodel.Record, error) {
-		return repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: title, BusinessLineID: line}, key)
+		return repo.WorkItems.CreateWorkItem(ctx, workItemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: title, BusinessLineID: line}, key)
 	}
 	_, err = create("跨空间归属无效", "external", "")
 	requireStatus(t, err, http.StatusBadRequest)

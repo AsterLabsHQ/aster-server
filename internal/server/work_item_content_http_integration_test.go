@@ -378,7 +378,7 @@ func assertContentProductionCrossProjectQuery(h configurationHTTP, admin, artist
 		openplatformbiz.InstallApplicationInput{ApplicationID: application.ID, Scopes: scopes}, http.StatusCreated)
 	grants := "/open/v1/application-installations/" + install.Installation.ID + "/projects/"
 	for _, project := range []definitionmodel.Project{first, second} {
-		h.request(http.MethodPut, grants+project.ID, admin, map[string]string{"role": "viewer"}, http.StatusOK)
+		h.request(http.MethodPut, grants+project.ID, admin, map[string]any{"role": "viewer", "automationAssign": false}, http.StatusOK)
 	}
 	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(install.ClientID+":"+install.ClientSecret))
 	token := configurationHTTPDecode[openplatformbiz.ApplicationAccessToken](h, http.MethodPost, "/oauth/token", basic,

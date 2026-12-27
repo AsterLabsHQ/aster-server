@@ -89,7 +89,7 @@ func automationNotificationNodeOwners(source workitembiz.Record, node configmode
 		return nil
 	}
 	explicit := assignments[node.ID]
-	switch configengine.EffectiveNodeAssigneeMode(node) {
+	switch node.AssigneeMode {
 	case configengine.NodeAssigneeModeRoleLinked:
 		var out []string
 		for _, role := range node.RoleIDs {
@@ -115,11 +115,14 @@ func (origin automationNotificationNodeOrigin) selectsNode() bool {
 	if origin.nodeID == "" {
 		return false
 	}
-	if origin.trigger.NodeID != "" {
+	switch origin.trigger.EventType {
+	case "work_item.node_activated":
+		return origin.trigger.NodeID == "" || origin.nodeID == origin.trigger.NodeID
+	case "work_item.node_completed":
 		return origin.nodeID == origin.trigger.NodeID
+	default:
+		return slices.Contains(origin.trigger.NodeIDs, origin.nodeID)
 	}
-	return (origin.trigger.EventType == "work_item.node_activated" && len(origin.trigger.NodeIDs) == 0) ||
-		slices.Contains(origin.trigger.NodeIDs, origin.nodeID)
 }
 
 func requireAutomationNotificationNodeAttempt(ctx context.Context, access recordAccess, recordID string,

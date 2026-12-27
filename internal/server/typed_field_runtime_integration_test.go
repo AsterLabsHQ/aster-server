@@ -59,7 +59,7 @@ func TestTypedFieldRuntimeOnPostgres(t *testing.T) {
 	}
 	create := func(input workitemmodel.CreateWorkItemInput, key string) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, key)
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, input, key)
 		must(t, err)
 		return record
 	}
@@ -136,7 +136,7 @@ func TestTypedFieldRuntimeOnPostgres(t *testing.T) {
 	if replayed.ID != item.ID {
 		t.Fatal("replay revalidated a historical member reference or changed record identity")
 	}
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_member_reference")
 	queryIDs(reader, &viewsmodel.RecordQueryFilter{FieldID: "review-team", Operator: "contains", Value: json.RawMessage(`"lin"`)}, "", item.ID)
 	newMembers, err := json.Marshal([]string{admin.MemberID, removedMember, reader.MemberID})
@@ -208,11 +208,11 @@ func exerciseLegacyTypedFieldReferences(t *testing.T, repo *projectfixture.World
 	input := workitemmodel.CreateWorkItemInput{TypeID: "entry", Title: "旧项目记录", Values: map[string]json.RawMessage{
 		"contact": json.RawMessage(`"zhou"`), "labels": json.RawMessage(`["tag"]`),
 	}}
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_member_reference")
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, "zhou", "editor")
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
 	must(t, err)
 	must(t, repo.Definition.RemoveProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, "zhou"))
 	update := workitemtx.UpdateRecordTxInput{Revision: item.Revision, Values: map[string]json.RawMessage{"labels": json.RawMessage(`["unknown"]`)}}
@@ -253,7 +253,7 @@ func exercisePinnedMemberFieldProvenance(t *testing.T, repo *projectfixture.Worl
 	must(t, err)
 	create := func(workflow string) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: workflow, WorkflowID: workflow,
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: workflow, WorkflowID: workflow,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")
 		must(t, err)
 		return record

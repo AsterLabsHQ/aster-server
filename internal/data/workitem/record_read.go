@@ -11,6 +11,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
@@ -411,15 +412,8 @@ func readArchivePosition(cursor string) (archivePosition, error) {
 		return archivePosition{}, nil
 	}
 	invalidCursor := invalid("invalid_cursor", "归档列表分页标识无效")
-	if len(cursor) > 512 {
-		return archivePosition{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return archivePosition{}, invalidCursor
-	}
 	var position archivePosition
-	if err := json.Unmarshal(raw, &position); err != nil || position.ArchivedAt == nil ||
+	if !validate.DecodeCursor(cursor, 512, &position) || position.ArchivedAt == nil ||
 		position.ArchivedAt.IsZero() || !workitembiz.ValidWorkItemID(position.ID) {
 		return archivePosition{}, invalidCursor
 	}

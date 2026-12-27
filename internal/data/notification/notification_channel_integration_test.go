@@ -187,10 +187,10 @@ func seedNotificationChannelRun(t *testing.T, db *sql.DB, tenant, project, publi
 	_, err = tx.ExecContext(ctx, `INSERT INTO automation_rules (tenant_id,project_id,id,current_revision) VALUES ($1,$2,'rule',1)`, tenant, project)
 	mustNotification(t, err)
 	_, err = tx.ExecContext(ctx, `INSERT INTO automation_rule_revisions
-		(tenant_id,project_id,rule_id,revision,name,installation_id,authorization_id,enabled,trigger,conditions,action,
+		(tenant_id,project_id,rule_id,revision,name,installation_id,authorization_id,enabled,trigger,conditions,actions,
 			start_position,created_by_member_id,schedule_generation,schedule_active_since)
 		VALUES ($1,$2,'rule',1,'Scheduled updates',$4,1,true,'{"eventType":"automation.recurring_scheduled","schedule":{}}',
-			'[]','{"kind":"send_metric_digest"}',0,$3,1,statement_timestamp())`, tenant, project, publisher, installation)
+			'[]','[{"kind":"send_metric_digest"}]',0,$3,1,statement_timestamp())`, tenant, project, publisher, installation)
 	mustNotification(t, err)
 	_, err = tx.ExecContext(ctx, `INSERT INTO automation_runs
 		(tenant_id,project_id,id,rule_id,rule_revision,trigger_position,status,scheduled_for,occurrence_date,schedule_generation)

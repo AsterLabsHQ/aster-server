@@ -38,7 +38,7 @@ func (s *Service) MemberMetricDigest(ctx context.Context, actor authz.Subject, n
 	var title string
 	var raw []byte
 	var scheduledFor time.Time
-	err = authorization.Transaction().QueryRowContext(ctx, `SELECT rule_revision.name,rule_revision.action,run.scheduled_for`+
+	err = authorization.Transaction().QueryRowContext(ctx, `SELECT rule_revision.name,rule_revision.actions->0,run.scheduled_for`+
 		memberNotificationFrom+` WHERE `+visibility+`
 		AND notification.id=$3 AND notification.kind='metric_digest'`,
 		authorization.TenantID(), authorization.Subject().MemberID(), notificationID).Scan(&title, &raw, &scheduledFor)

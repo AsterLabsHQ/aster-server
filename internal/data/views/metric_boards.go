@@ -664,9 +664,6 @@ func (s *Service) UpdateMetricBoardAccess(ctx context.Context, actor Actor, id s
 		if err != nil {
 			return ViewAccessInput{}, err
 		}
-		if settings.GroupGrants == nil {
-			settings.GroupGrants = current.GroupGrants
-		}
 		if err := validateViewAccessLimit(settings); err != nil {
 			return ViewAccessInput{}, err
 		}

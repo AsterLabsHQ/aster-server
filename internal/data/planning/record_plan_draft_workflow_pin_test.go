@@ -28,7 +28,7 @@ func TestRecordPlanDraftRevisionFencesWorkflowPinOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "复用节点标识"}, "")
+	root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "复用节点标识"}, "")
 	must(t, err)
 
 	rowID := "node:" + root.ID + ":intake"
@@ -136,12 +136,12 @@ func TestRecordPlanDraftRevisionFencesMilestoneEndpointOnPostgres(t *testing.T) 
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "里程碑所在计划",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}},
 	}, "")
 	must(t, err)
-	task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	task, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "plan-task", Title: "可编辑任务", OwnerID: root.ID,
 	}, "")
 	must(t, err)

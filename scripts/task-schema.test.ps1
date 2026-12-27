@@ -67,10 +67,7 @@ try {
             [IO.File]::WriteAllText($file, "-- $name`n")
             $row = @{ name = $name; checksum = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
             $audit.ledger += $row
-            if ($audit.ledger.Count -eq 1) {
-                if ($first -eq '0001_baseline.sql') { Invoke-CheckFixture }
-                else { Invoke-CheckFixture 'Invalid migration version' }
-            }
+            Invoke-CheckFixture 'Invalid migration version'
             $row.version = $audit.ledger.Count
             $row.state = 'applied'
             $row.min_compatible_version = 1

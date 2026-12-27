@@ -38,7 +38,6 @@ type Writer struct {
 	RecordCommands           RecordCommandWriter
 	RecordLifecycle          RecordLifecycleWriter
 	RecordNumbering          RecordNumberingWriter
-	IdempotencyReceipts      IdempotencyReceiptWriter
 	RecordAssignments        RecordAssignmentWriter
 	RecordNodes              RecordNodeWriter
 	RecordNodeReads          RecordNodeReader
@@ -50,7 +49,7 @@ type Writer struct {
 func (writer Writer) empty() bool {
 	return writer.AttachmentClaims == nil && writer.RoleDefaultBindings == nil && writer.Links == nil &&
 		writer.RecordCommands == nil && writer.RecordLifecycle == nil && writer.RecordNumbering == nil &&
-		writer.IdempotencyReceipts == nil && writer.RecordAssignments == nil && writer.RecordNodes == nil &&
+		writer.RecordAssignments == nil && writer.RecordNodes == nil &&
 		writer.RecordNodeReads == nil && writer.RecordNodeIntents == nil && writer.RecordWorkflowMigrations == nil &&
 		writer.RecordPipeline == nil
 }

@@ -28,10 +28,10 @@ func TestNormalizeCrossSpaceCandidateScope(t *testing.T) {
 	}
 	cleared, err := NormalizeCandidateScope(&CrossSpaceCandidateScope{ExcludeStatuses: []string{}, TitleContains: " "})
 	if err != nil || cleared == nil || !cleared.Empty() {
-		t.Fatalf("an explicit empty scope must survive normalization until binding merge: %+v, %v", cleared, err)
+		t.Fatalf("an explicit empty scope must remain unrestricted: %+v, %v", cleared, err)
 	}
-	if got, err := NormalizeCandidateScope(nil); got != nil || err != nil {
-		t.Fatalf("an omitted scope must retain its omission: %+v, %v", got, err)
+	if got, err := NormalizeCandidateScope(nil); got != nil || err == nil {
+		t.Fatalf("an omitted scope must be rejected: %+v, %v", got, err)
 	}
 
 	statuses := make([]string, 25)

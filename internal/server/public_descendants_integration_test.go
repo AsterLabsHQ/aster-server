@@ -41,7 +41,7 @@ func TestDescendantsMetricSnapshotProofsOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(kind, title string) workitemmodel.Record {
 		t.Helper()
-		item, err := workItems.CreateRecord(ctx, adminWork, project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: title}, "")
+		item, err := workItems.CreateWorkItem(ctx, adminWork, project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return item
 	}
@@ -151,7 +151,7 @@ func TestNotificationChannelPublicDescendantsFormulasOnPostgres(t *testing.T) {
 	_, err = automations.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, "notify-descendants", automationmodel.AutomationRuleInput{
 		Name: "外发后代汇总", Enabled: true, InstallationID: installation.Installation.ID,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "portfolio"},
-		Action:  automationmodel.AutomationAction{Kind: "send_channel_message", ChannelID: channel.Channel.ID, NotificationTemplate: template},
+		Actions: []automationmodel.AutomationAction{{Kind: "send_channel_message", ChannelID: channel.Channel.ID, NotificationTemplate: template}},
 	})
 	must(t, err)
 	create := func(kind, title, amount string) workitemmodel.Record {
@@ -160,7 +160,7 @@ func TestNotificationChannelPublicDescendantsFormulasOnPostgres(t *testing.T) {
 		if amount != "" {
 			input.Values = map[string]json.RawMessage{"amount": json.RawMessage(amount)}
 		}
-		item, err := workItems.CreateRecord(ctx, adminWork, project.ID, input, "")
+		item, err := workItems.CreateWorkItem(ctx, adminWork, project.ID, input, "")
 		must(t, err)
 		return item
 	}

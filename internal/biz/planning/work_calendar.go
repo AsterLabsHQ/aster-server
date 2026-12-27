@@ -66,7 +66,7 @@ func NormalizeTenantWorkCalendar(input TenantWorkCalendar) (TenantWorkCalendar, 
 	if input.Revision < 0 || len(input.WorkingWeekdays) == 0 || len(input.WorkingWeekdays) > 7 || len(input.Rules) > 100 {
 		return TenantWorkCalendar{}, errs.Invalid("invalid_work_calendar", "日历修订号须为非负整数，须设置 1 至 7 个工作日，规则最多 100 条")
 	}
-	if input.StandardDailyMinutes < 0 || input.StandardDailyMinutes > 1440 {
+	if input.StandardDailyMinutes < 1 || input.StandardDailyMinutes > 1440 {
 		return TenantWorkCalendar{}, errs.Invalid("invalid_work_calendar", "标准日工时须为 1 至 1440 分钟")
 	}
 	if limit := input.DailyWorkTimeLimitMinutes; limit != nil && (*limit < 0 || *limit > 1440) {

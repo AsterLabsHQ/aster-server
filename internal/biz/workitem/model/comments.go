@@ -6,8 +6,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
-
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
@@ -20,10 +18,8 @@ const (
 	MaxCommentReactionMembers = 20
 )
 
-// Older comments can have UUIDs issued before the switch to UUIDv7.
 func ValidRecordCommentID(value string) bool {
-	id, err := uuid.Parse(value)
-	return err == nil && id != uuid.Nil && id.String() == value
+	return platformid.IsValidUUIDv7(value)
 }
 
 func ValidRecordCommentReactionKey(key string) bool {
@@ -87,11 +83,9 @@ func NormalizeCommentContent(memberID, body string, mentions, files []string) (s
 }
 
 func (input CreateRecordCommentInput) RequestDigest(recordID string) [sha256.Size]byte {
-	// Keep pre-thread receipts valid. Only mentions are unordered.
-	payload := recordID + "\x00" + input.Body + "\x00" + strings.Join(input.MentionMemberIDs, "\x00")
-	if input.ParentCommentID != "" || len(input.FileIDs) > 0 {
-		payload += "\x00\x00" + input.ParentCommentID + "\x00" + strings.Join(input.FileIDs, "\x00")
-	}
+	// Mentions are normalized by member ID. Attachment order is significant.
+	payload := recordID + "\x00" + input.Body + "\x00" + strings.Join(input.MentionMemberIDs, "\x00") +
+		"\x00\x00" + input.ParentCommentID + "\x00" + strings.Join(input.FileIDs, "\x00")
 	return sha256.Sum256([]byte(payload))
 }
 

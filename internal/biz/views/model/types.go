@@ -324,7 +324,6 @@ type ProjectViewEditInput struct {
 	ViewInput
 	Revision        ProjectViewSettingsRevision `json:"revision"`
 	ReplaceCriteria bool                        `json:"replaceCriteria,omitempty"`
-	BoardSpecified  bool                        `json:"-"`
 }
 
 type ProjectViewSettings struct {
@@ -590,14 +589,12 @@ type PanoramaMetricQueryInput struct {
 	TeamIDs               []string                  `json:"teamIds,omitempty"`
 	Search                string                    `json:"search,omitempty"`
 	Filter                *RecordQueryFilter        `json:"filter,omitempty"`
-	Dimension             *PanoramaMetricDimension  `json:"dimension,omitempty"`
 	Dimensions            []PanoramaMetricDimension `json:"dimensions,omitempty"`
 	Measures              []PanoramaMetricMeasure   `json:"measures"`
 }
 
 type PanoramaMetricBucket struct {
-	Key      *string            `json:"key"`
-	Keys     []*string          `json:"keys,omitempty"`
+	Keys     []*string          `json:"keys"`
 	RowCount int64              `json:"rowCount"`
 	Values   map[string]*string `json:"values"`
 }

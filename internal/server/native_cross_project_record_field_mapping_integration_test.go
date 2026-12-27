@@ -173,7 +173,7 @@ func TestCrossProjectRecordFieldMappingsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_project_record_query")
 
 	installation := installViewFixtureApp(t, repo, admin, first, "带字段映射的读取应用", "viewer", []string{openplatformbiz.ApplicationScopeWorkItemsRead})
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, second.ID, "viewer")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, second.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	app := issueViewFixtureApp(t, repo, installation, nil)
 	assertIDs(query(app, whole), fallbackA.ID, defaultB.ID, overrideB.ID)

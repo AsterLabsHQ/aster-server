@@ -18,6 +18,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	viewsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/views"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filtersql"
@@ -237,7 +238,6 @@ func recordQueryFields(input workitemquery.RecordQueryInput, view viewsquery.Sav
 }
 
 type recordQueryPosition struct {
-	Version                       int                                   `json:"v"`
 	Scope                         string                                `json:"scope"`
 	ConfigRevision                int64                                 `json:"configRevision"`
 	ViewRevision                  workitemquery.ProjectViewReadRevision `json:"viewRevision,omitempty"`
@@ -293,7 +293,6 @@ func (position recordQueryPosition) fingerprint(scope string) string {
 
 func encodeRecordQueryCursor(scope string, configRevision int64, viewRevision workitemquery.ProjectViewReadRevision, directoryRevision *int64, order recordQueryOrder, row recordQueryRow) (string, error) {
 	position := recordQueryPosition{
-		Version:                       1,
 		ConfigRevision:                configRevision,
 		ViewRevision:                  viewRevision,
 		BusinessLineDirectoryRevision: directoryRevision,
@@ -310,25 +309,22 @@ func encodeRecordQueryCursor(scope string, configRevision int64, viewRevision wo
 	return base64.RawURLEncoding.EncodeToString(raw), err
 }
 
-func decodeRecordQueryCursor(cursor, scope string, configRevision int64, viewRevision workitemquery.ProjectViewReadRevision, directoryRevision *int64, order recordQueryOrder) (recordQueryPosition, error) {
+func decodeRecordQueryCursor(cursor, scope string, configRevision int64, viewRevision workitemquery.ProjectViewReadRevision, directoryRevision *int64, order recordQueryOrder, sortKeys ...recordSortKey) (recordQueryPosition, error) {
 	if cursor == "" {
 		return recordQueryPosition{}, nil
 	}
 	badCursor := errs.Invalid("invalid_cursor", "工作项查询分页标识无效或不属于此查询")
-	if len(cursor) > 4096 {
-		return recordQueryPosition{}, badCursor
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
-	if err != nil || !utf8.Valid(raw) {
-		return recordQueryPosition{}, badCursor
-	}
 	var position recordQueryPosition
-	if err := json.Unmarshal(raw, &position); err != nil || position.Version != 1 ||
-		!ValidWorkItemID(position.ID) || position.ConfigRevision < 0 ||
+	if !validate.DecodeCursor(cursor, 4096, &position) ||
+		!ValidWorkItemID(position.ID) || position.ConfigRevision < 1 ||
+		(position.ViewRevision == "") != (viewRevision == "") ||
 		(position.ViewRevision != "" && !ValidProjectViewReadRevision(position.ViewRevision)) ||
 		(position.BusinessLineDirectoryRevision != nil && *position.BusinessLineDirectoryRevision < 0) ||
 		position.Scope != position.fingerprint(scope) ||
-		(position.At == nil) == (position.Title == nil) {
+		(position.At == nil) == (position.Title == nil) ||
+		(position.At != nil && position.At.IsZero()) ||
+		(position.Title != nil && (*position.Title == "" || strings.ContainsRune(*position.Title, 0))) ||
+		!validRecordSortValues(position.Sort, sortKeys) {
 		return recordQueryPosition{}, badCursor
 	}
 	if position.ConfigRevision != configRevision || position.ViewRevision != viewRevision {
@@ -340,8 +336,8 @@ func decodeRecordQueryCursor(cursor, scope string, configRevision int64, viewRev
 	if directoryRevision != nil && *position.BusinessLineDirectoryRevision != *directoryRevision {
 		return recordQueryPosition{}, errs.Conflict("stale_query_cursor", "业务线目录已更新，从查询首屏重新加载")
 	}
-	if order.title != (position.Title != nil) || (position.At != nil && position.At.IsZero()) ||
-		(position.Title != nil && strings.ContainsRune(*position.Title, 0)) {
+	if order.title != (position.Title != nil) ||
+		(order == formulaRecordCursorOrder && position.Title != nil && !validate.ValidCursorDigest(*position.Title)) {
 		return recordQueryPosition{}, badCursor
 	}
 	return position, nil

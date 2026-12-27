@@ -95,7 +95,7 @@ func TestFoundationRelatedViewFieldSemanticsOnPostgres(t *testing.T) {
 	must(t, err)
 	relation, err := repo.CrossSpace.AcceptCrossSpaceRelation(ctx, cross, peer.SpaceID, invitation.ID, invitation.Revision)
 	must(t, err)
-	binding := []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: slot, RelationID: relation.ID}}
+	binding := []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: slot, RelationID: relation.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}}}
 	var bindingRevision int64
 	replace := func(bindings []crossspacemodel.ProjectCrossSpaceFieldBinding) {
 		t.Helper()

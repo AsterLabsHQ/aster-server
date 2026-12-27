@@ -36,7 +36,7 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(input workitemmodel.CreateWorkItemInput) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, "")
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -113,7 +113,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	db := pgfixture.Open(t, ctx)
 	repo := projectfixture.New(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "workday-schedule"}
-	inputCalendar := planningfixture.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{
+	inputCalendar := planningfixture.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{
 		{Date: "2026-11-28", Working: true},
 		{Date: "2026-11-30", Working: false},
 	}}
@@ -133,7 +133,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	config, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
 	templateID := config.TaskTemplates[0].ID
-	parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "研发计划"}, "")
+	parent, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "研发计划"}, "")
 	must(t, err)
 	preview := func(actor testworld.Actor, date, direction string) (planningbiz.TaskTemplateSchedulePreview, error) {
 		return repo.Planning.PreviewTaskTemplateSchedule(ctx, planningActor(actor), project.ID, parent.ID, templateID,
@@ -206,7 +206,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 	create := workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "新排期", TaskTemplate: &workitemmodel.CreateRecordTaskTemplateInput{
 		ID: templateID, AnchorDate: "2026-12-03", ScheduleDirection: "backward", ExpectedCalendarRevision: &forward.CalendarRevision,
 	}}
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, create, "workday-calendar-idempotency")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, create, "workday-calendar-idempotency")
 	requireDomainError(t, err, http.StatusConflict, "stale_work_calendar_revision")
 	projectRecords, err := repo.ProjectRecords(ctx, workItemActor(admin), project.ID)
 	must(t, err)
@@ -214,7 +214,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 		t.Fatalf("stale calendar left partial records: %d", len(projectRecords))
 	}
 	create.TaskTemplate.ExpectedCalendarRevision = &updated.Revision
-	created, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, create, "workday-calendar-idempotency")
+	created, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, create, "workday-calendar-idempotency")
 	must(t, err)
 	if created.TaskTemplateApplication == nil || len(created.TaskTemplateApplication.TaskIDs) != len(backward.Items) {
 		t.Fatalf("creation did not apply the configured template: %+v", created)
@@ -225,13 +225,13 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 		t.Fatalf("creation did not use the latest calendar: %+v", worked.Schedule)
 	}
 	create.TaskTemplate.ExpectedCalendarRevision = &forward.CalendarRevision
-	receipt, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, create, "workday-calendar-idempotency")
+	receipt, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, create, "workday-calendar-idempotency")
 	must(t, err)
 	if receipt.ID != created.ID || !reflect.DeepEqual(receipt.TaskTemplateApplication, created.TaskTemplateApplication) {
 		t.Fatalf("creation retry did not preserve application receipt: %+v", receipt)
 	}
 
-	snapshot, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(admin), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "计划模板"})
+	snapshot, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(admin), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "计划模板"})
 	must(t, err)
 	clone, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{Name: "复制计划", SpaceID: project.SpaceID, TemplateID: snapshot.ID})
 	must(t, err)
@@ -241,7 +241,7 @@ func TestTaskTemplateWorkdayScheduleOnPostgres(t *testing.T) {
 		t.Fatalf("project template copy lost baseline workdays: %+v", copied.Items)
 	}
 
-	archived, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "已归档计划"}, "")
+	archived, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "已归档计划"}, "")
 	must(t, err)
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(admin), project.ID, archived.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, archived.ID), true)
 	must(t, err)
@@ -272,7 +272,7 @@ func TestTaskTemplateDependencyScheduleExclusionOnPostgres(t *testing.T) {
 	templateID := config.TaskTemplates[0].ID
 	create := func(title string, options *workitemmodel.CreateRecordTaskTemplateInput, key string) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "requirement", Title: title, TaskTemplate: options,
 		}, key)
 		must(t, err)

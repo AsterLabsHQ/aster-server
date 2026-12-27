@@ -46,7 +46,7 @@ func TestProjectDefinitionHistoryAndRestoreOnPostgres(t *testing.T) {
 	}
 	createBug := func(title, priority string) workitemmodel.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title,
+		item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title,
 			Values: map[string]json.RawMessage{"priority": json.RawMessage(`"` + priority + `"`)}}, "")
 		must(t, err)
 		return item

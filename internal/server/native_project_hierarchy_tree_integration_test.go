@@ -68,7 +68,7 @@ func TestProjectHierarchyTreesLifecycleOnPostgres(t *testing.T) {
 		}
 	}
 	checkRelease(project.ID, published.Revision)
-	template, err := repo.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, admin), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "层级树模板"})
+	template, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForAPITest(t, admin), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "层级树模板"})
 	must(t, err)
 	derived, err := repo.Definition.CreateProject(ctx, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "模板派生的项目", SpaceID: space.ID, TemplateID: template.ID})
 	must(t, err)

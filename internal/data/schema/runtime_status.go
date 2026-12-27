@@ -16,7 +16,6 @@ type migration struct {
 }
 
 type runtimeStatus struct {
-	Baseline        string         `json:"baseline_checksum"`
 	Migrations      []migration    `json:"migrations"`
 	Minimum         *int64         `json:"min_compatible_version"`
 	PrivilegesReady bool           `json:"privileges_ready"`
@@ -27,14 +26,6 @@ type runtimeStatus struct {
 }
 
 func (s runtimeStatus) checkSchema(known []migration) error {
-	if s.Migrations == nil && s.Minimum == nil {
-		// B2 exposes a digest only for a single, correctly named baseline.
-		if len(known) == 1 && s.Baseline == known[0].Checksum &&
-			s.GrantsVersion == nil && s.GrantsMinimum == nil {
-			return nil
-		}
-		return RuntimeSchemaBehind
-	}
 	if s.Minimum != nil && *s.Minimum > int64(len(known)) {
 		return RuntimeSchemaUpgradeRequired
 	}
@@ -49,9 +40,7 @@ func (s runtimeStatus) checkSchema(known []migration) error {
 	return nil
 }
 
-// B2 service manifests are version 1. The shared policy is implicit in the
-// frozen baseline, so its v1 identity is the baseline digest. Compare only the
-// active manifest; desired may have advanced before this role is provisioned.
+// Check the active manifest. Desired grants may advance before this role is provisioned.
 func (s runtimeStatus) checkGrants(role string) error {
 	versions := currentGrantVersions()
 	if versions == nil {
@@ -62,21 +51,12 @@ func (s runtimeStatus) checkGrants(role string) error {
 
 func (s runtimeStatus) checkGrantRelease(role string, binary grantVersion, manifest string) error {
 	shared := sharedRuntime(role)
-	if shared && s.Migrations == nil {
-		return nil
-	}
 	if s.Checksum == "" {
 		return RuntimeSchemaBehind
 	}
 	// Until a binary registers a new role its version is zero. Only
 	// min=0 permits that binary to rely on active and the real ACL alone.
 	want, binaryVersion := binary.Checksum, binary.Version
-	if s.Migrations == nil {
-		if binaryVersion == 0 || s.Checksum != want {
-			return RuntimeSchemaBehind
-		}
-		return nil
-	}
 	if err := s.checkGrantVersions(binaryVersion); err != nil {
 		return err
 	}

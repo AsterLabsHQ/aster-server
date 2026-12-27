@@ -740,10 +740,9 @@ func validateObjectProperties(raw []byte, allowed ...string) error {
 }
 
 func validatePanoramaMetricQueryJSON(raw []byte) error {
-	if err := validateObjectProperties(raw, "object", "includeDirectSubtasks", "teamIds", "dateRange", "actualDateRange", "search", "filter", "dimension", "dimensions", "measures"); err != nil {
+	if err := validateObjectProperties(raw, "object", "includeDirectSubtasks", "teamIds", "dateRange", "actualDateRange", "search", "filter", "dimensions", "measures"); err != nil {
 		return err
 	}
-	hasDimension, hasDimensions := false, false
 	hasMeasures := false
 	err := validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		switch name {
@@ -774,12 +773,7 @@ func validatePanoramaMetricQueryJSON(raw []byte) error {
 			}
 		case "filter":
 			return validatePanoramaMetricFilterJSON(value)
-		case "dimension":
-			hasDimension = true
-			_, err := parsePanoramaMetricDimensionJSON(value)
-			return err
 		case "dimensions":
-			hasDimensions = true
 			return validatePanoramaMetricDimensionsJSON(value)
 		case "measures":
 			hasMeasures = true
@@ -789,9 +783,6 @@ func validatePanoramaMetricQueryJSON(raw []byte) error {
 	})
 	if err != nil {
 		return err
-	}
-	if hasDimension && hasDimensions {
-		return errors.New("supply dimension or dimensions")
 	}
 	if !hasMeasures {
 		return errors.New("metric measures are required")

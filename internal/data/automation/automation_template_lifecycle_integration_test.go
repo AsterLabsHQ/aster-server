@@ -31,8 +31,8 @@ func TestAutomationTemplateLifecycleOnPostgres(t *testing.T) {
 	definitions.Revision = 1
 	presets := []automationmodel.AutomationTemplate{{
 		ID: "fill-evidence", Name: "记录待验证", Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
-		Conditions: []automationmodel.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)}},
-		Action:     automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}},
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"urgent"`)}},
+		Actions:    []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}}},
 	}}
 	draft, err := world.Definition.SaveTemplateDraft(ctx, definitionActor(owner), template.ID, configmodel.SaveProjectTemplateDraftInput{
 		DraftRevision: 1, Name: template.Name, Definition: &definitions, AutomationTemplates: &presets,
@@ -43,13 +43,10 @@ func TestAutomationTemplateLifecycleOnPostgres(t *testing.T) {
 	if len(first.Configuration.AutomationTemplates) != 1 || first.Configuration.AutomationTemplates[0].ID != presets[0].ID {
 		t.Fatalf("first template release lost its portable automation: %+v", first.Configuration.AutomationTemplates)
 	}
-	// Verify unchanged single-step old template keeps its exact legacy JSON shape (no actions/conditionMatch).
-	legacyPresetRaw, err := json.Marshal(first.Configuration.AutomationTemplates[0])
-	must(t, err)
-	var legacyPresetFields map[string]json.RawMessage
-	must(t, json.Unmarshal(legacyPresetRaw, &legacyPresetFields))
-	if legacyPresetFields["action"] == nil || legacyPresetFields["actions"] != nil || legacyPresetFields["conditionMatch"] != nil {
-		t.Fatalf("single-step template changed legacy JSON shape: %s", legacyPresetRaw)
+	preset := first.Configuration.AutomationTemplates[0]
+	if len(preset.Actions) != 1 || preset.Actions[0].Kind != "set_fields" || preset.ConditionMatch != "all" ||
+		len(preset.Conditions) != 1 || preset.Conditions[0].Operator != "eq" || string(preset.Conditions[0].Value) != `"urgent"` {
+		t.Fatalf("single-step template did not preserve its action or condition: %+v", preset)
 	}
 
 	create := configmodel.CreateProjectInput{Name: "带有待启用规则的项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision}
@@ -136,7 +133,7 @@ func TestAutomationMultiStepTemplateLifecycleOnPostgres(t *testing.T) {
 	release, err := world.Definition.PublishTemplateDraft(ctx, definitionActor(owner), template.ID, configmodel.PublishProjectTemplateDraftInput{DraftRevision: draft.DraftRevision})
 	must(t, err)
 	if len(release.Configuration.AutomationTemplates) != 1 || release.Configuration.AutomationTemplates[0].ConditionMatch != "any" ||
-		len(release.Configuration.AutomationTemplates[0].Actions) != 2 || !release.Configuration.AutomationTemplates[0].Action.IsZero() {
+		len(release.Configuration.AutomationTemplates[0].Actions) != 2 {
 		t.Fatalf("template release lost multi-step automation fields: %+v", release.Configuration.AutomationTemplates)
 	}
 
@@ -155,11 +152,11 @@ func TestAutomationMultiStepTemplateLifecycleOnPostgres(t *testing.T) {
 	activated, err := world.Automation.ActivateProjectAutomationTemplate(ctx, automationActor(owner), project.ID, "triage-multi",
 		automationmodel.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: catalog.ConfigRevision, InstallationID: credential.Installation.ID})
 	must(t, err)
-	if !activated.Enabled || activated.ConditionMatch != "any" || len(activated.Actions) != 2 || !activated.Action.IsZero() {
+	if !activated.Enabled || activated.ConditionMatch != "any" || len(activated.Actions) != 2 {
 		t.Fatalf("activated rule lost multi-step fields: %+v", activated)
 	}
 
-	createdItem, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+	createdItem, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "模板触发缺陷", Schedule: &workitemmodel.Schedule{DueDate: "2026-07-02"},
 	}, "")
 	must(t, err)
@@ -203,7 +200,7 @@ func TestAutomationMultiStepTemplateLifecycleOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	captured, err := world.Definition.CreateTemplate(ctx, definitionActor(owner), configmodel.CreateTemplateInput{
+	captured, err := projectfixture.CaptureTemplate(ctx, world.Definition, definitionActor(owner), configmodel.CreateTemplateInput{
 		Name: "从多步项目另存", ProjectID: project.ID,
 	})
 	must(t, err)
@@ -215,7 +212,7 @@ func TestAutomationMultiStepTemplateLifecycleOnPostgres(t *testing.T) {
 	}
 	capturedRule, hasCaptured := capturedByID["captured-multi"]
 	if len(capturedRelease.Configuration.AutomationTemplates) != 2 || !hasCaptured ||
-		capturedRule.ConditionMatch != "any" || len(capturedRule.Actions) != 2 || !capturedRule.Action.IsZero() ||
+		capturedRule.ConditionMatch != "any" || len(capturedRule.Actions) != 2 ||
 		capturedByID["triage-multi"].ConditionMatch != "any" || len(capturedByID["triage-multi"].Actions) != 2 ||
 		slices.ContainsFunc(capturedRelease.Configuration.AutomationTemplates, func(p automationmodel.AutomationTemplate) bool { return p.ID == "channel-multi" }) {
 		t.Fatalf("captured template did not preserve portable multi-step rules or leaked channel rule: %+v", capturedRelease.Configuration.AutomationTemplates)

@@ -25,6 +25,9 @@ func TestProjectPublicationDiagnosticsKeepFirstErrorAndLocateIndependentIssues(t
 		Rollups: []ProjectRollup{{ID: "total", Name: "工时合计", SourceTypeID: "asset", Operation: "count",
 			Path: []ProjectRollupHop{{RelationID: "bad-relation", Direction: "forward"}}}},
 	}
+	if err := normalizeProjectNodeFlowDraft(config.Workflows[0].NodeFlow); err != nil {
+		t.Fatal(err)
+	}
 	type finding struct {
 		code     string
 		location TemplatePublicationLocation

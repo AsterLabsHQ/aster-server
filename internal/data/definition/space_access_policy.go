@@ -30,7 +30,7 @@ func (s *Service) ReplaceSpaceAccessPolicy(ctx context.Context, actor definition
 	if actor.Kind() != authz.Member {
 		return definitionbiz.SpaceAccessPolicy{}, applicationOperationForbidden()
 	}
-	if input.ExpectedRevision < 0 || input.ApproverMemberIDs == nil || !validSpaceAccessApprovers(input.ApproverMemberIDs) {
+	if input.ExpectedRevision < 1 || input.ApproverMemberIDs == nil || !validSpaceAccessApprovers(input.ApproverMemberIDs) {
 		return definitionbiz.SpaceAccessPolicy{}, invalid("invalid_space_access_policy", "请提供当前访问设置修订号和完整的审批人列表，最多 50 个且不得重复")
 	}
 	approvers := slices.Clone(input.ApproverMemberIDs)
@@ -93,9 +93,9 @@ func staleSpaceAccessPolicy() error {
 }
 
 func readSpaceAccessPolicy(ctx context.Context, tx *sql.Tx, tenantID, spaceID string) (definitionbiz.SpaceAccessPolicy, error) {
-	policy := definitionbiz.SpaceAccessPolicy{ApproverMemberIDs: []string{}}
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT revision FROM space_access_policies
-		WHERE (tenant_id,space_id)=($1,$2)), 0)`, tenantID, spaceID).Scan(&policy.Revision); err != nil || policy.Revision == 0 {
+	var policy definitionbiz.SpaceAccessPolicy
+	if err := tx.QueryRowContext(ctx, `SELECT revision FROM space_access_policies
+		WHERE (tenant_id,space_id)=($1,$2)`, tenantID, spaceID).Scan(&policy.Revision); err != nil {
 		return policy, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT member_id FROM space_access_policy_approvers

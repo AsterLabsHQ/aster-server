@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"strconv"
 	"testing"
@@ -56,7 +57,7 @@ func installMetricDigestExecutor(t *testing.T, service *openplatformfixture.Serv
 	must(t, err)
 	credential, err := service.InstallApplication(ctx, subject, admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = service.SetApplicationProjectGrant(ctx, subject, admin.RequestID, credential.Installation.ID, project.ID, "editor")
+	_, err = service.PutApplicationProjectGrant(ctx, subject, admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	return credential
 }
@@ -100,7 +101,7 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	for _, sealed := range []string{"false", "true"} {
-		_, err := workItems.CreateRecord(ctx, adminWork, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "work", Title: "事项",
+		_, err := workItems.CreateWorkItem(ctx, adminWork, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "work", Title: "事项",
 			Values: map[string]json.RawMessage{"sealed": json.RawMessage(sealed)}}, "")
 		must(t, err)
 	}
@@ -131,11 +132,11 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 		Trigger: automationmodel.AutomationTrigger{EventType: "automation.recurring_scheduled", Schedule: &automationmodel.AutomationSchedule{
 			Frequency: "day", Every: 1, StartDate: nextDate, LocalTime: "09:00", TimeZone: "Asia/Shanghai",
 		}},
-		Action: automationmodel.AutomationAction{Kind: "send_metric_digest", Charts: refs, MemberIDs: []string{admin.MemberID, reader.MemberID}},
+		Actions: []automationmodel.AutomationAction{{Kind: "send_metric_digest", Charts: refs, MemberIDs: []string{admin.MemberID, reader.MemberID}}},
 	}
 	_, err = automations.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, membersRule, input)
 	must(t, err)
-	input.Action.MemberIDs, input.Action.ChannelID = nil, channel.Channel.ID
+	input.Actions[0].MemberIDs, input.Actions[0].ChannelID = nil, channel.Channel.ID
 	_, err = automations.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, channelRule, input)
 	must(t, err)
 	preview, err := automations.PreviewAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, membersRule, automationmodel.AutomationPreviewInput{})
@@ -289,11 +290,11 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 	for _, project := range []definitionmodel.Project{home, source} {
 		_, err = publishAPITestDefinition(ctx, definitions, adminDef, project.ID, configmodel.ProjectDefinition{Types: []configmodel.ProjectWorkItemType{{ID: "bug", Key: "bug", Name: "Bugs"}}})
 		must(t, err)
-		_, err = workItems.CreateRecord(ctx, adminWork, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "公开事项"}, "")
+		_, err = workItems.CreateWorkItem(ctx, adminWork, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "公开事项"}, "")
 		must(t, err)
 	}
 	credential := installMetricDigestExecutor(t, openPlatform, admin, home)
-	_, err = openPlatform.SetApplicationProjectGrant(ctx, metricDigestSubject(t, admin), admin.RequestID, credential.Installation.ID, source.ID, "viewer")
+	_, err = openPlatform.PutApplicationProjectGrant(ctx, metricDigestSubject(t, admin), admin.RequestID, credential.Installation.ID, source.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	input := viewsmodel.MetricChartInput{Name: "事项数量", Display: viewsmodel.MetricChartDisplay{Type: "indicator"},
 		Query: viewsmodel.PanoramaMetricQueryInput{Measures: []viewsmodel.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}}}
@@ -323,7 +324,7 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 		Name: "日报频道", Kind: "feishu_bot", EndpointURL: "https://bot.example/hooks/digest",
 	})
 	must(t, err)
-	_, err = workItems.CreateRecord(ctx, adminWork, source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "快照之后新增"}, "")
+	_, err = workItems.CreateWorkItem(ctx, adminWork, source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "快照之后新增"}, "")
 	must(t, err)
 	const ruleID = "multi-source-metric-digest"
 	ruleInput := automationmodel.AutomationRuleInput{
@@ -331,11 +332,11 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 		Trigger: automationmodel.AutomationTrigger{EventType: "automation.recurring_scheduled", Schedule: &automationmodel.AutomationSchedule{
 			Frequency: "day", Every: 1, StartDate: time.Now().UTC().AddDate(0, 0, 1).Format(time.DateOnly), LocalTime: "09:00", TimeZone: "UTC",
 		}},
-		Action: automationmodel.AutomationAction{Kind: "send_metric_digest", ChannelID: channel.Channel.ID, Charts: []viewsmodel.MetricChartRef{
+		Actions: []automationmodel.AutomationAction{{Kind: "send_metric_digest", ChannelID: channel.Channel.ID, Charts: []viewsmodel.MetricChartRef{
 			panoramaRef,
 			{Kind: "metric_board", BoardID: spaceBoard.ID, ChartID: spaceChart.ID},
 			{Kind: "project_view", ProjectID: home.ID, ViewID: view.ID, ChartID: projectChart.ID},
-		}},
+		}}},
 	}
 	_, err = automations.PutAutomationRule(ctx, metricDigestAutomationActor(t, publisher), home.ID, ruleID, ruleInput)
 	requireMetricSnapshotError(t, err, http.StatusConflict, "metric_chart_unavailable")

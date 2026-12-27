@@ -40,10 +40,6 @@ func (s *Service) ApplicationProjectGrants(ctx context.Context, subject authz.Su
 	return grants, err
 }
 
-func (s *Service) SetApplicationProjectGrant(ctx context.Context, subject authz.Subject, requestID, installationID, projectID, role string) (openplatformbiz.ApplicationProjectGrant, error) {
-	return s.PutApplicationProjectGrant(ctx, subject, requestID, installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: role})
-}
-
 func (s *Service) PutApplicationProjectGrant(ctx context.Context, subject authz.Subject, requestID, installationID, projectID string, input openplatformbiz.SetApplicationProjectGrantInput) (openplatformbiz.ApplicationProjectGrant, error) {
 	if input.Role != "viewer" && input.Role != "editor" {
 		return openplatformbiz.ApplicationProjectGrant{}, errs.Invalid("invalid_application_project_role", "应用项目权限只能是观察者或编辑者")
@@ -62,13 +58,12 @@ func (s *Service) PutApplicationProjectGrant(ctx context.Context, subject authz.
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		allowed, valid := input.ResolveAutomationAssignment(previous)
-		if !valid {
+		if input.AutomationAssign && input.Role != "editor" {
 			return errs.Invalid("invalid_automation_assignment_grant", "仅项目编辑者可获自动化指派权限")
 		}
 		grant = previous
 		grant.Role = input.Role
-		grant.AutomationAssign = allowed
+		grant.AutomationAssign = input.AutomationAssign
 		if grant == previous {
 			return nil
 		}

@@ -106,9 +106,9 @@ func TestFixedPanoramaViewMembershipTransport(t *testing.T) {
 		t.Fatal("malformed panorama settings reached storage")
 	}
 
-	legacy := send(http.MethodPost, collection, base+`}`, testToken, http.StatusCreated)
-	if data.viewInput.Scope != "" || data.viewInput.Records != nil || strings.Contains(legacy.Body.String(), `"scope"`) {
-		t.Fatalf("existing create did not retain condition scope: %+v %s", data.viewInput, legacy.Body)
+	conditional := send(http.MethodPost, collection, base+`,"scope":"condition"}`, testToken, http.StatusCreated)
+	if data.viewInput.Scope != "condition" || data.viewInput.Records != nil || !strings.Contains(conditional.Body.String(), `"scope":"condition"`) {
+		t.Fatalf("condition scope did not round-trip: %+v %s", data.viewInput, conditional.Body)
 	}
 	const edit = `{"revision":"` + panoramaPinsFirst + `","addRecords":[` + refOne + `],"removeRecords":[` + refTwo + `]}`
 	notFixed := send(http.MethodPatch, membership, edit, testToken, http.StatusConflict)

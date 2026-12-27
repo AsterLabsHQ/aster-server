@@ -69,7 +69,7 @@ func TestAgentWorkItemEventsOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(kind, title, key string, ids ...string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, actor, project.ID, workitemmodel.CreateWorkItemInput{
+		record, err := world.WorkItems.CreateWorkItem(ctx, actor, project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: kind, Title: title, AssigneeIDs: ids,
 		}, key)
 		must(t, err)

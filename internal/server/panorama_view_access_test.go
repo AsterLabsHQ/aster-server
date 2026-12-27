@@ -67,7 +67,7 @@ func (s *panoramaAccessHTTPStore) UpdatePanoramaViewAccess(_ context.Context, ac
 	}
 	current := input
 	if current.GroupGrants == nil {
-		current.GroupGrants = s.policy.GroupGrants
+		current.GroupGrants = []viewsmodel.ViewAccessGroupGrant{}
 	}
 	current.Revision = panoramaACLSecond
 	if s.policy.Revision == panoramaACLSecond {
@@ -131,7 +131,7 @@ func TestPanoramaViewAccessTransport(t *testing.T) {
 	if strings.Contains(created.Body.String(), `"access"`) || strings.Contains(created.Body.String(), `"groupGrants"`) {
 		t.Fatalf("panorama metadata exposed the access roster: %s", created.Body)
 	}
-	const update = `{"mode":"restricted","grants":[],"revision":"` + panoramaACLFirst + `"}`
+	const update = `{"mode":"restricted","grants":[],"groupGrants":[],"revision":"` + panoramaACLFirst + `"}`
 	send(http.MethodGet, access, "", "", http.StatusUnauthorized)
 	send(http.MethodGet, access, "", oauthTestAccessToken, http.StatusForbidden)
 	send(http.MethodPut, access, update, oauthTestAccessToken, http.StatusForbidden)
@@ -145,10 +145,11 @@ func TestPanoramaViewAccessTransport(t *testing.T) {
 		t.Fatalf("unexpected panorama access response or actor: %s %+v", current.Body, data.actor)
 	}
 	for _, malformed := range []string{
-		`{"mode":"restricted","grants":[],"revision":1}`,
-		`{"mode":"restricted","grants":[],"revision":"not-an-access-token"}`,
-		`{"mode":"project","grants":[],"revision":"` + panoramaACLFirst + `"}`,
-		`{"mode":"restricted","grants":[]}`,
+		`{"mode":"restricted","grants":[],"revision":"` + panoramaACLFirst + `"}`,
+		`{"mode":"restricted","grants":[],"groupGrants":[],"revision":1}`,
+		`{"mode":"restricted","grants":[],"groupGrants":[],"revision":"not-an-access-token"}`,
+		`{"mode":"project","grants":[],"groupGrants":[],"revision":"` + panoramaACLFirst + `"}`,
+		`{"mode":"restricted","grants":[],"groupGrants":[]}`,
 		`{"mode":"restricted","groupGrants":[],"revision":"` + panoramaACLFirst + `"}`,
 		`{"mode":"restricted","grants":[],"groupGrants":null,"revision":"` + panoramaACLFirst + `"}`,
 		`{"mode":"restricted","grants":[],"groupGrants":[{"groupId":"team","role":"viewer","Role":"collaborator"}],"revision":"` + panoramaACLFirst + `"}`,
@@ -159,9 +160,9 @@ func TestPanoramaViewAccessTransport(t *testing.T) {
 		t.Fatal("invalid panorama access update reached storage")
 	}
 	updated := send(http.MethodPut, access, update, testToken, http.StatusOK)
-	if data.update == nil || data.update.GroupGrants != nil || !strings.Contains(updated.Body.String(), `"revision":"`+panoramaACLSecond+`"`) ||
-		!strings.Contains(updated.Body.String(), `"groupId":"review-team"`) {
-		t.Fatalf("omitted group grants did not preserve the prior roster: %s", updated.Body)
+	if data.update == nil || len(data.update.GroupGrants) != 0 || !strings.Contains(updated.Body.String(), `"revision":"`+panoramaACLSecond+`"`) ||
+		!strings.Contains(updated.Body.String(), `"groupGrants":[]`) {
+		t.Fatalf("update kept group grants: %s", updated.Body)
 	}
 	stale := send(http.MethodPut, access, update, testToken, http.StatusConflict)
 	if !strings.Contains(stale.Body.String(), `"stale_panorama_view_revision"`) {

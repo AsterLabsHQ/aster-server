@@ -46,42 +46,24 @@ func NormalizeAutomationTemplate(preset *AutomationTemplate, seen map[string]boo
 		return TemplateError(preset.ID, err)
 	}
 	preset.Conditions = NormalizeConditions(preset.Conditions)
-	if preset.Trigger.Deadline != nil && preset.Trigger.Deadline.Recurrence != nil && preset.Trigger.Deadline.Recurrence.StopWhen != nil {
-		deadline := *preset.Trigger.Deadline
-		recurrence := *deadline.Recurrence
-		recurrence.StopWhen = NormalizeConditions(recurrence.StopWhen)
-		deadline.Recurrence = &recurrence
-		preset.Trigger.Deadline = &deadline
-	}
-	actions, _, err := ResolveAutomationActions(preset.Action, preset.Actions)
+	preset.Trigger.NormalizeSelectors()
+	actions, err := NormalizeActions(preset.Actions)
 	if err != nil {
 		return TemplateError(preset.ID, err)
 	}
-	for i := range actions {
-		if actions[i].Kind == "send_channel_message" {
+	for _, action := range actions {
+		if action.Kind == "send_channel_message" {
 			return errs.Invalid("invalid_automation_template", "外部通知渠道归属空间，须在项目规则中选择")
 		}
-		if actions[i].Kind == "send_metric_digest" {
+		if action.Kind == "send_metric_digest" {
 			return errs.Invalid("invalid_automation_template", "度量摘要引用已保存图表和发送目标，须在项目规则中配置")
 		}
-		actions[i].Normalize()
 	}
-	if conditionMatch == ConditionMatchAny {
-		preset.ConditionMatch = ConditionMatchAny
-	} else {
-		preset.ConditionMatch = ""
-	}
-	if len(actions) == 1 {
-		preset.Action = actions[0]
-		preset.Actions = nil
-	} else {
-		preset.Action = AutomationAction{}
-		preset.Actions = actions
-	}
+	preset.ConditionMatch = conditionMatch
+	preset.Actions = actions
 	if err := validate(preset.Trigger, conditionMatch, preset.Conditions, actions); err != nil {
 		return TemplateError(preset.ID, err)
 	}
-	preset.Trigger.NormalizeSelectors()
 	return nil
 }
 

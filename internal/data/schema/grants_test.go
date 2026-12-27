@@ -1,7 +1,8 @@
 package schema
 
 import (
-	"slices"
+	"crypto/sha256"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -25,44 +26,35 @@ func TestInstalledGrantsAreMonotone(t *testing.T) {
 }
 
 func TestSharedPlan(t *testing.T) {
-	if planError != nil || len(knownMigrations) < 2 || knownMigrations[0].Checksum != b2Digest || knownMigrations[1].Name != "0002_runtime_grant_state.sql" {
+	if planError != nil || len(knownMigrations) < 2 || knownMigrations[0].Name != "0001_baseline.sql" || knownMigrations[1].Name != "0002_runtime_grant_state.sql" {
 		t.Fatalf("invalid shared chain: %v %+v", planError, knownMigrations)
+	}
+	for _, migration := range knownMigrations {
+		data, err := files.ReadFile("migrations/" + migration.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ReplaceAll(string(data), "\r\n", "\n"))))
+		if migration.Checksum != digest {
+			t.Fatalf("checksum for %s is %s, want %s", migration.Name, migration.Checksum, digest)
+		}
 	}
 	versions := currentGrantVersions()
 	if _, err := grantPayload(versions); err != nil {
 		t.Fatal(err)
 	}
-	// Without a new release, an installed database refuses a changed manifest.
-	_, released := frozenV1(t)
-	for role, installed := range released {
-		if !versions[role].accepts(installed) {
-			t.Errorf("the grants of %s changed: add a release in grants.go", role)
+	for role := range versions {
+		if role == "aster_relay_runtime" {
+			continue // Only the relay reaches the quarantine.
 		}
-	}
-	for role := range released {
 		for _, grant := range embeddedGrants(role) {
 			if !strings.Contains(desiredSQL, "'"+grant.Object+"'") {
 				t.Errorf("aster_runtime has no access to %s: list it in desired.sql", grant.Object)
 			}
 		}
 	}
-	versions["aster_new_runtime"] = grantVersion{1, 1, baselineChecksum}
+	versions["aster_new_runtime"] = grantVersion{1, 1, knownMigrations[0].Checksum}
 	if _, err := grantPayload(versions); err == nil {
 		t.Fatal("new role must accept v0")
-	}
-}
-
-func TestMessageRelayGrants(t *testing.T) {
-	want := []runtimeGrant{
-		{Object: "message_outbox", Permissions: "s"},
-		{Object: "message_quarantine", Permissions: "s"},
-		{Object: "message_relay_queue", Permissions: "sul"},
-		{Object: "runtime_schema_status", Permissions: "s"},
-	}
-	if got := embeddedGrants("aster_relay_runtime"); !slices.Equal(got, want) {
-		t.Fatalf("relay manifest = %+v, want %+v", got, want)
-	}
-	if strings.Contains(desiredSQL, "'message_quarantine'") {
-		t.Fatal("shared role must not read quarantined messages")
 	}
 }

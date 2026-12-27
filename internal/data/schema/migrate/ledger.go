@@ -12,9 +12,7 @@ var ErrHistory = errors.New("incompatible migration history")
 
 const (
 	sharedBaseline = "0001_baseline.sql"
-	// #111, c5c738fccf6bcedc780a2833bdc63b17de97b71b, including records.runtime_lock.
-	sharedDigest = "f44273ef255ec9ae2519d64a2f817d42d36b14689dc618f1195fb148c12431ef"
-	grantState   = "0002_runtime_grant_state.sql"
+	grantState     = "0002_runtime_grant_state.sql"
 )
 
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -27,54 +25,20 @@ const ledger = `CREATE TABLE IF NOT EXISTS schema_migrations (
     applied_at timestamptz NOT NULL DEFAULT now()
 )`
 
-// Keep the relation OID, applied_at and dependent B2 views. No intermediate
-// one-row versioned ledger may become visible to a B2 migrator.
-const upgrade = `ALTER TABLE schema_migrations
-    DROP CONSTRAINT schema_migrations_pkey;
-ALTER TABLE schema_migrations
-    ADD COLUMN version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
-    ADD PRIMARY KEY (version),
-    ADD UNIQUE (name),
-    ADD CHECK (name ~ '^[0-9]{4}_[a-z0-9_]+\.sql$'),
-    ADD COLUMN min_compatible_version bigint NOT NULL DEFAULT 0 CHECK (min_compatible_version >= 0 AND min_compatible_version <= version),
-    ADD COLUMN state text NOT NULL DEFAULT 'applied' CHECK (state IN ('applying', 'applied')),
-    ADD COLUMN target_oid oid;
-ALTER TABLE schema_migrations ALTER COLUMN version DROP DEFAULT`
-
 func (p Plan) inspect(ctx context.Context, tx *sql.Tx, recovery int64) (int, error) {
-	var exists, versioned bool
-	err := tx.QueryRowContext(ctx, `SELECT true, EXISTS (
-        SELECT FROM pg_catalog.pg_attribute a
-        WHERE a.attrelid = c.oid AND a.attname = 'version' AND NOT a.attisdropped)
-        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = current_schema() AND c.relname = 'schema_migrations' AND c.relkind = 'r'`).Scan(&exists, &versioned)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+        SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = current_schema() AND c.relname = 'schema_migrations' AND c.relkind = 'r'
+    )`).Scan(&exists); err != nil {
 		return 0, err
 	}
 	if !exists {
 		if recovery != 0 {
 			return 0, ErrHistory
 		}
-		_, err = tx.ExecContext(ctx, ledger)
+		_, err := tx.ExecContext(ctx, ledger)
 		return 0, err
-	}
-	if !versioned {
-		if recovery != 0 || p.steps[0].Name != sharedBaseline {
-			return 0, ErrHistory
-		}
-		var valid bool
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) = 1 AND count(*) FILTER (WHERE name = $1 AND checksum = $2) = 1
-            FROM schema_migrations`, sharedBaseline, sharedDigest).Scan(&valid); err != nil {
-			return 0, err
-		}
-		if !valid {
-			return 0, ErrHistory
-		}
-		if err := checkB2Views(ctx, tx); err != nil {
-			return 0, err
-		}
-		_, err = tx.ExecContext(ctx, upgrade)
-		return 1, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT version, name, checksum, min_compatible_version, state FROM schema_migrations ORDER BY version`)
 	if err != nil {

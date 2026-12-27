@@ -354,7 +354,7 @@ func (l *sq6Load) writeIteration(ctx context.Context, projectID, ruleID string, 
 	actor := l.manifest.Admin
 	actor.RequestID = request + "-create"
 	start := time.Now()
-	record, err := l.workItems.CreateRecord(ctx, actor, projectID, workitemmodel.CreateWorkItemInput{
+	record, err := l.workItems.CreateWorkItem(ctx, actor, projectID, workitemmodel.CreateWorkItemInput{
 		TypeID: "requirement", WorkflowID: "requirement-flow", Title: "SQ6 " + request,
 		Values: map[string]json.RawMessage{
 			"requirement_priority": json.RawMessage(`"normal"`),

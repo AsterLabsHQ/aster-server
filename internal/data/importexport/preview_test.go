@@ -52,7 +52,7 @@ func TestUpdatePreviewRequiresBothActionsOnPostgres(t *testing.T) {
 	for _, kind := range []string{"bug", "requirement"} {
 		create := func(title string) string {
 			t.Helper()
-			item, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+			item, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 				TypeID: kind, Title: title,
 			}, "")
 			must(t, err)

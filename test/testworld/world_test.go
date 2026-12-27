@@ -42,10 +42,12 @@ func TestCaptureComparesEveryObservablePage(t *testing.T) {
 }
 
 func TestCaptureFollowsOpaqueCursorAndProbesFeedTerminal(t *testing.T) {
-	run := func(nonce byte, shape byte, last string) []Response {
+	run := func(nonce byte, size int, last string) []Response {
 		t.Helper()
-		firstCursor := base64.RawURLEncoding.EncodeToString([]byte{shape, nonce, 1})
-		lastCursor := base64.RawURLEncoding.EncodeToString([]byte{shape, nonce, 2})
+		seal := func(page byte) string {
+			return base64.RawURLEncoding.EncodeToString(append(make([]byte, size), nonce, page))
+		}
+		firstCursor, lastCursor := seal(1), seal(2)
 		query := Query{
 			Pagination: Pagination{CursorField: "nextCursor", MoreField: "hasMore", Opaque: true},
 			Fetch: func(cursor string) (Response, error) {
@@ -77,7 +79,7 @@ func TestCaptureFollowsOpaqueCursorAndProbesFeedTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := Equal(before, run(20, 4, "")); err == nil {
-		t.Fatal("wire cursor change was not detected")
+		t.Fatal("cursor length change was not detected")
 	}
 	if err := Equal(before, run(20, 3, "3")); err == nil {
 		t.Fatal("new items after terminal cursor were not detected")

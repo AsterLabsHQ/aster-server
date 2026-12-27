@@ -290,6 +290,7 @@ func checkServiceStartup(t *testing.T, db *sql.DB, provision string) {
 		}
 		check(relay, true)
 		check(shared, false)
+		assertRuntimeMutationDenied(t, shared, "SELECT * FROM message_quarantine")
 		check(legacy, false)
 		for _, service := range services {
 			check(pools[service], false)

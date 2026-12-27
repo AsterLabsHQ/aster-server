@@ -130,10 +130,10 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	for _, project := range []definitionmodel.Project{projectA, projectB} {
 		_, err := publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, definition)
 		must(t, err)
-		_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "公共项"}, "")
+		_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "公共项"}, "")
 		must(t, err)
 	}
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), projectA.ID, workitemmodel.CreateWorkItemInput{TypeID: "sealed", Title: "受限项"}, "")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), projectA.ID, workitemmodel.CreateWorkItemInput{TypeID: "sealed", Title: "受限项"}, "")
 	must(t, err)
 	view, err := repo.Views.CreatePanoramaView(ctx, viewsActorForAPITest(t, admin), viewsmodel.PanoramaViewInput{Name: "全景公共汇总", SpaceID: projectA.SpaceID, Visibility: "shared",
 		Sources: []viewsmodel.PanoramaViewSource{{ProjectID: projectA.ID, TypeID: "bug"}, {ProjectID: projectA.ID, TypeID: "sealed"}, {ProjectID: projectB.ID, TypeID: "bug"}},
@@ -148,7 +148,7 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	app := issueViewFixtureApp(t, repo, credential, scopes)
 	_, err = repo.Views.PanoramaMetricCharts(ctx, viewsActorForAPITest(t, app), view.ID)
 	requireMetricSnapshotError(t, err, http.StatusNotFound, "panorama_view_not_found")
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, projectB.ID, "viewer")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, projectB.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	listed, err := repo.Views.PanoramaMetricCharts(ctx, viewsActorForAPITest(t, app), view.ID)
 	must(t, err)
@@ -228,7 +228,7 @@ func TestSavedPanoramaChartApplicationReadsRequireEverySourceGrantOnPostgres(t *
 	must(t, err)
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), donor.ID, definition)
 	must(t, err)
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), donor.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "应用无权查看"}, "")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), donor.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "应用无权查看"}, "")
 	must(t, err)
 	nextSources := append(slices.Clone(view.Sources), viewsmodel.PanoramaViewSource{ProjectID: donor.ID, TypeID: "bug"})
 	_, err = repo.Views.UpdatePanoramaView(ctx, viewsActorForAPITest(t, admin), view.ID, viewsmodel.PanoramaViewEditInput{Revision: view.Revision, Sources: &nextSources})

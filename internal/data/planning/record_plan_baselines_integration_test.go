@@ -65,7 +65,7 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Verify template import rewrites baseline.editorRoleIds when role is renamed.
-	captured, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(admin), configmodel.CreateTemplateInput{
+	captured, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(admin), configmodel.CreateTemplateInput{
 		ProjectID: project.ID, Name: "基线模板",
 	})
 	must(t, err)
@@ -110,7 +110,7 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 	}
 
 	// Disabled type rejects baseline creation.
-	disabledRec, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	disabledRec, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "disabled-item", Title: "普通需求",
 	}, "")
 	must(t, err)
@@ -118,18 +118,18 @@ func TestRecordPlanBaselineConfigAndLifecycleOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "plan_baseline_disabled")
 
 	// Create enabled record with public task + restricted task.
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:          "delivery",
 		Title:           "核心计划需求",
 		RoleAssignments: map[string][]string{"pm": {roleEditor.MemberID}},
 	}, "")
 	must(t, err)
-	openTask, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	openTask, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "原始任务标题",
 		Schedule: &workitemmodel.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-03"},
 	}, "")
 	must(t, err)
-	secretTask, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	secretTask, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "secret-task", OwnerID: root.ID, Title: "绝密任务标题",
 		Schedule: &workitemmodel.Schedule{StartDate: "2026-06-02", DueDate: "2026-06-04"},
 	}, "")
@@ -269,11 +269,11 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 		Name: "草稿与批量基线项目", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
 
-	r1, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "需求一"}, "")
+	r1, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "需求一"}, "")
 	must(t, err)
-	r2, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "no-baseline", Title: "需求二"}, "")
+	r2, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "no-baseline", Title: "需求二"}, "")
 	must(t, err)
-	t1, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	t1, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "sub-task", OwnerID: r1.ID, Title: "任务一",
 		Schedule: &workitemmodel.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"},
 	}, "")
@@ -353,7 +353,7 @@ func TestRecordPlanBaselineDraftPublishAndBatchCreateOnPostgres(t *testing.T) {
 	}
 
 	// Batch create: r3 (ok), r1 (plan_baseline_limit), r2 (plan_baseline_disabled).
-	r3, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "需求三"}, "")
+	r3, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "需求三"}, "")
 	must(t, err)
 	batch, err := repo.Planning.BatchCreateRecordPlanBaselines(ctx, planningActor(admin), project.ID, planningbiz.BatchCreateRecordPlanBaselinesInput{
 		RecordIDs: []string{r3.ID, r1.ID, r2.ID},

@@ -57,9 +57,9 @@ func TestPinnedAttachmentWaitingForPlanPrerequisiteOnPostgres(t *testing.T) {
 				return project
 			}
 			upstream, project := createProject("上游流程"), createProject("证据验收")
-			source, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), upstream.ID, workitemmodel.CreateWorkItemInput{TypeID: "step", Title: "尚未完成的上游工序"}, "")
+			source, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), upstream.ID, workitemmodel.CreateWorkItemInput{TypeID: "step", Title: "尚未完成的上游工序"}, "")
 			must(t, err)
-			item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "按审核路径收集证据",
+			item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "按审核路径收集证据",
 				RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")
 			must(t, err)
 			_, err = repo.Planning.UpdateCrossProjectPlanDependency(ctx, planningActorForAPITest(t, admin), project.ID, item.ID, planningmodel.UpdateCrossProjectPlanDependencyInput{

@@ -188,7 +188,7 @@ func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platform 
 	archiveMust(t, err)
 	installation, err := platform.InstallApplication(ctx, administrator, "", openplatformbiz.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	archiveMust(t, err)
-	_, err = platform.SetApplicationProjectGrant(ctx, administrator, "", installation.Installation.ID, project.ID, "viewer")
+	_, err = platform.PutApplicationProjectGrant(ctx, administrator, "", installation.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	archiveMust(t, err)
 	seed := make([]byte, 32)
 	_, err = rand.Read(seed)
@@ -329,7 +329,7 @@ func restoreWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platfo
 
 func createWebhookArchiveRecord(t *testing.T, ctx context.Context, workItems *workitemdata.Service, owner authz.Subject, id, title string) workitembiz.Record {
 	t.Helper()
-	record, err := workItems.CreateRecord(ctx, workitembiz.Actor{Subject: owner}, id, workitembiz.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
+	record, err := workItems.CreateWorkItem(ctx, workitembiz.Actor{Subject: owner}, id, workitembiz.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
 	archiveMust(t, err)
 	return record
 }

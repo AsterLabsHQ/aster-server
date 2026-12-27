@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	"github.com/google/uuid"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
@@ -709,12 +710,8 @@ func decodeWorkTimeEntryCursor(raw, scope string) (workTimeEntryCursor, error) {
 		return workTimeEntryCursor{}, nil
 	}
 	bad := errs.Invalid("invalid_cursor", "工时记录的分页标识无效或不属于此查询")
-	if len(raw) > 512 {
-		return workTimeEntryCursor{}, bad
-	}
-	decoded, err := base64.RawURLEncoding.Strict().DecodeString(raw)
 	var position workTimeEntryCursor
-	if err != nil || json.Unmarshal(decoded, &position) != nil || position.Scope != scope ||
+	if !validate.DecodeCursor(raw, 512, &position) || position.Scope != scope ||
 		position.Date == "" || !planningbiz.ValidScheduleDate(position.Date) || !validWorkTimeEntryID(position.ID) {
 		return workTimeEntryCursor{}, bad
 	}

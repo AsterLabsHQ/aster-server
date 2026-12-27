@@ -34,7 +34,7 @@ func TestSQ6DeliveryReconcilesRealCursorAndTerminalSinksOnPostgres(t *testing.T)
 	service := benchmarkWorkItems(platformdb.NewTxManager(conn), benchmarkCrossSpace(conn).Hooks())
 	create := func(project, title string) workitembiz.Record {
 		t.Helper()
-		rec, err := service.CreateRecord(ctx, m.Admin, project, workitembiz.CreateWorkItemInput{
+		rec, err := service.CreateWorkItem(ctx, m.Admin, project, workitembiz.CreateWorkItemInput{
 			TypeID: "requirement", Title: title,
 			Values: map[string]json.RawMessage{
 				"requirement_priority": json.RawMessage(`"high"`),

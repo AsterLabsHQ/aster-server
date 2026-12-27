@@ -38,11 +38,11 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 		return result
 	}
 	source, target := createProject("上游工序"), createProject("下游节点")
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), target.ID, workitemmodel.CreateWorkItemInput{
+	root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), target.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "重试启动", RoleAssignments: map[string][]string{"lead": {actor.MemberID}},
 	}, "")
 	must(t, err)
-	task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "step", Title: "执行工序"}, "")
+	task, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "step", Title: "执行工序"}, "")
 	must(t, err)
 	underway, complete := "in_progress", "done"
 	task, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), source.ID, task.ID, workitemtx.UpdateRecordTxInput{Revision: task.Revision, Status: &underway})
@@ -70,7 +70,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	receivingProject, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{
 		Name: "依赖启动联动接收项目", SpaceID: receivingSpace.ID, TemplateID: receivingRelease.ID, TemplateRevision: receivingRelease.Revision})
 	must(t, err)
-	receivingRecord, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), receivingProject.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "等待实施节点到达"}, "")
+	receivingRecord, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), receivingProject.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "等待实施节点到达"}, "")
 	must(t, err)
 	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(actor), space.ID, crossspacemodel.CreateCrossSpaceRelationInput{
 		Name: "实施启动联动", ReverseName: "实施来源",

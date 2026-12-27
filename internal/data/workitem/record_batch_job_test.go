@@ -84,7 +84,7 @@ func TestMemberHandoverDisabledOwnerOnPostgres(t *testing.T) {
 		_, err := world.Definition.SetProjectMember(ctx, manager, project.ID, id, "editor")
 		mustWI(t, err)
 	}
-	item, err := world.WorkItems.CreateRecord(ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
+	item, err := world.WorkItems.CreateWorkItem(ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "交付工作", AssigneeIDs: []string{"zhou", "chen", admin.MemberID()},
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID()}, "qa": {"zhou"}},
 	}, "")
@@ -352,7 +352,7 @@ func TestMemberHandoverViewerSuccessorAndDemotionOnPostgres(t *testing.T) {
 	mustWI(t, err)
 	_, err = world.Definition.SetProjectMember(ctx, manager, project.ID, "chen", "admin")
 	mustWI(t, err)
-	item, err := world.WorkItems.CreateRecord(ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
+	item, err := world.WorkItems.CreateWorkItem(ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "角色联动交接", AssigneeIDs: []string{"zhou"},
 		RoleAssignments: map[string][]string{"lead": {"zhou"}, "qa": {"zhou"}},
 	}, "")

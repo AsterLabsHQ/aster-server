@@ -54,8 +54,8 @@ func TestCollectProjectAutomationIssues(t *testing.T) {
 			{ID: "target", Fields: []Field{{ID: "category", Kind: "select", Options: []Option{{ID: "old"}, {ID: "leaf", ParentID: "old"}}}}},
 		},
 		AutomationTemplates: []AutomationTemplate{
-			{ID: "first", Name: "更新", Trigger: missing, Action: set},
-			{ID: "second", Name: "创建", Trigger: missing, Action: create},
+			{ID: "first", Name: "更新", Trigger: missing, Actions: []AutomationAction{set}},
+			{ID: "second", Name: "创建", Trigger: missing, Actions: []AutomationAction{create}},
 		},
 	}
 	if !HasNewlyUnavailableOptions(ProjectConfig{}, config) || HasNewlyUnavailableOptions(config, config) {

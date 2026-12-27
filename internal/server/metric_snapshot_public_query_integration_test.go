@@ -66,7 +66,7 @@ func TestMetricSnapshotPublicObjectAndFormulaProofsOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(input workitemmodel.CreateWorkItemInput) workitemmodel.Record {
 		t.Helper()
-		record, err := workItems.CreateRecord(ctx, workItemActor, project.ID, input, "")
+		record, err := workItems.CreateWorkItem(ctx, workItemActor, project.ID, input, "")
 		must(t, err)
 		return record
 	}

@@ -40,10 +40,10 @@ func TestMetricChartCSVUsesAuthorizedBucketShapeAndExactDecimals(t *testing.T) {
 		{
 			name: "single",
 			query: metricsquery.PanoramaMetricQueryInput{
-				Dimension: &metricsquery.PanoramaMetricDimension{Kind: "column", ColumnID: "label"},
-				Measures:  query.Measures,
+				Dimensions: []metricsquery.PanoramaMetricDimension{{Kind: "column", ColumnID: "label"}},
+				Measures:   query.Measures,
 			},
-			buckets: []metricsquery.PanoramaMetricBucket{{Key: &singleGroup, RowCount: 1, Values: map[string]*string{}}},
+			buckets: []metricsquery.PanoramaMetricBucket{{Keys: []*string{&singleGroup}, RowCount: 1, Values: map[string]*string{}}},
 			want:    [][]string{{"group:label", "row_count", "metric:second", "metric:first"}, {"'" + singleGroup, "1", "", ""}},
 		},
 		{

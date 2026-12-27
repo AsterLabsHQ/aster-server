@@ -10,7 +10,7 @@ type ProjectCrossSpaceFieldBinding struct {
 	TypeID         string                    `json:"typeId"`
 	FieldID        string                    `json:"fieldId"`
 	RelationID     string                    `json:"relationId"`
-	CandidateScope *CrossSpaceCandidateScope `json:"candidateScope,omitempty"`
+	CandidateScope *CrossSpaceCandidateScope `json:"candidateScope"`
 }
 
 type ProjectCrossSpaceField struct {
@@ -21,7 +21,9 @@ type ProjectCrossSpaceField struct {
 }
 
 type ProjectCrossSpaceFieldBindingOption struct {
-	ProjectCrossSpaceFieldBinding
+	TypeID                string                                `json:"typeId"`
+	FieldID               string                                `json:"fieldId"`
+	RelationID            string                                `json:"relationId"`
 	Name                  string                                `json:"name"`
 	Max                   *int                                  `json:"max,omitempty"`
 	CandidateFields       []CrossSpaceCandidateField            `json:"candidateFields,omitempty"`
@@ -83,8 +85,8 @@ func FieldBindingOption(projectID, typeID string, workflows []string, field Proj
 		return ProjectCrossSpaceFieldBindingOption{}, false
 	}
 	return ProjectCrossSpaceFieldBindingOption{
-		ProjectCrossSpaceFieldBinding: ProjectCrossSpaceFieldBinding{TypeID: typeID, FieldID: field.ID, RelationID: relation.ID},
-		Name:                          name, Max: limit,
+		TypeID: typeID, FieldID: field.ID, RelationID: relation.ID,
+		Name: name, Max: limit,
 	}, true
 }
 

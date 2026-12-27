@@ -41,7 +41,8 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	calendar, err := repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{
-		WorkingWeekdays: []int{1, 2, 3, 4, 5},
+		StandardDailyMinutes: 480,
+		WorkingWeekdays:      []int{1, 2, 3, 4, 5},
 		Rules: []planningfixture.WorkCalendarRule{
 			{Date: "2026-12-10", Working: false},
 			{Date: "2026-12-12", Working: true},
@@ -50,7 +51,7 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(kind, owner, title string, schedule *planningbiz.Schedule) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: kind, OwnerID: owner, Title: title, Schedule: (*workitemmodel.Schedule)(schedule),
 		}, "")
 		must(t, err)

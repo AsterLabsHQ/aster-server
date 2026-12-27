@@ -121,7 +121,7 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 	execViews(t, db, `INSERT INTO project_members (tenant_id,project_id,member_id,role) VALUES ($1,$2,$3,'admin'),($1,$2,$4,'editor')`,
 		w.tenantID, w.projectID, w.admin.MemberID(), w.member.MemberID())
 	execViews(t, db, `INSERT INTO entity_types (tenant_id,project_id,id,key,name) VALUES ($1,$2,'task','task','Task')`, w.tenantID, w.projectID)
-	execViews(t, db, `INSERT INTO project_record_flows (tenant_id,project_id,config_revision,type_id,flow_key,snapshot) VALUES ($1,$2,1,'task','default','{}')`, w.tenantID, w.projectID)
+	execViews(t, db, `INSERT INTO project_record_flows (tenant_id,project_id,config_revision,type_id,flow_key,snapshot) VALUES ($1,$2,1,'task','','{}')`, w.tenantID, w.projectID)
 	execViews(t, db, `INSERT INTO tenant_permission_groups (tenant_id,id,name,space_id) VALUES ($1,$2,$2,$3)`, w.tenantID, w.groupID, w.spaceID)
 	execViews(t, db, `INSERT INTO tenant_permission_group_members (tenant_id,group_id,member_id) VALUES ($1,$2,$3)`, w.tenantID, w.groupID, w.member.MemberID())
 
@@ -132,7 +132,7 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 	mustViews(t, err)
 	for _, rec := range []struct{ id, title string }{{w.recordA, "Item A"}, {w.recordB, "Item B"}} {
 		execViews(t, db, `INSERT INTO records (tenant_id,project_id,id,type_id,title,status,config_revision,flow_key)
-			VALUES ($1,$2,$3,'task',$4,'todo',1,'default')`, w.tenantID, w.projectID, rec.id, rec.title)
+			VALUES ($1,$2,$3,'task',$4,'todo',1,'')`, w.tenantID, w.projectID, rec.id, rec.title)
 	}
 
 	viewRev := func(seed string) viewsmodel.ProjectViewSettingsRevision {
@@ -169,7 +169,7 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 				SourceScope:   "domain-test",
 				QueryScope:    "count",
 				Result: viewsmodel.MetricChartSnapshotResult{
-					Buckets: []viewsmodel.PanoramaMetricBucket{{RowCount: 2, Values: map[string]*string{"count": &count}}},
+					Buckets: []viewsmodel.PanoramaMetricBucket{{Keys: []*string{}, RowCount: 2, Values: map[string]*string{"count": &count}}},
 					Display: viewsmodel.MetricChartDisplay{Type: "table"},
 				},
 				ProofJSON: json.RawMessage(`{"projectIds":["` + w.projectID + `"],"fields":[],"records":[],"nodes":[]}`),
@@ -177,6 +177,9 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 		}),
 		ProjectViews: viewstx.ProjectViewCollaborators{
 			NormalizeView: func(in *viewsmodel.ViewInput) error {
+				if in.Scope == "" {
+					in.Scope = "condition"
+				}
 				if in.Visibility == "shared" && in.CriteriaAudience == "" {
 					in.CriteriaAudience = "view_readers"
 				}
@@ -355,9 +358,9 @@ func TestSharedProjectViewCatalogClockRollsBackOnPostgres(t *testing.T) {
 			WHERE (tenant_id, project_id, id)=($1,$2,$3)`, world.tenantID, world.projectID, viewID).Scan(&changedAt))
 		return changedAt
 	}
-	const initial = `{"name":"Catalog original","mode":"list","visibility":"shared","criteriaAudience":"view_readers"}`
-	const settingsOnly = `{"name":"Catalog original","mode":"board","visibility":"shared","criteriaAudience":"view_readers"}`
-	const renamed = `{"name":"Catalog renamed","mode":"board","visibility":"shared","criteriaAudience":"view_readers"}`
+	const initial = `{"name":"Catalog original","mode":"list","visibility":"shared","scope":"condition","criteriaAudience":"view_readers"}`
+	const settingsOnly = `{"name":"Catalog original","mode":"board","visibility":"shared","scope":"condition","criteriaAudience":"view_readers"}`
+	const renamed = `{"name":"Catalog renamed","mode":"board","visibility":"shared","scope":"condition","criteriaAudience":"view_readers"}`
 	tx, err := db.BeginTx(ctx, nil)
 	mustViews(t, err)
 	defer tx.Rollback()
@@ -396,8 +399,8 @@ func TestViewsDomainEndToEndAndTwoWorldNonInterferenceOnPostgres(t *testing.T) {
 	mustViews(t, writer.PersistProjectDetailMetricChartIDs(ctx, tx, worldA.tenantID, worldA.projectID, []viewsmodel.DetailMetricChartIDEntry{
 		{ID: detailID, TypeID: "task", ChartKey: "summary-count"},
 	}))
-	mustViews(t, writer.InsertSharedProjectView(ctx, tx, worldA.tenantID, worldA.projectID, "pub-view", worldA.admin.MemberID(), `{"name":"Published","mode":"list","visibility":"shared","criteriaAudience":"view_readers"}`))
-	mustViews(t, writer.UpdateSharedProjectView(ctx, tx, worldA.tenantID, worldA.projectID, "pub-view", `{"name":"Published v2","mode":"list","visibility":"shared","criteriaAudience":"view_readers"}`, 2))
+	mustViews(t, writer.InsertSharedProjectView(ctx, tx, worldA.tenantID, worldA.projectID, "pub-view", worldA.admin.MemberID(), `{"name":"Published","mode":"list","visibility":"shared","scope":"condition","criteriaAudience":"view_readers"}`))
+	mustViews(t, writer.UpdateSharedProjectView(ctx, tx, worldA.tenantID, worldA.projectID, "pub-view", `{"name":"Published v2","mode":"list","visibility":"shared","scope":"condition","criteriaAudience":"view_readers"}`, 2))
 	_, err = writer.MarkProjectViewDeleted(ctx, tx, worldA.tenantID, worldA.projectID, "pub-view", worldA.admin.MemberID(), 2)
 	mustViews(t, err)
 	mustViews(t, tx.Commit())

@@ -139,9 +139,12 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, viewsmodel.A
 			if err := projection.validateSubmittedFields(ctx, input); err != nil {
 				return viewsmodel.ProjectViewUpdatePlan{}, err
 			}
-			input.Board, err = configengine.ResolveBoardEdit(item, visible, edit, fullCriteria)
-			if err != nil {
-				return viewsmodel.ProjectViewUpdatePlan{}, err
+			if !fullCriteria || (item.CriteriaAudience == projectViewCriteriaAdmins && !edit.ReplaceCriteria) {
+				// A scoped editor must echo the entire visible board. Preserve hidden settings.
+				if !reflect.DeepEqual(input.Board, visible.Board) {
+					return viewsmodel.ProjectViewUpdatePlan{}, projectViewCriteriaForbidden()
+				}
+				input.Board = item.Board
 			}
 			if item.CriteriaAudience == projectViewCriteriaAdmins && !edit.ReplaceCriteria {
 				input.Search, input.StatusID, input.AssigneeID = item.Search, item.StatusID, item.AssigneeID

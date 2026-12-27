@@ -115,18 +115,18 @@ func TestProjectCrossSpaceCandidateSourceFieldsOnPostgres(t *testing.T) {
 	if hasField(adopted.Options[0].SourceCandidateFields, "platform") || !reflect.DeepEqual(adopted.Bindings[0].CandidateScope, want) {
 		t.Fatalf("adoption must hide restricted source metadata and preserve the existing rules: %+v", adopted)
 	}
-	legacy, err := set(adopted.Revision, nil)
+	resaved, err := set(adopted.Revision, want)
 	must(t, err)
-	if legacy.Revision != adopted.Revision || !reflect.DeepEqual(legacy.Bindings[0].CandidateScope, want) {
-		t.Fatalf("legacy save changed unavailable source rules: %+v", legacy)
+	if resaved.Revision != adopted.Revision || !reflect.DeepEqual(resaved.Bindings[0].CandidateScope, want) {
+		t.Fatalf("resaving changed unavailable source rules: %+v", resaved)
 	}
 	modified := iosRule
 	modified.When = []crossspacemodel.CrossSpaceCandidateFieldCondition{android}
-	_, err = set(legacy.Revision, &crossspacemodel.CrossSpaceCandidateScope{BySourceField: []crossspacemodel.CrossSpaceCandidateSourceFieldRule{modified}})
+	_, err = set(resaved.Revision, &crossspacemodel.CrossSpaceCandidateScope{BySourceField: []crossspacemodel.CrossSpaceCandidateSourceFieldRule{modified}})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_candidate_scope")
-	reduced, err := set(legacy.Revision, &crossspacemodel.CrossSpaceCandidateScope{BySourceField: []crossspacemodel.CrossSpaceCandidateSourceFieldRule{iosRule}})
+	reduced, err := set(resaved.Revision, &crossspacemodel.CrossSpaceCandidateScope{BySourceField: []crossspacemodel.CrossSpaceCandidateSourceFieldRule{iosRule}})
 	must(t, err)
-	if reduced.Revision != legacy.Revision+1 || !reflect.DeepEqual(reduced.Bindings[0].CandidateScope.BySourceField, []crossspacemodel.CrossSpaceCandidateSourceFieldRule{iosRule}) {
+	if reduced.Revision != resaved.Revision+1 || !reflect.DeepEqual(reduced.Bindings[0].CandidateScope.BySourceField, []crossspacemodel.CrossSpaceCandidateSourceFieldRule{iosRule}) {
 		t.Fatalf("could not remove an unavailable source rule: %+v", reduced)
 	}
 }

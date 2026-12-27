@@ -62,7 +62,7 @@ func TestReviewElementRulesUsePrivateEvidenceAndResolvedVotesOnPostgres(t *testi
 
 	create := func(title string) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "requirement", Title: title, RoleAssignments: map[string][]string{"pm": {owner.MemberID}},
 		}, "")
 		must(t, err)

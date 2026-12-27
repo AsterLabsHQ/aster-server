@@ -71,12 +71,12 @@ func TestNotificationChannelRendersOnlyLiveProjectPublicValues(t *testing.T) {
 	_, err = repo.Automation.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, "notify-channel", automationmodel.AutomationRuleInput{
 		Name: "外发通知", Enabled: true, InstallationID: installation.Installation.ID,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
-		Action:  automationmodel.AutomationAction{Kind: "send_channel_message", ChannelID: channel.Channel.ID, NotificationTemplate: template},
+		Actions: []automationmodel.AutomationAction{{Kind: "send_channel_message", ChannelID: channel.Channel.ID, NotificationTemplate: template}},
 	})
 	must(t, err)
 	actor, err := json.Marshal(admin.MemberID)
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "待交付",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
 		Values: map[string]json.RawMessage{"public-summary": json.RawMessage(`"项目可见"`),

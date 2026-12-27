@@ -490,15 +490,8 @@ func decodeMemberNotificationPosition(cursor, scope string) (memberNotificationP
 		return memberNotificationPosition{}, nil
 	}
 	invalidCursor := errs.Invalid("invalid_cursor", "成员通知的分页标识无效")
-	if len(cursor) > 512 {
-		return memberNotificationPosition{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return memberNotificationPosition{}, invalidCursor
-	}
 	var position memberNotificationPosition
-	if err := json.Unmarshal(raw, &position); err != nil || position.Scope != scope || position.At == nil || position.At.IsZero() ||
+	if !validate.DecodeCursor(cursor, 512, &position) || position.Scope != scope || position.At == nil || position.At.IsZero() ||
 		!validInboxIdentifier.MatchString(position.ID) {
 		return memberNotificationPosition{}, invalidCursor
 	}

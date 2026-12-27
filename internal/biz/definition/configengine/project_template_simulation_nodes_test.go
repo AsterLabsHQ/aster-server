@@ -48,9 +48,9 @@ func TestTemplateSimulationReplaysNodeConfirmationAndReturn(t *testing.T) {
 		NodeFlow: &ProjectNodeFlow{
 			StartNodeID: "review", InProgressStatusID: "doing", CompletedStatusID: "done",
 			Nodes: []ProjectWorkflowNode{
-				{ID: "review", Completion: "all", RoleIDs: []string{"lead", "reviewer"}, FormID: "review", RequireActualWorkTime: true},
-				{ID: "strict", Completion: "any", RoleIDs: []string{"lead"}, ReturnToNodeIDs: []string{"review"}},
-				{ID: "basic", Completion: "any", RoleIDs: []string{"reviewer"}},
+				{ID: "review", Completion: "all", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"lead", "reviewer"}, FormID: "review", RequireActualWorkTime: true},
+				{ID: "strict", Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"lead"}, ReturnToNodeIDs: []string{"review"}},
+				{ID: "basic", Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"reviewer"}},
 			},
 			Edges: []ProjectNodeEdge{
 				{From: "review", To: "strict", Condition: &ProjectNodeCondition{FieldID: choice.ID, Equals: json.RawMessage("true")}},
@@ -134,9 +134,9 @@ func TestTemplateSimulationUsesSubmissionOnlyValuesForBranch(t *testing.T) {
 		"review": {ID: "review", Fields: []Field{{ID: field.ID, Kind: field.Kind}}},
 	}, NodeFlow: &ProjectNodeFlow{StartNodeID: "review", InProgressStatusID: "doing", CompletedStatusID: "done",
 		Nodes: []ProjectWorkflowNode{
-			{ID: "review", Completion: "any", RoleIDs: []string{"reviewer"}, FormID: "review"},
-			{ID: "match", Completion: "any", RoleIDs: []string{"reviewer"}},
-			{ID: "fallback", Completion: "any", RoleIDs: []string{"reviewer"}},
+			{ID: "review", Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"reviewer"}, FormID: "review"},
+			{ID: "match", Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"reviewer"}},
+			{ID: "fallback", Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"reviewer"}},
 		}, Edges: []ProjectNodeEdge{
 			{From: "review", To: "match", Condition: &ProjectNodeCondition{FieldID: field.ID, Equals: json.RawMessage("true")}},
 			{From: "review", To: "fallback", Otherwise: true},
@@ -160,10 +160,10 @@ func TestTemplateSimulationHonorsAuthoredNodeDependencies(t *testing.T) {
 	flow := recordFlowSnapshot{InitialStatusID: "todo", NodeFlow: &ProjectNodeFlow{
 		StartNodeID: "start", InProgressStatusID: "doing", CompletedStatusID: "done",
 		Nodes: []ProjectWorkflowNode{
-			{ID: "start", Completion: "any", RoleIDs: []string{"role"}},
-			{ID: "verify", Completion: "any", RoleIDs: []string{"role"}},
-			{ID: "review", Completion: "any", RoleIDs: []string{"role"}},
-			{ID: "release", Completion: "any", RoleIDs: []string{"role"}},
+			{ID: "start", Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"role"}},
+			{ID: "verify", Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"role"}},
+			{ID: "review", Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"role"}},
+			{ID: "release", Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"role"}},
 		},
 		Edges: []ProjectNodeEdge{{From: "start", To: "verify"}, {From: "start", To: "review"}, {From: "start", To: "release"}},
 		ActivityDependencies: []ProjectNodeActivityDependency{
@@ -212,7 +212,7 @@ func TestAutomaticNodeRejectsManualSimulation(t *testing.T) {
 	automatic := recordFlowSnapshot{
 		NodeFlow: &ProjectNodeFlow{
 			StartNodeID: "start",
-			Nodes:       []ProjectWorkflowNode{{ID: "start", Name: "start", Completion: automaticNodeCompletion}},
+			Nodes:       []ProjectWorkflowNode{{ID: "start", Name: "start", Completion: automaticNodeCompletion, AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal}},
 		},
 		Roles: []ProjectRoleDefinition{{ID: "qa", Key: "qa"}},
 	}
@@ -241,7 +241,7 @@ func TestTemplateSimulationDetailFormConditions(t *testing.T) {
 		Forms:           map[string]*RecordTransitionForm{"review": {ID: "review", Fields: []Field{flag, note}}},
 		NodeFlow: &ProjectNodeFlow{
 			StartNodeID: "review", InProgressStatusID: "doing", CompletedStatusID: "done",
-			Nodes: []ProjectWorkflowNode{{ID: "review", Completion: "any", RoleIDs: []string{"lead"}, FormID: "review"}},
+			Nodes: []ProjectWorkflowNode{{ID: "review", Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"lead"}, FormID: "review"}},
 		},
 	}
 	record := Record{

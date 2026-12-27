@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	"github.com/google/uuid"
 
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
@@ -78,15 +79,8 @@ func readCrossProjectPlanDependencyPosition(cursor, scope string) (string, error
 		return "", nil
 	}
 	badCursor := planningbiz.Invalid("invalid_cursor", "跨项目计划依赖分页标识无效或不属于此计划")
-	if len(cursor) > 512 {
-		return "", badCursor
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
-	if err != nil {
-		return "", badCursor
-	}
 	var position crossProjectPlanDependencyPosition
-	if err := json.Unmarshal(raw, &position); err != nil || position.Scope != scope {
+	if !validate.DecodeCursor(cursor, 512, &position) || position.Scope != scope {
 		return "", badCursor
 	}
 	id, err := uuid.Parse(position.ID)

@@ -254,32 +254,26 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 		Revision: nodeAssigneeFixtureRevision(t, world, admin, project.ID, private.ID, "intake", "qa"), RoleID: "qa", MemberIDs: []string{lead.MemberID},
 	})
 	must(t, err)
-	var assignedEventID, legacyEventID string
+	var assignedEventID, clearedEventID string
 	must(t, db.QueryRowContext(ctx, `SELECT event_id::text FROM event_outbox
 		WHERE tenant_id=$1 AND project_id=$2 AND event_type='work_item.roles_changed'
 			AND payload #>> '{resource,id}'=$3 AND (payload #>> '{resource,revision}')::bigint=$4`,
 		admin.TenantID, project.ID, item.ID, assigned.Revision).Scan(&assignedEventID))
 	// The public feed uses the event ID and omits the internal record revision.
-	var markedEvents int
-	must(t, db.QueryRowContext(ctx, `WITH marked AS (
-		UPDATE event_outbox SET customer_visible=true, customer_payload=NULL
+	must(t, db.QueryRowContext(ctx, `SELECT event_id::text FROM event_outbox
 		WHERE tenant_id=$1 AND project_id=$2 AND event_type='work_item.roles_changed'
-			AND payload #>> '{resource,id}'=$3 AND (payload #>> '{resource,revision}')::bigint=$4
-		RETURNING event_id::text
-	) SELECT count(*), COALESCE(min(event_id), '') FROM marked`,
-		admin.TenantID, project.ID, item.ID, cleared.Revision).Scan(&markedEvents, &legacyEventID))
-	if markedEvents != 1 {
-		t.Fatalf("expected one role event without a customer snapshot, marked %d", markedEvents)
-	}
+			AND payload #>> '{resource,id}'=$3 AND (payload #>> '{resource,revision}')::bigint=$4`,
+		admin.TenantID, project.ID, item.ID, cleared.Revision).Scan(&clearedEventID))
 	events, err := world.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, application), subscription.ID, openplatformbiz.EventFeedQuery{})
 	must(t, err)
-	var foundScopedEvent bool
+	var foundScopedEvent, foundClear bool
 	for _, event := range events.Items {
 		if event.Resource.ID != item.ID {
 			t.Fatalf("application received a role event for an inaccessible work item: %+v", event)
 		}
-		if event.ID == legacyEventID {
-			t.Fatalf("an application received a historical role event without a customer snapshot: %+v", event)
+		if event.ID == clearedEventID {
+			foundClear = event.Type == "work_item.roles_changed" && len(event.Data) == 1 &&
+				string(event.Data["roleIds"]) == `["lead"]`
 		}
 		if event.Resource.Revision != 0 {
 			t.Fatalf("customer role event included the internal record revision: %+v", event)
@@ -289,7 +283,7 @@ func TestRecordNodeLinkedRoleAssigneesOnPostgres(t *testing.T) {
 				string(event.Data["roleIds"]) == `["developer"]`
 		}
 	}
-	if !foundScopedEvent {
-		t.Fatal("application did not receive the role IDs for the public assignment event")
+	if !foundScopedEvent || !foundClear {
+		t.Fatal("application did not receive the role IDs for the assignment and clear events")
 	}
 }

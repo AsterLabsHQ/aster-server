@@ -139,6 +139,7 @@ func TestViewsServiceAccessAndTwoWorldTreeNonInterferenceOnPostgres(t *testing.T
 	bindingSum := sha256.Sum256(bindingPayload)
 	treeBinding := base64.RawURLEncoding.EncodeToString(bindingSum[:])
 	treeSettingsJSON := `{
+		"scope": "condition",
 		"name": "Shared Delivery Tree",
 		"visibility": "shared",
 		"criteriaAudience": "view_readers",
@@ -154,12 +155,14 @@ func TestViewsServiceAccessAndTwoWorldTreeNonInterferenceOnPostgres(t *testing.T
 		}
 	}`
 	privateSettingsJSON := `{
+		"scope": "condition",
 		"name": "Admin Private View",
 		"visibility": "private",
 		"typeId": "story",
 		"mode": "list"
 	}`
 	restrictedSettingsJSON := `{
+		"scope": "condition",
 		"name": "Restricted Shared View",
 		"visibility": "shared",
 		"criteriaAudience": "view_readers",

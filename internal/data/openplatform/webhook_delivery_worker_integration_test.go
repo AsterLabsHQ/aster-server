@@ -41,7 +41,7 @@ func TestWebhookSubscriptionCapacityReservesPendingVerificationOnPostgres(t *tes
 		credential, err := f.service.InstallApplication(f.ctx, f.owner, "install-"+name,
 			openplatformbiz.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 		mustOpenPlatform(t, err)
-		_, err = f.service.SetApplicationProjectGrant(f.ctx, f.owner, "grant-"+name, credential.Installation.ID, f.project, "viewer")
+		_, err = f.service.PutApplicationProjectGrant(f.ctx, f.owner, "grant-"+name, credential.Installation.ID, f.project, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 		mustOpenPlatform(t, err)
 		return credential.Installation.ID
 	}

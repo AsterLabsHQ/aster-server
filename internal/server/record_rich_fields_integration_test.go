@@ -77,7 +77,7 @@ func TestProjectRichTextAndTagsOnPostgres(t *testing.T) {
 			"markdown": richFieldTestValue(t, md), "labels": richFieldTestValue(t, tags),
 		}}
 	}
-	boundary, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, makeInput(boundaryMarkdown, boundaryTags), "")
+	boundary, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, makeInput(boundaryMarkdown, boundaryTags), "")
 	must(t, err)
 	assertRichFieldContent(t, boundary.Values, boundaryMarkdown, boundaryTags)
 	for _, invalid := range []struct {
@@ -95,7 +95,7 @@ func TestProjectRichTextAndTagsOnPostgres(t *testing.T) {
 		{"tag control", makeInput(markdown, []string{"标\t签"}), "invalid_field_value"},
 	} {
 		t.Run(invalid.name, func(t *testing.T) {
-			_, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, invalid.input, "")
+			_, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, invalid.input, "")
 			requireDomainError(t, err, http.StatusBadRequest, invalid.code)
 		})
 	}
@@ -114,7 +114,7 @@ func TestProjectRichTextAndTagsOnPostgres(t *testing.T) {
 		"unknown":      "脚注[^1] ==高亮== $x^2$ :smile: {{宏|参数}} \n\n:::warning\n自定义块\n:::\n\n[^1]: 说明\n",
 		"characters":   "\ufeff👩‍👩‍👧 e\u0301 \u200b\u202e左 \u2028行\r混合\r\n尾部 \t\n\n",
 	} {
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, makeInput(markdown, nil), "")
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, makeInput(markdown, nil), "")
 		must(t, err)
 		record, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, workitemtx.UpdateRecordTxInput{Revision: record.Revision,
 			Values: map[string]json.RawMessage{"markdown": richFieldTestValue(t, sample)}})
@@ -133,7 +133,7 @@ func TestProjectRichTextAndTagsOnPostgres(t *testing.T) {
 	labels := []string{"镜头 / 场景🎬", "Review", "review", "café"}
 	const key = "rich-fields-original"
 	input := makeInput(markdown, labels)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, key)
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, input, key)
 	must(t, err)
 	assertRichFieldContent(t, item.Values, markdown, labels)
 	newMarkdown, newLabels := markdown+"\n> 修改", []string{"café", "镜头 / 场景🎬"}
@@ -145,13 +145,13 @@ func TestProjectRichTextAndTagsOnPostgres(t *testing.T) {
 		t.Fatalf("refetch did not see updated revision: got %d, want %d", refetched.Revision, updated.Revision)
 	}
 	assertRichFieldContent(t, refetched.Values, newMarkdown, newLabels)
-	replayed, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, key)
+	replayed, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, input, key)
 	must(t, err)
 	if replayed.ID != item.ID || replayed.Revision != item.Revision {
 		t.Fatalf("idempotent replay did not recover original rich field record: %+v", replayed)
 	}
 	assertRichFieldContent(t, replayed.Values, markdown, labels)
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, makeInput(markdown, []string{"review", "Review", "镜头 / 场景🎬", "café"}), key)
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, makeInput(markdown, []string{"review", "Review", "镜头 / 场景🎬", "café"}), key)
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
 
 	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemtx.UpdateRecordTxInput{Revision: updated.Revision,
@@ -217,11 +217,11 @@ func TestAdoptedRichTextAndTagsOnPostgres(t *testing.T) {
 	}
 	formDefaults := map[string]json.RawMessage{"markdown": createForm.Fields[0].DefaultValue, "labels": createForm.Fields[1].DefaultValue}
 	assertRichFieldContent(t, formDefaults, markdown, labels)
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, writer), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "entry", Title: "显式空标签",
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, writer), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "entry", Title: "显式空标签",
 		Values: map[string]json.RawMessage{"labels": json.RawMessage(`[]`)},
 	}, "")
 	requireFieldError(t, err, "required_field", "labels")
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, writer), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "entry", Title: "显式空 Markdown",
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, writer), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "entry", Title: "显式空 Markdown",
 		Values: map[string]json.RawMessage{"markdown": json.RawMessage(`""`)},
 	}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "required_field")
@@ -231,10 +231,10 @@ func TestAdoptedRichTextAndTagsOnPostgres(t *testing.T) {
 	input := workitemmodel.CreateWorkItemInput{TypeID: "entry", Title: "一份文档", Values: map[string]json.RawMessage{
 		"optional-note": richFieldTestValue(t, originalNote), "optional-tags": richFieldTestValue(t, originalLabels),
 	}}
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, writer), project.ID, input, writerKey)
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, writer), project.ID, input, writerKey)
 	must(t, err)
 	assertRichFieldContent(t, item.Values, markdown, labels)
-	empty, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "entry", Title: "第二份文档", Values: map[string]json.RawMessage{
+	empty, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "entry", Title: "第二份文档", Values: map[string]json.RawMessage{
 		"markdown": richFieldTestValue(t, "  # Other source\n"), "labels": richFieldTestValue(t, []string{"其他"}),
 		"optional-note": json.RawMessage(`""`), "optional-tags": json.RawMessage(`[]`),
 	}}, "")
@@ -349,7 +349,7 @@ func TestAdoptedRichTextAndTagsOnPostgres(t *testing.T) {
 	search(writer, &protectedFilter, "")
 	search(reader, &protectedFilter, "", item.ID)
 	search(writer, &viewsmodel.RecordQueryFilter{FieldID: "optional-note", Operator: "is_empty"}, "")
-	replayed, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, writer), project.ID, input, writerKey)
+	replayed, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, writer), project.ID, input, writerKey)
 	must(t, err)
 	if replayed.ID != item.ID || replayed.Values["optional-note"] != nil || replayed.Values["optional-tags"] != nil {
 		t.Fatalf("create retry changed response identity or leaked historical hidden values: %+v", replayed)

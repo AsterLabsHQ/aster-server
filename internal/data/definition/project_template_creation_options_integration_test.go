@@ -44,15 +44,15 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *projectfixture
 	must(t, err)
 	sourceConfig, err := repo.Definition.Config(ctx, definitionActorForTest(owner), source.ID)
 	must(t, err)
-	bug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "来源缺陷",
+	bug, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "来源缺陷",
 		AssigneeIDs: []string{editor.MemberID}, RoleAssignments: map[string][]string{"qa": {editor.MemberID}}}, "")
 	must(t, err)
-	requirement, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "来源需求",
+	requirement, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "来源需求",
 		Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)}}, "")
 	must(t, err)
 	_, err = repo.WorkItems.CreateLink(ctx, workItemActor(owner), source.ID, workitemmodel.CreateLinkInput{RelationID: "issue_requirement", SourceID: bug.ID, TargetID: requirement.ID})
 	must(t, err)
-	template, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(owner), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "选择式模板"})
+	template, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(owner), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "选择式模板"})
 	must(t, err)
 	create := func(input configmodel.CreateProjectInput) definitionmodel.Project {
 		t.Helper()
@@ -131,7 +131,7 @@ func exerciseProjectTemplateParts(t *testing.T, db *sql.DB, repo *projectfixture
 			if value != "[]" {
 				t.Fatalf("empty selection was not recorded explicitly: %q", value)
 			}
-			item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "用固定定义新建", WorkflowID: "hotfix"}, "")
+			item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "用固定定义新建", WorkflowID: "hotfix"}, "")
 			must(t, err)
 			if item.WorkflowID != "hotfix" || string(item.Values["priority"]) != `"urgent"` {
 				t.Fatalf("explicit empty selection did not retain the pinned fields and workflows: %+v", item)

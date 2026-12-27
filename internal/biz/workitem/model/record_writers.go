@@ -1,9 +1,6 @@
 package model
 
-import (
-	"crypto/sha256"
-	"time"
-)
+import "time"
 
 // UpdateRecordRow carries one revision-guarded records row UPDATE produced by
 // the ordinary work-item update command.
@@ -24,20 +21,6 @@ type UpdateRecordRow struct {
 	RoleAppearanceChanged bool
 	InactiveRoleIDs       any
 	ArchivedAt            *time.Time
-}
-
-// IdempotencyReceipt identifies one command receipt persisted in
-// idempotency_keys. Empty member, installation, and record IDs are stored as NULL.
-type IdempotencyReceipt struct {
-	TenantID       string
-	ProjectID      string
-	Operation      string
-	Key            string
-	MemberID       string
-	InstallationID string
-	RecordID       string
-	RequestHash    [sha256.Size]byte
-	Response       any
 }
 
 // RecordRoleRemoval lists the role IDs removed from one work item.

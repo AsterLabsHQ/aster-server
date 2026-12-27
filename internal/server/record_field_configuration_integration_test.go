@@ -53,7 +53,7 @@ func TestTypedFieldConfigurationOnPostgres(t *testing.T) {
 	first := publish()
 	project, err := createAPITestProjectFromTemplate(t, ctx, repo, actor, configmodel.CreateProjectInput{Name: "结构化字段项目", SpaceID: space.ID}, first)
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "work", Title: "保留历史默认值"}, "")
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "work", Title: "保留历史默认值"}, "")
 	must(t, err)
 	var actualTags []string
 	must(t, json.Unmarshal(item.Values["tags"], &actualTags))
@@ -61,7 +61,7 @@ func TestTypedFieldConfigurationOnPostgres(t *testing.T) {
 		string(item.Values["progress"]) != "99.999999999999999999" {
 		t.Fatalf("typed defaults lost order, range or precision: %+v", item.Values)
 	}
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "work", Title: "显式空数组",
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "work", Title: "显式空数组",
 		Values: map[string]json.RawMessage{"tags": json.RawMessage(`[]`)}}, "")
 	must(t, err)
 	config, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, actor), project.ID)

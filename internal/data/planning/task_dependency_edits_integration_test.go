@@ -41,7 +41,7 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 		if typeID == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {admin.MemberID}}
 		}
-		row, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, "")
+		row, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, input, "")
 		must(t, err)
 		return row
 	}

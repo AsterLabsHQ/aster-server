@@ -10,7 +10,7 @@ Branch: `perf/search-dense-400ms` (rebased onto `master@9984ddc` after PR #14 `i
   - **`search_dense_work_items_only` (`容量密集`)**: same-host alternating A-B-A-B mean p95 reduced from **`1,263.40 ms`** (`1,605.32 ms` / `921.48 ms`) to **`211.33 ms`** (`207.98 ms` / `214.68 ms`) — **`-83.3%` (`6.0×` faster)** on the same host and **`-65.4%`** below the frozen `611.46 ms` Wave A baseline (**~189 ms margin below 400 ms**, `0` timeouts).
   - **Non-prefix dense substring (`密集中段词`, Tier 2 GIN)**: p50 **`310.33 ms`** / p95 **`325.73 ms`** / p99 **`339.18 ms`** (`0` timeouts).
   - **Strict Semantic Invariant Preserved**: Row visibility (`authzsql.TypeVisible`), field readability (`authzsql.FieldReadable`), and caller-visible update recency (`record_field_clocks`) are evaluated **strictly before `ORDER BY ... LIMIT` truncation** on every candidate row. All **51 golden equivalence tests** pass byte-for-byte with zero snapshot modifications, and all pagination/recency non-interference tests pass before and after hidden mutations.
-  - **Zero Schema / Index / Write-Cost Regression**: `internal/store/migrations/0001_baseline.sql` and `docs/arch/table-ownership.yaml` were **not modified**. Same-host alternating A-B-A-B measurements confirm full initial index build (`119.57 s` vs `102.14 s`) and 1,000-record `CreateRecord` write cost (`33.66 s` / p95 `41.80 ms` vs `30.35 s` / p95 `39.61 ms`) show zero regression.
+  - **Zero Schema / Index / Write-Cost Regression**: `internal/store/migrations/0001_baseline.sql` and `docs/arch/table-ownership.yaml` were **not modified**. Same-host alternating A-B-A-B measurements confirm full initial index build (`119.57 s` vs `102.14 s`) and write cost for 1,000 work items (`33.66 s` / p95 `41.80 ms` vs `30.35 s` / p95 `39.61 ms`) show zero regression.
 
 ---
 
@@ -24,7 +24,7 @@ Branch: `perf/search-dense-400ms` (rebased onto `master@9984ddc` after PR #14 `i
 - **Alternating Same-Host Protocol (A-B-A-B)**:
   - Runs alternated between unmodified post-PR-14/PR-15 baseline (`A1` on `5e2e780`, `A2` on `9984ddc`) and the optimized `internal/query/search` implementation (`B1`, `B2` on `d248518`) on the exact same host and container under exclusive host PG17 access:
     - Read benchmarks: 5 warmups + 40 timed samples per scenario (`TestGlobalSearchRoughPerformanceOnPostgres`), plus 5 warmups + 25 timed samples for unauthorized isolation, Tier-2 dense substring, and pinyin (`TestGlobalSearchUnauthorizedIsolationAndPinyinOnPostgres`).
-    - Write benchmarks: 20 warmups + 1,000 timed `CreateRecord` operations (`TestSearchWriteCostOnPostgres`, [search_write_cost_benchmark_test.go](../../internal/server/search_write_cost_benchmark_test.go)).
+    - Write benchmarks: 20 warmups + 1,000 timed work item creations (`TestSearchWriteCostOnPostgres`, [search_write_cost_benchmark_test.go](../../internal/server/search_write_cost_benchmark_test.go)).
 
 ---
 
@@ -112,8 +112,8 @@ Because `0001_baseline.sql` and all write paths in `internal/store` are complete
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Full initial index build (200k records, `ReindexSearch("")`) | 125,320.09 ms | 109,217.54 ms | 113,820.77 ms | 95,054.18 ms | 119,570.43 ms | **102,135.86 ms** | **-14.6%** (no regression) |
 | Single-project 10k reindex (target `<= 30,000 ms`) | 8,890.81 ms | 3,696.86 ms | 4,553.54 ms | 3,905.54 ms | 6,722.17 ms | **3,801.20 ms** | **-43.5%** (no regression) |
-| `TestSearchWriteCostOnPostgres` (1,000 `CreateRecord` total) | 36,375.33 ms | 28,236.16 ms | 30,938.10 ms | 32,469.88 ms | 33,656.71 ms | **30,353.02 ms** | **-9.8%** (no regression) |
-| `TestSearchWriteCostOnPostgres` (1,000 `CreateRecord` p95) | 44.01 ms | 37.62 ms | 39.59 ms | 41.61 ms | 41.80 ms | **39.61 ms** | **-5.2%** (no regression) |
+| `TestSearchWriteCostOnPostgres` (1,000 work item creations total) | 36,375.33 ms | 28,236.16 ms | 30,938.10 ms | 32,469.88 ms | 33,656.71 ms | **30,353.02 ms** | **-9.8%** (no regression) |
+| `TestSearchWriteCostOnPostgres` (1,000 work item creations p95) | 44.01 ms | 37.62 ms | 39.59 ms | 41.61 ms | 41.80 ms | **39.61 ms** | **-5.2%** (no regression) |
 
 ---
 

@@ -119,10 +119,10 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 	}
 	createAmount := func(title, amount string) string {
 		t.Helper()
-		root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "portfolio", Title: title,
+		root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "portfolio", Title: title,
 			Values: map[string]json.RawMessage{"category": json.RawMessage(`"ordinary"`)}}, "")
 		must(t, err)
-		work, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "work", Title: title + "的交付",
+		work, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "work", Title: title + "的交付",
 			Values: map[string]json.RawMessage{"amount": json.RawMessage(amount)}}, "")
 		must(t, err)
 		_, err = repo.WorkItems.CreateLink(ctx, workItemActor(admin), project.ID, workitemmodel.Link{RelationID: "portfolio-work", SourceID: root.ID, TargetID: work.ID})
@@ -156,7 +156,7 @@ func TestProjectTemplateViewCriteriaOnPostgres(t *testing.T) {
 		}
 		config, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 		must(t, err)
-		extra, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "work", Title: "另一个公开交付项",
+		extra, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "work", Title: "另一个公开交付项",
 			Values: map[string]json.RawMessage{"amount": json.RawMessage("0")}}, "")
 		must(t, err)
 		_, err = repo.WorkItems.CreateLink(ctx, workItemActor(admin), project.ID, workitemmodel.Link{RelationID: "portfolio-work", SourceID: top, TargetID: extra.ID})

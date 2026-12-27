@@ -30,23 +30,23 @@ func TestRequireAutomationFieldUpdateScopesActionToExactTargetAndMode(t *testing
 		AutomationRule: automationmodel.AutomationRule{
 			ID: "set", ProjectID: "project", Revision: 3, InstallationID: "installation",
 			Trigger: automationmodel.AutomationTrigger{TypeID: "bug"},
-			Action:  automationmodel.AutomationAction{Kind: "set_fields", Values: values},
+			Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: values}},
 		},
 	}
-	actionJSON, err := json.Marshal(rule.Action)
+	actionsJSON, err := json.Marshal(rule.Actions)
 	if err != nil {
 		t.Fatal(err)
 	}
 	execution := &automationtx.InstallationExecution{
 		Tx: tx, Subject: subject, ProjectID: rule.ProjectID, ProjectRevision: 11,
 		AuthorizationID: rule.AuthorizationID, RuleID: rule.ID, RuleRevision: rule.Revision,
-		SourceTypeID: rule.Trigger.TypeID, ActionJSON: actionJSON,
+		SourceTypeID: rule.Trigger.TypeID, ActionsJSON: actionsJSON,
 	}
 	ctx := automationtx.WithInstallationExecution(t.Context(), execution)
 	source := workitembiz.Record{ID: "019b76da-a800-7afb-8cc7-19e3a0ae7724", Revision: 5, TypeID: "bug"}
-	command, err := automationtx.PrepareActionExecution(ctx, tx, automationmodel.Actor{
+	command, err := automationtx.PrepareStepExecution(ctx, tx, automationmodel.Actor{
 		TenantID: "tenant", AppID: "app", InstallationID: "installation",
-	}, rule, 11, automationWorkerSourceFromRecord(source), "", true, func() error {
+	}, rule, 11, automationWorkerSourceFromRecord(source), "", 0, true, func() error {
 		t.Fatal("test execution unexpectedly requires a verified receipt")
 		return nil
 	})

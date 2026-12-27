@@ -15,8 +15,6 @@ import (
 )
 
 const (
-	baselineName = "0001_baseline.sql"
-
 	DemoTenantID  = "demo"
 	DemoMemberID  = "producer"
 	DemoProjectID = "019b76da-a800-7afb-8cc7-19e3a0ae7724"
@@ -27,12 +25,6 @@ var files embed.FS
 
 var sharedPlan, planError = migrate.Embedded(files)
 var knownMigrations = migrationHistory()
-var baselineChecksum = func() string {
-	if len(knownMigrations) == 0 {
-		return ""
-	}
-	return knownMigrations[0].Checksum
-}()
 
 func migrationHistory() []migration {
 	var result []migration
@@ -117,8 +109,7 @@ func migrateShared(ctx context.Context, db *sql.DB, plan migrate.Plan, recovery 
 	return err
 }
 
-// With a longer chain, expose the new ledger and Contract floor without
-// offering provision any grants beyond those already active on the volume.
+// During bootstrap, publish no grants until every migration has committed.
 func initializeViews(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `CREATE VIEW runtime_service_grants_desired AS SELECT * FROM runtime_active_grants`); err != nil {
 		return err

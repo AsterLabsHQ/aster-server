@@ -176,7 +176,7 @@ func TestPlanningGovernanceAndWorkTimeOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected baseline calendar: %+v, err=%v", baseCal, err)
 	}
 	dailyLimit := 180
-	_, err = svc.UpdateTenantWorkCalendar(ctx, author, "req-1", planningbiz.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5}})
+	_, err = svc.UpdateTenantWorkCalendar(ctx, author, "req-1", planningbiz.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1, 2, 3, 4, 5}})
 	requireDomainError(t, err, http.StatusForbidden, "tenant_admin_required")
 
 	publishedCal, err := svc.UpdateTenantWorkCalendar(ctx, admin, "req-cal-1", planningbiz.TenantWorkCalendar{

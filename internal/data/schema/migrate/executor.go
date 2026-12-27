@@ -40,7 +40,7 @@ func (p Plan) run(ctx context.Context, db *sql.DB, recovery int64, confirmed uin
 	if len(p.steps) == 0 {
 		return ErrHistory
 	}
-	if p.steps[0].Name == sharedBaseline && (p.steps[0].Checksum != sharedDigest || len(p.steps) < 2 || p.steps[1].Name != grantState || p.steps[1].index != nil) {
+	if p.steps[0].Name == sharedBaseline && (len(p.steps) < 2 || p.steps[1].Name != grantState || p.steps[1].index != nil) {
 		return ErrHistory
 	}
 	if p.LockTimeout == 0 {
@@ -199,8 +199,7 @@ func (p Plan) transaction(ctx context.Context, conn *sql.Conn, run func(context.
 	return tx.Commit()
 }
 
-// Only bootstrap can group files. A retained B2 ledger must become versioned
-// together with 0002 so no old writer can mistake it for its single-row ledger.
+// Bootstrap commits the ledger, the initial schema and its grant views together.
 func (p Plan) start(ctx context.Context, conn *sql.Conn, recovery int64) (int, bool, error) {
 	var next int
 	var refreshed bool
@@ -217,17 +216,11 @@ func (p Plan) start(ctx context.Context, conn *sql.Conn, recovery int64) (int, b
 		if next >= end {
 			return nil
 		}
-		retained := next == 1
 		for next < end {
 			if err := applyFile(ctx, tx, p.steps[next]); err != nil {
 				return err
 			}
 			next++
-		}
-		if retained {
-			if err := checkBackfill(ctx, tx); err != nil {
-				return err
-			}
 		}
 		if next == len(p.steps) {
 			refreshed = true

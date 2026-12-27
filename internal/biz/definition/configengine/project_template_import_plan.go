@@ -219,16 +219,9 @@ func rewriteImportedTemplateAutomation(rule AutomationTemplate, id, name string,
 		rule.Trigger.Collection = &collection
 	}
 	rule.Conditions = rewriteImportedAutomationConditions(rule.Conditions, rewrite)
-	actions := slices.Clone(rule.EffectiveActions())
-	for i := range actions {
-		actions[i] = rewriteImportedAutomationAction(actions[i], rewrite)
-	}
-	if len(actions) == 1 {
-		rule.Action = actions[0]
-		rule.Actions = nil
-	} else {
-		rule.Action = AutomationAction{}
-		rule.Actions = actions
+	rule.Actions = slices.Clone(rule.Actions)
+	for i := range rule.Actions {
+		rule.Actions[i] = rewriteImportedAutomationAction(rule.Actions[i], rewrite)
 	}
 	return rule
 }
@@ -258,10 +251,8 @@ func rewriteImportedAutomationConditions(conditions []AutomationCondition, rewri
 		if condition.FieldID != "" {
 			condition.FieldID = rewrite(projectDefinitionField, condition.FieldID)
 		}
-		condition.Equals = slices.Clone(condition.Equals)
 		condition.Value = slices.Clone(condition.Value)
 		if condition.Property == "type" {
-			rewriteConditionTypes(&condition.Equals, rewrite)
 			rewriteConditionTypes(&condition.Value, rewrite)
 		}
 	}

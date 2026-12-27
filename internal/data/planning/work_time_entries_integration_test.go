@@ -43,10 +43,10 @@ func TestWorkTimeEntriesOnPostgres(t *testing.T) {
 	}
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "制作交付",
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "制作交付",
 		RoleAssignments: map[string][]string{"lead": {author.MemberID}, "developer": {peer.MemberID}, "qa": {peer.MemberID}}}, "")
 	must(t, err)
-	child, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "regular-task", Title: "资料核对", OwnerID: item.ID}, "")
+	child, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "regular-task", Title: "资料核对", OwnerID: item.ID}, "")
 	must(t, err)
 	input := planningfixture.CreateWorkTimeEntryInput{NodeID: "intake", WorkDate: "2026-12-03", Minutes: 75, Description: "  核对交付材料  "}
 	_, err = repo.Planning.CreateWorkTimeEntry(ctx, testSubject(peer), peer.RequestID, project.ID, item.ID, input, "unassigned")

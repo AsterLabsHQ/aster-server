@@ -63,9 +63,9 @@ func TestRecordActionAccessOnPostgres(t *testing.T) {
 		Values:          map[string]json.RawMessage{"evidence": json.RawMessage(`"protected-evidence"`)},
 	}
 	const key = "record-access-replay"
-	item, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, create, key)
+	item, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, create, key)
 	must(t, err)
-	visible, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "visible", Title: "公开工作项"}, "")
+	visible, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "visible", Title: "公开工作项"}, "")
 	must(t, err)
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, outsider), project.ID, item.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
@@ -134,14 +134,14 @@ func TestRecordActionAccessOnPostgres(t *testing.T) {
 		t.Fatal("ordinary update failed to project its response")
 	}
 	defaultInput := workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "使用系统默认值"}
-	withDefault, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, lead), project.ID, defaultInput, "")
+	withDefault, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, lead), project.ID, defaultInput, "")
 	must(t, err)
 	withDefaultAdmin, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, withDefault.ID)
 	must(t, err)
 	if withDefault.Values["evidence"] != nil || string(withDefaultAdmin.Values["evidence"]) != `"project-configured-default"` {
 		t.Fatal("server configured default was not retained under the creation field projection")
 	}
-	assigned, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "仅经指派可见",
+	assigned, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "仅经指派可见",
 		AssigneeIDs: []string{outsider.MemberID}}, "")
 	must(t, err)
 	unassigned, err := world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, outsider), project.ID, assigned.ID, workitemtx.UpdateRecordTxInput{Revision: assigned.Revision, AssigneeIDs: []string{}})
@@ -160,12 +160,12 @@ func TestRecordActionAccessOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 		_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, app), project.ID, item.ID, workitemtx.UpdateRecordTxInput{Revision: updated.Revision, Title: &title})
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-		_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, app), project.ID, defaultInput, "")
+		_, err = world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, app), project.ID, defaultInput, "")
 		requireDomainError(t, err, http.StatusForbidden, "record_type_access_forbidden")
 	})
 
 	t.Run("retired form field keeps its policy", func(t *testing.T) {
-		pinned, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, create, "")
+		pinned, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, create, "")
 		must(t, err)
 		_, err = editAPITestProjectDefinition(t, world, owner, project.ID, func(draft *configmodel.ProjectDefinition) {
 			draft.Types[0].FieldBindings = slices.DeleteFunc(draft.Types[0].FieldBindings, func(binding configmodel.ProjectFieldBinding) bool {
@@ -190,7 +190,7 @@ func TestRecordActionAccessOnPostgres(t *testing.T) {
 
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, secondAdmin), project.ID, owner.MemberID, "editor")
 	must(t, err)
-	replayed, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, create, key)
+	replayed, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, create, key)
 	must(t, err)
 	if replayed.ID != item.ID || replayed.Revision != item.Revision || replayed.Title != item.Title || replayed.Values["evidence"] != nil {
 		t.Fatal("replay failed to retain its original receipt under the current field permissions")

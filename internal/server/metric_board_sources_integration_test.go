@@ -60,7 +60,7 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 		if kind == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {admin.MemberID}, "developer": {assignee}, "qa": {assignee}}
 		}
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
 		must(t, err)
 		_, err = db.ExecContext(ctx, `UPDATE records SET created_at=$4 WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
 			admin.TenantID, project.ID, record.ID, created)
@@ -125,7 +125,7 @@ func TestMetricBoardSourceIntersectionOnPostgres(t *testing.T) {
 
 	scopes := []string{openplatformbiz.ApplicationScopeWorkItemsRead}
 	credential := installViewFixtureApp(t, repo, admin, home, "看板只读验证", "viewer", scopes)
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, other.ID, "viewer")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, other.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	app := issueViewFixtureApp(t, repo, credential, scopes)
 	verify := func(actor testworld.Actor, chart viewsmodel.MetricBoardChart, expectedTotal string, want ...string) metricsfixture.MetricBoardChartDrilldownInput {

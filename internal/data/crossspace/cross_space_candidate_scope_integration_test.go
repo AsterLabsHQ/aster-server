@@ -72,13 +72,13 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 	bind(target, &crossspacemodel.CrossSpaceCandidateScope{TitleContains: "ready", ExcludeStatuses: []string{"closed"}})
 	install := installLinkTestApplication(t, world, admin, source, "交付范围应用", "editor",
 		[]string{openplatformbiz.ApplicationScopeWorkItemsRead, openplatformbiz.ApplicationScopeWorkItemsWrite})
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, install.Installation.ID, target.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, install.Installation.ID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	app := issueEventTestPrincipal(t, world, install, nil)
 
 	newRecord := func(project definitionmodel.Project, title, line string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, BusinessLineID: line}, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, BusinessLineID: line}, "")
 		must(t, err)
 		return record
 	}
@@ -154,12 +154,12 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 		_, err = link(actor, source, notReady, target, ios, nil)
 		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-		_, err = world.WorkItems.CreateRecord(ctx, workItemActor(actor), source.ID, workitemmodel.CreateWorkItemInput{
+		_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(actor), source.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "bug", Title: "Ready rollback", BusinessLineID: "ios",
 			CrossSpaceFieldValues: map[string][]crossspacemodel.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: android.ID}}},
 		}, "")
 		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-		_, err = world.WorkItems.CreateRecord(ctx, workItemActor(actor), source.ID, workitemmodel.CreateWorkItemInput{
+		_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(actor), source.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "bug", Title: "Draft rollback", BusinessLineID: "ios",
 			CrossSpaceFieldValues: map[string][]crossspacemodel.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: ios.ID}}},
 		}, "")
@@ -171,7 +171,7 @@ func TestCrossSpaceFieldCandidateScopesOnPostgres(t *testing.T) {
 	if rolledBack != 0 {
 		t.Fatal("out-of-scope field input committed work item creation")
 	}
-	submitted, err := world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, workitemmodel.CreateWorkItemInput{
+	submitted, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "Ready for delivery", BusinessLineID: "ios",
 		CrossSpaceFieldValues: map[string][]crossspacemodel.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: ios.ID}}},
 	}, "")

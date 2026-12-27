@@ -80,13 +80,13 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 	})
 	install := installLinkTestApplication(t, world, admin, source, "字段范围应用", "editor",
 		[]string{openplatformbiz.ApplicationScopeWorkItemsRead, openplatformbiz.ApplicationScopeWorkItemsWrite})
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, install.Installation.ID, target.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, install.Installation.ID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	app := issueEventTestPrincipal(t, world, install, nil)
 
 	newRecord := func(project definitionmodel.Project, title, line string, values map[string]json.RawMessage) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, BusinessLineID: line, Values: values}, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, BusinessLineID: line, Values: values}, "")
 		must(t, err)
 		return record
 	}
@@ -141,10 +141,10 @@ func TestCrossSpaceFieldCandidateConditionsOnPostgres(t *testing.T) {
 		CrossSpaceFieldValues: map[string][]crossspacemodel.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: ios.ID}}},
 		Values:                map[string]json.RawMessage{"evidence": json.RawMessage(`"waiting"`)},
 	}
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, input, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, input, "")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	input.Values = nil
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, input, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, input, "")
 	must(t, err)
 	original, err := link(editor, source, anchor, target, ios)
 	must(t, err)

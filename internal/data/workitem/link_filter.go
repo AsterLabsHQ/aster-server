@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
@@ -116,34 +115,21 @@ func panoramaOptionLabel(field configmodel.Field, value json.RawMessage) (string
 }
 
 type recordQueryPosition struct {
-	Version                       int        `json:"v"`
-	Scope                         string     `json:"scope"`
-	ConfigRevision                int64      `json:"configRevision"`
-	ViewRevision                  string     `json:"viewRevision,omitempty"`
-	BusinessLineDirectoryRevision *int64     `json:"businessLineDirectoryRevision,omitempty"`
-	ID                            string     `json:"id"`
-	At                            *time.Time `json:"at,omitempty"`
-	Title                         *string    `json:"title,omitempty"`
+	Scope          string     `json:"scope"`
+	ConfigRevision int64      `json:"configRevision"`
+	ID             string     `json:"id"`
+	At             *time.Time `json:"at"`
 }
 
-func recordQueryRevisionFingerprint(scope string, configRevision int64, viewRevision string) string {
-	raw := scope + ":" + strconv.FormatInt(configRevision, 10) + ":" + viewRevision
-	return recordQueryChecksum([]byte(raw))
-}
-
-func (position recordQueryPosition) fingerprint(scope string) string {
-	scope = recordQueryRevisionFingerprint(scope, position.ConfigRevision, position.ViewRevision)
-	if position.BusinessLineDirectoryRevision != nil {
-		scope = recordQueryChecksum([]byte(scope + ":" + strconv.FormatInt(*position.BusinessLineDirectoryRevision, 10)))
-	}
-	return scope
+func recordQueryRevisionFingerprint(scope string, configRevision int64) string {
+	return recordQueryChecksum([]byte(scope + ":" + strconv.FormatInt(configRevision, 10)))
 }
 
 func encodeRecordCandidateCursor(scope string, configRevision int64, id string, createdAt time.Time) (string, error) {
 	position := recordQueryPosition{
-		Version: 1, ConfigRevision: configRevision, ID: id, At: &createdAt,
+		ConfigRevision: configRevision, ID: id, At: &createdAt,
 	}
-	position.Scope = position.fingerprint(scope)
+	position.Scope = recordQueryRevisionFingerprint(scope, configRevision)
 	raw, err := json.Marshal(position)
 	return base64.RawURLEncoding.EncodeToString(raw), err
 }
@@ -153,19 +139,10 @@ func decodeRecordCandidateCursor(cursor, scope string, configRevision int64) (re
 		return recordQueryPosition{}, nil
 	}
 	badCursor := invalid("invalid_cursor", "工作项查询分页标识无效或不属于此查询")
-	if len(cursor) > 4096 {
-		return recordQueryPosition{}, badCursor
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
-	if err != nil || !utf8.Valid(raw) {
-		return recordQueryPosition{}, badCursor
-	}
 	var position recordQueryPosition
-	if err := json.Unmarshal(raw, &position); err != nil || position.Version != 1 ||
-		!workitembiz.ValidWorkItemID(position.ID) || position.ConfigRevision < 0 || position.ViewRevision != "" ||
-		position.BusinessLineDirectoryRevision != nil ||
-		position.Scope != position.fingerprint(scope) ||
-		position.At == nil || position.Title != nil || position.At.IsZero() {
+	if !validate.DecodeCursor(cursor, 4096, &position) || !workitembiz.ValidWorkItemID(position.ID) ||
+		position.ConfigRevision < 1 || position.Scope != recordQueryRevisionFingerprint(scope, position.ConfigRevision) ||
+		position.At == nil || position.At.IsZero() {
 		return recordQueryPosition{}, badCursor
 	}
 	if position.ConfigRevision != configRevision {

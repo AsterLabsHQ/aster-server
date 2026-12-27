@@ -3,6 +3,7 @@ package server_test
 import (
 	"bytes"
 	"encoding/json"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -45,7 +46,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	installed, err := world.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
 	installationID := installed.Installation.ID
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 
 	server := memberTestHandler(t, world, admin, api.Config{})
@@ -68,32 +69,32 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 		}
 		return response.Body.Bytes()
 	}
-	rule := func(source, node string) automationmodel.AutomationRuleInput {
+	rule := func(source string, nodes ...string) automationmodel.AutomationRuleInput {
 		return automationmodel.AutomationRuleInput{
 			Name: "节点排期标记", Enabled: true, InstallationID: installationID,
 			Trigger: automationmodel.AutomationTrigger{
-				EventType: "work_item.date_reached", TypeID: "delivery", WorkflowID: "delivery-flow", NodeID: node,
+				EventType: "work_item.date_reached", TypeID: "delivery", WorkflowID: "delivery-flow", NodeIDs: nodes,
 				Deadline: &automationmodel.AutomationDeadline{Source: source, LocalTime: "08:00", TimeZone: "Asia/Shanghai"},
 			},
-			Action: automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage("\"节点达到计划日期\"")}},
+			Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage("\"节点达到计划日期\"")}}},
 		}
 	}
-	putRule := func(id, source, node string) automationmodel.AutomationRule {
+	putRule := func(id, source string, nodes ...string) automationmodel.AutomationRule {
 		t.Helper()
 		var result automationmodel.AutomationRule
-		must(t, json.Unmarshal(request(http.MethodPut, id, rule(source, node), http.StatusOK), &result))
+		must(t, json.Unmarshal(request(http.MethodPut, id, rule(source, nodes...), http.StatusOK), &result))
 		return result
 	}
-	noWorkflow := rule("node_planned_start", "")
+	noWorkflow := rule("node_planned_start")
 	noWorkflow.Trigger.WorkflowID = ""
 	request(http.MethodPut, "invalid", noWorkflow, http.StatusBadRequest)
 	request(http.MethodPut, "invalid", rule("node_planned_due", "missing-node"), http.StatusBadRequest)
-	startRule := putRule("start-all", "node_planned_start", "")
+	startRule := putRule("start-all", "node_planned_start")
 	dueRule := putRule("due-review", "node_planned_due", "review")
 
 	newRecord := func(title string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
 			Title: title, TypeID: "delivery",
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}},
 		}, "")
@@ -241,7 +242,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	if workflowBatchAttempt(t, flow, "intake", 2).InvalidatedAt != nil {
 		t.Fatal("reopened node did not get a current second attempt")
 	}
-	reopenRule := putRule("reopened-date", "node_planned_start", "")
+	reopenRule := putRule("reopened-date", "node_planned_start")
 	// Model a long-running rule without waiting for a historic wall-clock date.
 	_, err = db.ExecContext(ctx, "UPDATE automation_rule_revisions SET created_at=$4 WHERE tenant_id=$1 AND project_id=$2 AND rule_id=$3",
 		admin.TenantID, project.ID, reopenRule.ID, yesterday.Add(-time.Hour))
@@ -308,7 +309,7 @@ func TestNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	drain(due, 0)
 	setPlan(pinned.ID, 1, nodePlan("intake", due, due))
 	must(t, world.OpenPlatform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID))
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	drain(due, 0)
 	if len(runs(reopenRule.ID)) != 2 {

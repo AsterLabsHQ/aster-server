@@ -45,7 +45,7 @@ func TestPlanNodeStartCrossRecordOnPostgres(t *testing.T) {
 		if kind == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {owner.MemberID}, "qa": {owner.MemberID}}
 		}
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, input, "")
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, input, "")
 		must(t, err)
 		return record
 	}

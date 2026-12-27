@@ -45,19 +45,19 @@ func TestRecordArchiveOnPostgres(t *testing.T) {
 		}
 	})
 	must(t, err)
-	shot, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "shot", Title: "归档角色镜头"}, "")
+	shot, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "shot", Title: "归档角色镜头"}, "")
 	must(t, err)
 	const startDate = "2026-12-05"
 	assetInput := workitemmodel.CreateWorkItemInput{TypeID: "asset", Title: "已关联素材",
 		Values:      map[string]json.RawMessage{"asset_class": json.RawMessage(`"character"`)},
 		AssigneeIDs: []string{editor.MemberID, "chen"}, Schedule: &workitemmodel.Schedule{StartDate: startDate},
 	}
-	asset, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, assetInput, "")
+	asset, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, actor), project.ID, assetInput, "")
 	must(t, err)
 	assetInput.Title, assetInput.AssigneeIDs = "第二个素材", nil
-	other, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, assetInput, "")
+	other, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, actor), project.ID, assetInput, "")
 	must(t, err)
-	task, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{
+	task, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "task", Title: "可归档任务", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
@@ -219,7 +219,7 @@ func TestArchivedDependenciesOnPostgres(t *testing.T) {
 	actor := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	project, err := createAPITestProjectInOwnSpace(t, world, actor, configmodel.CreateProjectInput{Name: "归档前后置依赖", TemplateID: "software"})
 	must(t, err)
-	parent, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "母工作项"}, "")
+	parent, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "母工作项"}, "")
 	must(t, err)
 	pack, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, actor), project.ID, parent.ID, "requirement_delivery", planningmodel.CreateTaskTemplateApplyInput{})
 	must(t, err)
@@ -266,7 +266,7 @@ func TestArchivedDependenciesOnPostgres(t *testing.T) {
 		t.Fatalf("dependency or state lost after restoration: %+v", second)
 	}
 
-	parentRace, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "并发归档"}, "")
+	parentRace, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "并发归档"}, "")
 	must(t, err)
 	archiving, creating := make(chan error, 1), make(chan error, 1)
 	go func() {
@@ -274,7 +274,7 @@ func TestArchivedDependenciesOnPostgres(t *testing.T) {
 		archiving <- err
 	}()
 	go func() {
-		_, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "task", Title: "并发子任务", OwnerID: parentRace.ID}, "")
+		_, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "task", Title: "并发子任务", OwnerID: parentRace.ID}, "")
 		creating <- err
 	}()
 	archiveErr, createErr := <-archiving, <-creating
@@ -337,7 +337,7 @@ func TestRecordTerminationAndFreezeLifecycleOnPostgres(t *testing.T) {
 	editorAct := workItemActorForAPITest(t, editor)
 	policyEditorAct := workItemActorForAPITest(t, policyEditor)
 
-	bug, err := world.WorkItems.CreateRecord(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{
+	bug, err := world.WorkItems.CreateWorkItem(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:      "bug",
 		Title:       "带原因终止缺陷",
 		AssigneeIDs: []string{editor.MemberID},
@@ -390,7 +390,7 @@ func TestRecordTerminationAndFreezeLifecycleOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_lifecycle_note")
 
 	// Open sub-task blocks terminating the parent; terminating the sub-task first unblocks it.
-	subtask, err := world.WorkItems.CreateRecord(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{
+	subtask, err := world.WorkItems.CreateWorkItem(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "task", Title: "未完成子任务", OwnerID: bug.ID,
 	}, "")
 	must(t, err)
@@ -648,13 +648,13 @@ func TestRecordTerminationAndFreezeBlockedWritersOnPostgres(t *testing.T) {
 	adminAct := workItemActorForAPITest(t, admin)
 	planAct := planningActorForAPITest(t, admin)
 
-	shot, err := world.WorkItems.CreateRecord(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "shot", Title: "关联镜头"}, "")
+	shot, err := world.WorkItems.CreateWorkItem(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "shot", Title: "关联镜头"}, "")
 	must(t, err)
-	target, err := world.WorkItems.CreateRecord(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{
+	target, err := world.WorkItems.CreateWorkItem(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "asset", Title: "受保护素材", Values: map[string]json.RawMessage{"asset_class": json.RawMessage(`"character"`)},
 	}, "")
 	must(t, err)
-	otherShot, err := world.WorkItems.CreateRecord(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "shot", Title: "另一镜头"}, "")
+	otherShot, err := world.WorkItems.CreateWorkItem(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "shot", Title: "另一镜头"}, "")
 	must(t, err)
 	existingLink := workitemmodel.Link{RelationID: "cast", SourceID: shot.ID, TargetID: target.ID}
 	_, err = world.WorkItems.CreateLink(ctx, adminAct, project.ID, existingLink)
@@ -676,7 +676,7 @@ func TestRecordTerminationAndFreezeBlockedWritersOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusConflict, wantCode)
 
 		// Adding a sub-task under the blocked item is refused.
-		_, err = world.WorkItems.CreateRecord(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{
+		_, err = world.WorkItems.CreateWorkItem(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "task", Title: "新增子任务", OwnerID: target.ID,
 		}, "")
 		requireDomainError(t, err, http.StatusConflict, wantCode)
@@ -780,7 +780,7 @@ func TestRecordTerminationNodeFlowAndPredecessorOnPostgres(t *testing.T) {
 	qaOneAct := workItemActorForAPITest(t, qaOne)
 	qaTwoAct := workItemActorForAPITest(t, qaTwo)
 
-	item, err := world.WorkItems.CreateRecord(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{
+	item, err := world.WorkItems.CreateWorkItem(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "中断后恢复的节点流",
 		RoleAssignments: map[string][]string{
 			"lead":      {admin.MemberID},
@@ -872,7 +872,7 @@ func TestRecordTerminationNodeFlowAndPredecessorOnPostgres(t *testing.T) {
 	// Predecessor dependency: terminating an unfinished predecessor does not block the successor.
 	swProject, err := createAPITestProjectInOwnSpace(t, world, admin, configmodel.CreateProjectInput{Name: "前置终止依赖", TemplateID: "software"})
 	must(t, err)
-	parent, err := world.WorkItems.CreateRecord(ctx, adminAct, swProject.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "需求"}, "")
+	parent, err := world.WorkItems.CreateWorkItem(ctx, adminAct, swProject.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "需求"}, "")
 	must(t, err)
 	pack, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, admin), swProject.ID, parent.ID, "requirement_delivery", planningmodel.CreateTaskTemplateApplyInput{})
 	must(t, err)

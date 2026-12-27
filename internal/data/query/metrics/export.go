@@ -30,7 +30,7 @@ func encodeMetricChartCSV(data savedMetricChartData) (metricsquery.ExportResult,
 		return metricsquery.ExportResult{}, err
 	}
 
-	dimensionCount := len(metricDimensions(data.query))
+	dimensionCount := len(data.query.Dimensions)
 	values := make([]string, len(headers))
 	for _, bucket := range data.buckets {
 		clear(values)
@@ -61,7 +61,7 @@ func encodeMetricChartCSV(data savedMetricChartData) (metricsquery.ExportResult,
 }
 
 func metricChartDataHeaders(query metricsquery.PanoramaMetricQueryInput) []string {
-	dimensions := metricDimensions(query)
+	dimensions := query.Dimensions
 	columns := make([]string, 0, len(dimensions)+1+len(query.Measures))
 	for _, dimension := range dimensions {
 		name := dimension.Kind
@@ -83,12 +83,9 @@ func metricChartDataHeaders(query metricsquery.PanoramaMetricQueryInput) []strin
 }
 
 func metricChartDataRow(query metricsquery.PanoramaMetricQueryInput, bucket metricsquery.PanoramaMetricBucket) []*string {
-	dimensionCount := len(metricDimensions(query))
+	dimensionCount := len(query.Dimensions)
 	cells := make([]*string, dimensionCount, dimensionCount+1+len(query.Measures))
 	copy(cells, bucket.Keys)
-	if dimensionCount == 1 && len(bucket.Keys) == 0 {
-		cells[0] = bucket.Key
-	}
 	count := strconv.FormatInt(bucket.RowCount, 10)
 	cells = append(cells, &count)
 	for _, measure := range query.Measures {

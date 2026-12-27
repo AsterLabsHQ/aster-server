@@ -64,7 +64,7 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 	execReviewFixture(t, db, `INSERT INTO relation_defs (tenant_id,project_id,id,name,reverse_name,source_type_id,target_type_id)
 		VALUES ($1,$2,$3,'Issues','Source',$4,$5)`, tenantID, projectID, relID, issueType, sourceType)
 
-	sourceFlowSnap := `{"statuses":[{"id":"todo","name":"Todo","category":"todo"},{"id":"in_progress","name":"Active","category":"in_progress"},{"id":"done","name":"Done","category":"done"}],"nodeFlow":{"startNodeId":"review","inProgressStatusId":"in_progress","completedStatusId":"done","nodes":[{"id":"review","name":"Review","completion":"any"},{"id":"assessment","name":"Assessment","completion":"any"}]}}`
+	sourceFlowSnap := `{"statuses":[{"id":"todo","name":"Todo","category":"todo"},{"id":"in_progress","name":"Active","category":"in_progress"},{"id":"done","name":"Done","category":"done"}],"nodeFlow":{"startNodeId":"review","inProgressStatusId":"in_progress","completedStatusId":"done","nodes":[{"id":"review","name":"Review","completion":"any","assigneeMode":"role_linked","defaultScheduleMode":"node_total"},{"id":"assessment","name":"Assessment","completion":"any","assigneeMode":"role_linked","defaultScheduleMode":"node_total"}]}}`
 	issueFlowSnap := `{"statuses":[{"id":"open","name":"Open","category":"todo"},{"id":"closed","name":"Closed","category":"done"}]}`
 	execReviewFixture(t, db, `INSERT INTO project_record_flows (tenant_id,project_id,config_revision,type_id,flow_key,snapshot) VALUES
 		($1,$2,1,$3,$4,$5::jsonb),

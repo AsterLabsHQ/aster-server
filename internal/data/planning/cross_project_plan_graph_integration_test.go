@@ -33,7 +33,7 @@ func TestCrossProjectPlanDependencyCyclesOnPostgres(t *testing.T) {
 	}
 	create := func(projectID, typ, ownerID, title string) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), projectID, workitemmodel.CreateWorkItemInput{TypeID: typ, OwnerID: ownerID, Title: title}, "")
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), projectID, workitemmodel.CreateWorkItemInput{TypeID: typ, OwnerID: ownerID, Title: title}, "")
 		must(t, err)
 		return record
 	}

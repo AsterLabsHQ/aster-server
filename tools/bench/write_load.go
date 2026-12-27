@@ -463,7 +463,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 		pools[pid] = pool
 		// Seed 3 active node-flow records per project before snapshot so baseline counters are clean.
 		for j := 0; j < 3; j++ {
-			rec, err := workItems.CreateRecord(ctx, adminWorkItemActor, pid, workitembiz.CreateWorkItemInput{
+			rec, err := workItems.CreateWorkItem(ctx, adminWorkItemActor, pid, workitembiz.CreateWorkItemInput{
 				TypeID:     "requirement",
 				WorkflowID: "requirement-node-flow",
 				Title:      fmt.Sprintf("Write Bench Seed %s-%d", pid, j),
@@ -644,7 +644,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 						}
 					}
 					t0 := time.Now()
-					rec, err := workItems.CreateRecord(ctx, workItemActor, pid, createInput, "")
+					rec, err := workItems.CreateWorkItem(ctx, workItemActor, pid, createInput, "")
 					d := time.Since(t0)
 					if err != nil {
 						buckets["create_record"].recordError(err)

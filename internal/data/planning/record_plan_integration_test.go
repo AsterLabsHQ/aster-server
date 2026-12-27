@@ -49,7 +49,7 @@ func TestRecordPlanVisibilityOnPostgres(t *testing.T) {
 			input.Schedule = &workitemmodel.Schedule{StartDate: "2026-12-01", DueDate: "2026-12-04"}
 			input.AssigneeIDs = []string{viewer.MemberID}
 		}
-		result, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, "")
+		result, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, input, "")
 		must(t, err)
 		return result
 	}

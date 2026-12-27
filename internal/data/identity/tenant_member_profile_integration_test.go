@@ -34,7 +34,7 @@ func TestTenantMemberProfileIsolationOnPostgres(t *testing.T) {
 	mustIdentity(t, err)
 	foreign, err := identities.TenantMember(ctx, identitySubjectForTest(otherAdmin), foreignID)
 	mustIdentity(t, err)
-	if local.ID == foreign.ID || local.Revision != 1 || foreign.Revision != 1 || local.Status != "active" || local.JoinedAt == nil || local.LastLoginAt != nil {
+	if local.ID == foreign.ID || local.Revision != 1 || foreign.Revision != 1 || local.Status != "active" || local.JoinedAt.IsZero() || local.CreatedAt.IsZero() || local.UpdatedAt.IsZero() || local.LastLoginAt != nil {
 		t.Fatalf("invalid newly provisioned memberships: local=%+v foreign=%+v", local, foreign)
 	}
 	var localAccount, foreignAccount, globalName, nickname string
@@ -103,7 +103,7 @@ func TestTenantMemberProfileIsolationOnPostgres(t *testing.T) {
 	requireIdentityError(t, err, http.StatusConflict, "tenant_member_revision_conflict")
 	unchanged, err := update(admin, updated, firstProfile)
 	mustIdentity(t, err)
-	if unchanged.Revision != updated.Revision || unchanged.UpdatedAt == nil || updated.UpdatedAt == nil || !unchanged.UpdatedAt.Equal(*updated.UpdatedAt) {
+	if unchanged.Revision != updated.Revision || unchanged.UpdatedAt.IsZero() || updated.UpdatedAt.IsZero() || !unchanged.UpdatedAt.Equal(updated.UpdatedAt) {
 		t.Fatalf("equivalent write changed revision or timestamp: before=%+v after=%+v", updated, unchanged)
 	}
 	duplicate, err := identities.CreateTenantMember(ctx, identitySubjectForTest(admin), admin.RequestID, identitybiz.CreateTenantMemberInput{
@@ -125,7 +125,7 @@ func TestTenantMemberProfileIsolationOnPostgres(t *testing.T) {
 	foreignAfterLogin, err := identities.TenantMember(ctx, identitySubjectForTest(otherAdmin), foreign.ID)
 	mustIdentity(t, err)
 	if login.Name != updated.Name || loggedIn.LastLoginAt == nil || foreignAfterLogin.LastLoginAt != nil ||
-		loggedIn.Revision != updated.Revision || !loggedIn.UpdatedAt.Equal(*updated.UpdatedAt) {
+		loggedIn.Revision != updated.Revision || !loggedIn.UpdatedAt.Equal(updated.UpdatedAt) {
 		t.Fatalf("login should only record a scoped timestamp: login=%+v local=%+v foreign=%+v", login.MemberSession, loggedIn, foreignAfterLogin)
 	}
 	var actorID, requestID, action, columnsJSON string

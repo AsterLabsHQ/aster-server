@@ -19,7 +19,7 @@ func TestUpdateSessionResponsesRequireApplicationReadOnPostgres(t *testing.T) {
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	project := createApplicationImportProject(t, world, admin, "应用读取更新结果")
-	item, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	item, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "待修改",
 	}, "")
 	must(t, err)

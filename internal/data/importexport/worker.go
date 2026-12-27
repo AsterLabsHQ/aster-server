@@ -812,7 +812,7 @@ func executeSingleImportRow(ctx context.Context, access importexportmodel.WriteP
 		})
 	}
 
-	recordID, err := access.CreateRecord(ctx, configRevision, importID, parsed.input, dateRules, lockedProjects)
+	recordID, err := access.CreateWorkItem(ctx, configRevision, importID, parsed.input, dateRules, lockedProjects)
 	if err != nil {
 		return "", mapPrepareErrorColumn(err), err
 	}
@@ -867,15 +867,9 @@ func firstPreviewRowError(errs []importexportbiz.RecordImportRowError) (code, co
 
 func (s *Service) appendRecordImportCompletedEvent(ctx context.Context, tx *sql.Tx, actor importexportbiz.Actor, projectID string, session importexportbiz.RecordImportSession) error {
 	completion := importexportmodel.Completion{
-		ImportID: session.ID, TypeID: session.TypeID, Status: session.Status, TotalRows: session.TotalRows,
-		CreatedRows: session.CreatedRows, FailedRows: session.FailedRows, SkippedRows: session.SkippedRows,
-	}
-	// Keep create-mode completion events byte-for-byte identical to the 7-field legacy payload.
-	if session.Mode == importexportbiz.RecordImportModeUpdate {
-		updated, unchanged := session.UpdatedRows, session.UnchangedRows
-		completion.Mode = session.Mode
-		completion.UpdatedRows = &updated
-		completion.UnchangedRows = &unchanged
+		ImportID: session.ID, Mode: session.Mode, TypeID: session.TypeID, Status: session.Status,
+		TotalRows: session.TotalRows, CreatedRows: session.CreatedRows, UpdatedRows: session.UpdatedRows,
+		UnchangedRows: session.UnchangedRows, FailedRows: session.FailedRows, SkippedRows: session.SkippedRows,
 	}
 	return s.collaborators.Execution.AppendCompleted(ctx, tx, actor, projectID, completion)
 }

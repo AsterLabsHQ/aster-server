@@ -184,7 +184,7 @@ func TestAuthorizationEventFeedNoninterferenceHTTPOnPostgres(t *testing.T) {
 	requireAuthzEventSuccess(t, err)
 	credential, err := platform.InstallApplication(ctx, subject, "event-feed-http-test", openplatformbiz.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	requireAuthzEventSuccess(t, err)
-	_, err = platform.SetApplicationProjectGrant(ctx, subject, "event-feed-http-test", credential.Installation.ID, project.ID, "viewer")
+	_, err = platform.PutApplicationProjectGrant(ctx, subject, "event-feed-http-test", credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	requireAuthzEventSuccess(t, err)
 	token, err := platform.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, nil)
 	requireAuthzEventSuccess(t, err)

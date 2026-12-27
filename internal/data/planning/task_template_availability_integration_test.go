@@ -83,7 +83,7 @@ func exerciseTaskTemplateAvailability(t *testing.T, repo *projectfixture.World, 
 	assertCatalog(ungrouped, false)
 	createParent := func(title string) workitemmodel.Record {
 		t.Helper()
-		parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "parent", Title: title}, "")
+		parent, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "parent", Title: title}, "")
 		must(t, err)
 		return parent
 	}

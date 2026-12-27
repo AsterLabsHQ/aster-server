@@ -20,7 +20,7 @@ func validateTemplateSimulationNodeAssignees(flow *ProjectNodeFlow, roles, assig
 	nodes := indexBy(flow.Nodes, func(node ProjectWorkflowNode) string { return node.ID })
 	for id, members := range assignments {
 		node := nodes[id]
-		mode := EffectiveNodeAssigneeMode(node)
+		mode := node.AssigneeMode
 		if node.ID == "" || node.Completion == automaticNodeCompletion || mode == NodeAssigneeModeRoleLinked ||
 			members == nil || !validDefinitionIDs(members, 50) {
 			return invalidSample()
@@ -77,7 +77,7 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 	}
 	eligible := make(map[string]bool)
 	allRolesAssigned := true
-	if EffectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked {
+	if node.AssigneeMode == NodeAssigneeModeRoleLinked {
 		for _, roleID := range node.RoleIDs {
 			members := record.RoleAssignments[roleID]
 			allRolesAssigned = allRolesAssigned && len(members) > 0

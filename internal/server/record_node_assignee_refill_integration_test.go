@@ -426,7 +426,7 @@ func TestPinnedNodeAssigneeDefaultsRespectFieldReadPolicyOnPostgres(t *testing.T
 	_, err = publishViewFixtureTemplateToProject(t, ctx, world, owner, unused.ID, target)
 	must(t, err)
 
-	// An older deployment could have adopted this restriction before the compatibility check existed.
+	// Even an inconsistent stored restriction must suppress the unsafe refill.
 	_, err = db.ExecContext(ctx, `UPDATE field_defs SET read_role_ids=ARRAY['lead']
 		WHERE (tenant_id,project_id,type_id,id)=($1,$2,'delivery','extended')`, owner.TenantID, retained.ID)
 	must(t, err)

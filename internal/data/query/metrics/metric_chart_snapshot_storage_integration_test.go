@@ -31,11 +31,11 @@ func TestMetricSnapshotStorageOnPostgres(t *testing.T) {
 	chartID, err := id.NewString()
 	requireMetricSnapshotStorageOK(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO project_views (tenant_id,project_id,id,created_by_member_id,visibility,revision,settings)
-		VALUES ($1,$2,$3,$4,'shared',1,'{"name":"Snapshot fixture","mode":"list","visibility":"shared","criteriaAudience":"view_readers"}')`,
+		VALUES ($1,$2,$3,$4,'shared',1,'{"scope":"condition","name":"Snapshot fixture","mode":"list","visibility":"shared","criteriaAudience":"view_readers"}')`,
 		tenantID, projectID, viewID, memberID)
 	requireMetricSnapshotStorageOK(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO metric_charts (tenant_id,id,owner_kind,project_id,project_view_id,name,revision,query_definition,display)
-		VALUES ($1,$2,'project_view',$3,$4,'Snapshot fixture',1,'{"measures":[{"id":"count","operation":"count"}]}','{"type":"table"}')`,
+		VALUES ($1,$2,'project_view',$3,$4,'Snapshot fixture',1,'{"object":"work_item","measures":[{"id":"count","operation":"count"}]}','{"type":"table"}')`,
 		tenantID, chartID, projectID, viewID)
 	requireMetricSnapshotStorageOK(t, err)
 	var spaceID string

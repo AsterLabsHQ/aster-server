@@ -15,6 +15,7 @@ import (
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	reviewbiz "github.com/AsterLabsHQ/aster-server/internal/biz/review"
 	reviewmodel "github.com/AsterLabsHQ/aster-server/internal/biz/review/model"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
@@ -217,9 +218,6 @@ func (s *Service) RecordReviewIssues(ctx context.Context, actor reviewbiz.Actor,
 	if err != nil {
 		return reviewbiz.RecordReviewIssuePage{}, err
 	}
-	if position.ID != "" && !platformid.IsValidUUIDv7(position.ID) {
-		return reviewbiz.RecordReviewIssuePage{}, errs.Invalid("invalid_cursor", "评审问题分页标识无效")
-	}
 	if s.collaborators.AuthorizeReviewIssueRead == nil {
 		return reviewbiz.RecordReviewIssuePage{}, errCollaboratorsRequired
 	}
@@ -329,16 +327,9 @@ func decodeReviewIssueCursor(cursor, scope string) (reviewIssueCursor, error) {
 		return reviewIssueCursor{}, nil
 	}
 	invalidCursor := errs.Invalid("invalid_cursor", "工作项动态分页标识无效")
-	if len(cursor) > 512 {
-		return reviewIssueCursor{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return reviewIssueCursor{}, invalidCursor
-	}
 	var position reviewIssueCursor
-	if err := json.Unmarshal(raw, &position); err != nil || position.Scope != scope || position.At == nil || position.At.IsZero() ||
-		!configIdentifier.MatchString(position.ID) {
+	if !validate.DecodeCursor(cursor, 512, &position) || position.Scope != scope || position.At == nil || position.At.IsZero() ||
+		!platformid.IsValidUUIDv7(position.ID) {
 		return reviewIssueCursor{}, invalidCursor
 	}
 	return position, nil

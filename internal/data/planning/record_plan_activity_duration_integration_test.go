@@ -37,7 +37,7 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{Title: "主计划", TypeID: "delivery",
+	root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{Title: "主计划", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")
 	must(t, err)
 	zero, duration := 0, 3
@@ -50,7 +50,7 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	must(t, err)
 	createTask := func(title string, schedule *planningbiz.Schedule) workitemmodel.Record {
 		t.Helper()
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "step", OwnerID: root.ID, Title: title, Schedule: (*workitemmodel.Schedule)(schedule)}, "")
+		task, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "step", OwnerID: root.ID, Title: title, Schedule: (*workitemmodel.Schedule)(schedule)}, "")
 		must(t, err)
 		return task
 	}
@@ -62,7 +62,7 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 		Set: []planningbiz.PlanActivityDependency{{PredecessorID: nodeID, Kind: "finish_to_start"}},
 	})
 	must(t, err)
-	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5},
+	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1, 2, 3, 4, 5},
 		Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-14", Working: false}}})
 	must(t, err)
 	read := func(id string) planningbiz.RecordPlanRow {

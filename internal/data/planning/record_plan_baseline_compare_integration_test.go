@@ -39,23 +39,23 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, "chen", "editor")
 	must(t, err)
 
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "对比主需求",
 	}, "")
 	must(t, err)
 	est120 := 120
-	tKeep, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	tKeep, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "主线任务",
 		Schedule:    &workitemmodel.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-05", EstimateMinutes: &est120},
 		AssigneeIDs: []string{"zhou"},
 	}, "")
 	must(t, err)
-	tRemove, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	tRemove, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "待归档任务",
 		Schedule: &workitemmodel.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"},
 	}, "")
 	must(t, err)
-	tSecret, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	tSecret, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "secret-task", OwnerID: root.ID, Title: "机密任务",
 		Schedule: &workitemmodel.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-19"},
 	}, "")
@@ -75,7 +75,7 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(admin), project.ID, tRemove.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, tRemove.ID), true)
 	must(t, err)
-	tNew, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	tNew, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "新增任务",
 		Schedule: &workitemmodel.Schedule{StartDate: "2026-06-04", DueDate: "2026-06-05"},
 	}, "")
@@ -166,7 +166,7 @@ func TestRecordPlanBaselineCompareAndOverlayOnPostgres(t *testing.T) {
 	// 1) Deleting (soft-deleting into recycle bin) a visible task after baseline creation keeps it visible in the baseline and marks it "removed" in comparison.
 	// 2) Deleting a restricted task that viewer cannot see MUST NOT expose it to viewer, while admin still sees it as "removed".
 	// 3) Non-admin viewer sees partial=true even when all snapshotted rows are visible (no hidden-row oracle); physically purging a record marks partial=true even for admin.
-	tDelVisible, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	tDelVisible, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "open-task", OwnerID: root.ID, Title: "删进回收站的公开任务",
 		Schedule: &workitemmodel.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-02"},
 	}, "")

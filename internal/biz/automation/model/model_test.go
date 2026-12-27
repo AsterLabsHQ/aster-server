@@ -45,16 +45,16 @@ func TestAutomationAssigneesClone(t *testing.T) {
 	input := AutomationAction{Kind: AutomationSetAssignees, Assignees: &AutomationAssignees{
 		Kind: "members", Mode: "replace", MemberIDs: []string{"a"},
 	}}
-	steps, legacy, err := ResolveAutomationActions(input, nil)
-	if err != nil || !legacy || len(steps) != 1 {
-		t.Fatalf("resolve assignment: %+v, %v", steps, err)
+	steps, err := NormalizeActions([]AutomationAction{input})
+	if err != nil || len(steps) != 1 {
+		t.Fatalf("normalize assignment: %+v, %v", steps, err)
 	}
 	steps[0].Assignees.MemberIDs[0] = "b"
 	steps[0].Assignees.Mode = "add"
 	if input.Assignees.MemberIDs[0] != "a" || input.Assignees.Mode != "replace" {
 		t.Fatal("assignment shares mutable input")
 	}
-	if _, _, err := ResolveAutomationActions(AutomationAction{Assignees: input.Assignees}, steps); err == nil {
+	if (AutomationAction{Assignees: input.Assignees}).IsZero() {
 		t.Fatal("assignment settings count as a non-empty action")
 	}
 	input.Values = map[string]json.RawMessage{}

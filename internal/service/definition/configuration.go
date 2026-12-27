@@ -132,15 +132,25 @@ func (h *Handler) Templates(ctx kratoshttp.Context, actor definitionbiz.Actor) e
 	return listItems(ctx, items)
 }
 
+func (h *Handler) validateTemplateCaptureSource(projectID, hash string) error {
+	if projectID != "" && !h.hooks.ValidIdentifier(projectID) {
+		return errs.Invalid("invalid_identifier", "invalid source project identifier")
+	}
+	if (projectID == "") != (hash == "") {
+		return errs.Invalid("invalid_template_capture_preview", "supply projectId and capturePreviewHash together")
+	}
+	return nil
+}
+
 func (h *Handler) CreateTemplate(ctx kratoshttp.Context, actor definitionbiz.Actor) error {
-	var templateSource, otherSource bool
+	var templateSource bool
 	input, ok := readJSONWithValidator[definitionbiz.CreateTemplateInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
 		return h.hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 			switch name {
 			case "sourceTemplateId", "sourceTemplateRevision":
 				templateSource = true
 			case "projectId":
-				otherSource = true
+				return validateTemplateCaptureProjectIDJSON(value)
 			case "capturePreviewHash":
 				return h.validateTemplateCapturePreviewHashJSON(value)
 			case "spaceId", "name", "description", "draftOnly":
@@ -153,12 +163,12 @@ func (h *Handler) CreateTemplate(ctx kratoshttp.Context, actor definitionbiz.Act
 	if !ok {
 		return nil
 	}
-	if input.ProjectID != "" && !h.hooks.ValidIdentifier(input.ProjectID) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid source project identifier")
+	if err := h.validateTemplateCaptureSource(input.ProjectID, input.CapturePreviewHash); err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if templateSource {
 		if !h.hooks.ValidIdentifier(input.SourceTemplateID) || input.SourceTemplateRevision < 1 || !h.hooks.ValidIdentifier(input.SpaceID) ||
-			!input.DraftOnly || otherSource {
+			!input.DraftOnly || input.ProjectID != "" {
 			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_template_source", "supply a published template revision and a destination space for a new draft")
 		}
 	} else if (input.ProjectID == "" && (!h.hooks.ValidIdentifier(input.SpaceID) || !input.DraftOnly)) ||

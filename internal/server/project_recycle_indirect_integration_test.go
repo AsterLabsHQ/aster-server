@@ -32,15 +32,15 @@ func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
 	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), target.ID, "notify-peer", automationmodel.AutomationRuleInput{
 		Name: "Notify peer assignees", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
-		Action: automationmodel.AutomationAction{Kind: "send_notification", Recipients: []automationmodel.AutomationNotificationRecipient{{Kind: "record_assignees"}},
-			NotificationTemplate: &notificationmodel.NotificationTemplate{Title: "Review peer work"}},
+		Actions: []automationmodel.AutomationAction{{Kind: "send_notification", Recipients: []automationmodel.AutomationNotificationRecipient{{Kind: "record_assignees"}},
+			NotificationTemplate: &notificationmodel.NotificationTemplate{Title: "Review peer work"}}},
 	})
 	must(t, err)
-	anchor, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), source.ID, workitemmodel.CreateWorkItemInput{
+	anchor, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), source.ID, workitemmodel.CreateWorkItemInput{
 		Title: "Anchor", TypeID: "bug", WorkflowID: "regular",
 	}, "")
 	must(t, err)
-	peer, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, editor), target.ID, workitemmodel.CreateWorkItemInput{
+	peer, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, editor), target.ID, workitemmodel.CreateWorkItemInput{
 		Title: "Peer", TypeID: "bug", WorkflowID: "regular", AssigneeIDs: []string{admin.MemberID},
 	}, "")
 	must(t, err)

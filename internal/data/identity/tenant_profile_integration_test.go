@@ -24,7 +24,7 @@ func TestCurrentTenantProfileOnPostgres(t *testing.T) {
 	id, err := uuid.Parse(profile.ID)
 	mustIdentity(t, err)
 	if id.Version() != 7 || profile.ID != local.TenantID || profile.Name == "" || !strings.HasPrefix(profile.Slug, "studio-") ||
-		profile.CreatedAt == nil || profile.UpdatedAt == nil || !profile.CreatedAt.Equal(*profile.UpdatedAt) ||
+		profile.CreatedAt.IsZero() || !profile.CreatedAt.Equal(profile.UpdatedAt) ||
 		profile.CreatedAt.Location() != time.UTC || profile.UpdatedAt.Location() != time.UTC {
 		t.Fatalf("incorrect fresh tenant response: %+v", profile)
 	}
@@ -34,14 +34,11 @@ func TestCurrentTenantProfileOnPostgres(t *testing.T) {
 	_, err = identities.TenantProfile(ctx, identitySubjectForTest(app))
 	requireIdentityStatus(t, err, http.StatusForbidden)
 
-	// The rows produced before the tenant timestamp migration may have unknown times.
-	_, err = db.ExecContext(ctx, `UPDATE tenants SET created_at = NULL, updated_at = NULL WHERE id = $1`, schema.DemoTenantID)
-	mustIdentity(t, err)
 	member := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: "lin"}
-	legacy, err := identities.TenantProfile(ctx, identitySubjectForTest(member))
+	memberProfile, err := identities.TenantProfile(ctx, identitySubjectForTest(member))
 	mustIdentity(t, err)
-	if legacy.ID != member.TenantID || legacy.CreatedAt != nil || legacy.UpdatedAt != nil {
-		t.Fatalf("unknown timestamp was invented: %+v", legacy)
+	if memberProfile.ID != member.TenantID || memberProfile.CreatedAt.IsZero() || memberProfile.UpdatedAt.Before(memberProfile.CreatedAt) {
+		t.Fatalf("invalid member profile: %+v", memberProfile)
 	}
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	_, err = identities.SetTenantMemberActive(ctx, identitySubjectForTest(owner), owner.RequestID, member.MemberID, false)

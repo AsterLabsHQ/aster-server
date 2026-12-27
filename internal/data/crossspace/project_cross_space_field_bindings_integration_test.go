@@ -3,6 +3,7 @@ package crossspace_test
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 
@@ -60,7 +61,7 @@ func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
 	otherRelation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(admin), space.ID, otherRelation.ID, otherRelation.Revision)
 	must(t, err)
 	makeBinding := func(field string) crossspacemodel.ProjectCrossSpaceFieldBinding {
-		return crossspacemodel.ProjectCrossSpaceFieldBinding{TypeID: "bug", FieldID: field, RelationID: relation.ID}
+		return crossspacemodel.ProjectCrossSpaceFieldBinding{TypeID: "bug", FieldID: field, RelationID: relation.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}}
 	}
 	save := func(revision int64, bindings ...crossspacemodel.ProjectCrossSpaceFieldBinding) (crossspacemodel.ProjectCrossSpaceFieldBindings, error) {
 		return crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), project.ID,
@@ -82,7 +83,7 @@ func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_field_binding")
 	saved, err := save(0, makeBinding("upstream"))
 	must(t, err)
-	if len(saved.Bindings) != 1 || saved.Bindings[0] != makeBinding("upstream") || saved.Revision != 1 {
+	if len(saved.Bindings) != 1 || !reflect.DeepEqual(saved.Bindings[0], makeBinding("upstream")) || saved.Revision != 1 {
 		t.Fatalf("unexpected saved binding: %+v", saved)
 	}
 	unchanged, err := save(saved.Revision, makeBinding("upstream"))
@@ -144,7 +145,7 @@ func TestProjectCrossSpaceFieldBindingsOnPostgres(t *testing.T) {
 	result := make(chan error, 1)
 	go func() {
 		_, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(overlap, crossSpaceActor(admin), other.ID, crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{
-			ExpectedRevision: 0, Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "upstream", RelationID: otherRelation.ID}},
+			ExpectedRevision: 0, Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "upstream", RelationID: otherRelation.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}}},
 		})
 		result <- err
 	}()

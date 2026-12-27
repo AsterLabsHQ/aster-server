@@ -78,33 +78,35 @@ func TestAutomationChannelActionScopePreviewAndReceipts(t *testing.T) {
 	input := automationmodel.AutomationRuleInput{
 		Name: "通知交付频道", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
-		Action: automationmodel.AutomationAction{
+		Actions: []automationmodel.AutomationAction{{
 			Kind: "send_channel_message", ChannelID: otherChannel,
 			NotificationTemplate: &notificationmodel.NotificationTemplate{Title: "新建 {{workItem.title}}"},
-		},
+		}},
 	}
 	const ruleID = "notify-delivery-channel"
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, input)
 	requireDomainError(t, err, http.StatusBadRequest, "automation_notification_channel_unavailable")
-	input.Action.ChannelID = homeChannel
+	input.Actions[0].ChannelID = homeChannel
 	rule, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, input)
 	must(t, err)
-	if rule.Action.ChannelID != homeChannel {
-		t.Fatalf("rule did not save its scoped delivery destination: %+v", rule.Action)
+	if len(rule.Actions) != 1 || rule.Actions[0].ChannelID != homeChannel {
+		t.Fatalf("rule did not save its scoped delivery destination: %+v", rule.Actions)
 	}
-	template, err := world.Definition.CreateTemplate(ctx, definitionActor(admin), configmodel.CreateTemplateInput{
+	template, err := projectfixture.CaptureTemplate(ctx, world.Definition, definitionActor(admin), configmodel.CreateTemplateInput{
 		Name: "从通知项目另存", ProjectID: project.ID,
 	})
 	must(t, err)
 	templateRelease, err := world.Definition.TemplateRelease(ctx, definitionActor(admin), template.ID, template.Revision)
 	must(t, err)
 	if slices.ContainsFunc(templateRelease.Configuration.AutomationTemplates, func(preset automationmodel.AutomationTemplate) bool {
-		return preset.ID == ruleID || preset.Action.Kind == "send_channel_message"
+		return preset.ID == ruleID || slices.ContainsFunc(preset.Actions, func(step automationmodel.AutomationAction) bool {
+			return step.Kind == "send_channel_message"
+		})
 	}) {
 		t.Fatal("a space-local destination became part of a portable template")
 	}
 
-	record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "演示交付"}, "")
+	record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "演示交付"}, "")
 	must(t, err)
 	eventID := statusAutomationEventID(t, db, admin, project, record, "work_item.created")
 	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationmodel.AutomationPreviewInput{EventID: eventID})

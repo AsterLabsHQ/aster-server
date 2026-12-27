@@ -54,7 +54,7 @@ func TestRecordHierarchyPublicationOnPostgres(t *testing.T) {
 	if got := byID(published, first.ID); !got.Hierarchy || got.TargetMax == nil || *got.TargetMax != 1 {
 		t.Fatalf("published relation did not normalize its parent limit: %+v", got)
 	}
-	template, err := world.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, actor), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "父子关系模板"})
+	template, err := projectfixture.CaptureTemplate(ctx, world.Definition, definitionActorForAPITest(t, actor), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "父子关系模板"})
 	must(t, err)
 	copyProject, err := world.Definition.CreateProject(ctx, definitionActorForAPITest(t, actor), configmodel.CreateProjectInput{Name: "模板副本", SpaceID: space.ID, TemplateID: template.ID})
 	must(t, err)

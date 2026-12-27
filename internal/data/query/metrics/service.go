@@ -137,7 +137,7 @@ func (s *Service) drilldownPanoramaMetrics(ctx context.Context, caller queryCall
 		if input.ViewRevision != revision {
 			return errs.Conflict("stale_panorama_view_revision", "全景视图已变更，请刷新后再试")
 		}
-		page, err = queryMetricDrilldown(ctx, tx, caller, view.ID, view.Sort, chartID, string(revision), calendar, plan, input)
+		page, err = queryMetricDrilldown(ctx, tx, caller, view.ID, view.Sort, chartID, recordQueryChecksum([]byte(revision)), calendar, plan, input)
 		if err != nil && chartID != "" {
 			return panoramaMetricChartQueryError(err)
 		}

@@ -38,7 +38,7 @@ func TestRecordPlanNodeStartRuntimeOnPostgres(t *testing.T) {
 		if kind == "delivery" {
 			in.RoleAssignments = map[string][]string{"lead": {actor.MemberID}, "qa": {actor.MemberID}}
 		}
-		result, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, in, "")
+		result, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), project.ID, in, "")
 		must(t, err)
 		return result
 	}

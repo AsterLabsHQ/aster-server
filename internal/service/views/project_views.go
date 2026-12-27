@@ -196,7 +196,8 @@ func (hooks Hooks) validateSavedViewJSON(raw []byte, operation savedViewJSONOper
 	var typeID json.RawMessage
 	var visibility json.RawMessage
 	noncanonicalVisibility := false
-	var scope string
+	var scope, mode string
+	hasBoard := false
 	hasRecordIDs := false
 	hasAccess := false
 	requiresType := false
@@ -274,7 +275,12 @@ func (hooks Hooks) validateSavedViewJSON(raw []byte, operation savedViewJSONOper
 				return errors.New("invalid saved view groupBy property")
 			}
 			return ValidateViewGroupByJSON(hooks.ValidateObjectProperties, hooks.ValidIdentifier, value)
+		case strings.EqualFold(name, "mode"):
+			if name != "mode" || json.Unmarshal(value, &mode) != nil {
+				return errors.New("invalid saved view mode")
+			}
 		case strings.EqualFold(name, "board"):
+			hasBoard = true
 			if name != "board" || operation == savedViewTemplate {
 				return errors.New("看板设置仅用于项目视图")
 			}
@@ -295,6 +301,9 @@ func (hooks Hooks) validateSavedViewJSON(raw []byte, operation savedViewJSONOper
 	})
 	if err != nil {
 		return err
+	}
+	if operation == savedViewUpdate && mode == "board" && !hasBoard {
+		return errors.New("board settings are required when editing a board view")
 	}
 	if hasRecordIDs && scope != "fixed" {
 		return errors.New("recordIds requires a fixed view scope")
@@ -431,9 +440,9 @@ func (hooks Hooks) validFixedViewRecordIDs(first, second []string) bool {
 	return true
 }
 
-func (hooks Hooks) validateViewAccessJSON(raw []byte, defaultMode string, allowRevision bool) error {
+func (hooks Hooks) validateViewAccessJSON(raw []byte, defaultMode string, update bool) error {
 	properties := []string{"mode", "grants", "groupGrants"}
-	if allowRevision {
+	if update {
 		properties = append(properties, "revision")
 	}
 	if err := hooks.ValidateObjectProperties(raw, properties...); err != nil {
@@ -450,6 +459,9 @@ func (hooks Hooks) validateViewAccessJSON(raw []byte, defaultMode string, allowR
 	}
 	if err := hooks.validateViewAccessGrants(settings.Grants, "memberId"); err != nil {
 		return err
+	}
+	if update && settings.GroupGrants == nil {
+		return errors.New("supply the complete list of permission group grants")
 	}
 	return hooks.validateViewAccessGrants(settings.GroupGrants, "groupId")
 }

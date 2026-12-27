@@ -74,7 +74,7 @@ func TestApplicationProjectGrantWritesSerializeActorAuthorityOnPostgres(t *testi
 				_, err = definitions.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, actor.MemberID, "admin")
 				must(t, err)
 				if test.removeGrant {
-					_, err = platform.SetApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, installationID, project.ID, "viewer")
+					_, err = platform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, installationID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 					must(t, err)
 				}
 
@@ -85,7 +85,7 @@ func TestApplicationProjectGrantWritesSerializeActorAuthorityOnPostgres(t *testi
 							done <- platform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, actor), actor.RequestID, installationID, project.ID)
 							return
 						}
-						_, err := platform.SetApplicationProjectGrant(ctx, identityTestSubject(t, actor), actor.RequestID, installationID, project.ID, "viewer")
+						_, err := platform.PutApplicationProjectGrant(ctx, identityTestSubject(t, actor), actor.RequestID, installationID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 						done <- err
 					}()
 					return done

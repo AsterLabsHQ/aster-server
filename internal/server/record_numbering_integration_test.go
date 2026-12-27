@@ -108,7 +108,7 @@ func TestRecordNumberSeriesOnPostgres(t *testing.T) {
 		t.Fatalf("enabling the series changed a historical work item: %+v", oldItem)
 	}
 
-	template, err := world.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, actor), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "可复用编号", DraftOnly: true})
+	template, err := projectfixture.CaptureTemplate(ctx, world.Definition, definitionActorForAPITest(t, actor), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "可复用编号", DraftOnly: true})
 	must(t, err)
 	draft, err := world.Definition.TemplateDraft(ctx, definitionActorForAPITest(t, actor), template.ID)
 	must(t, err)

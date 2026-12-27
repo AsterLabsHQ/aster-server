@@ -35,8 +35,10 @@ func scanTenantDirectoryMember(row platformdb.RowScanner) (identitybiz.TenantMem
 		&member.DisabledAt, &member.LeftAt, &member.LastLoginAt, &member.Login, &member.LoginActivated); err != nil {
 		return identitybiz.TenantMember{}, err
 	}
-	for _, value := range []**time.Time{&member.CreatedAt, &member.UpdatedAt, &member.JoinedAt,
-		&member.DisabledAt, &member.LeftAt, &member.LastLoginAt} {
+	member.CreatedAt = member.CreatedAt.UTC()
+	member.UpdatedAt = member.UpdatedAt.UTC()
+	member.JoinedAt = member.JoinedAt.UTC()
+	for _, value := range []**time.Time{&member.DisabledAt, &member.LeftAt, &member.LastLoginAt} {
 		if *value != nil {
 			utc := (*value).UTC()
 			*value = &utc

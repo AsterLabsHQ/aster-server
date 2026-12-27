@@ -64,18 +64,17 @@ func TestFixedProjectViewOnPostgres(t *testing.T) {
 	if read.CanEdit || read.RecordIDs != nil || len(views) != 1 || strings.Contains(string(metadata), hidden.ID) || strings.Contains(string(metadata), "recordIds") {
 		t.Fatalf("view metadata leaked the unprojected scope: %s", metadata)
 	}
-	oldCaller := view.ViewInput
-	oldCaller.Scope = ""
-	retained, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewsmodel.ProjectViewEditInput{ViewInput: oldCaller, Revision: view.SettingsRevision})
+	editInput := view.ViewInput
+	retained, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewsmodel.ProjectViewEditInput{ViewInput: editInput, Revision: view.SettingsRevision})
 	must(t, err)
 	if retained.Scope != "fixed" || retained.Revision != view.Revision {
-		t.Fatalf("updating an existing fixed view without scope changed its behavior: %+v", retained)
+		t.Fatalf("resubmitting fixed scope changed the view: %+v", retained)
 	}
-	oldCaller.Scope = "condition"
-	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewsmodel.ProjectViewEditInput{ViewInput: oldCaller, Revision: view.SettingsRevision})
+	editInput.Scope = "condition"
+	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewsmodel.ProjectViewEditInput{ViewInput: editInput, Revision: view.SettingsRevision})
 	requireDomainError(t, err, http.StatusConflict, "immutable_view_scope")
-	oldCaller.Scope, oldCaller.TypeID = "fixed", "work"
-	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewsmodel.ProjectViewEditInput{ViewInput: oldCaller, Revision: view.SettingsRevision})
+	editInput.Scope, editInput.TypeID = "fixed", "work"
+	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewsmodel.ProjectViewEditInput{ViewInput: editInput, Revision: view.SettingsRevision})
 	requireDomainError(t, err, http.StatusConflict, "immutable_fixed_view_type")
 	query := workitemquery.RecordQueryInput{ViewID: view.ID, Sort: "created_asc"}
 	assertQuery := func(actor testworld.Actor, request workitemquery.RecordQueryInput, want ...string) workitemquery.RecordQueryPage {

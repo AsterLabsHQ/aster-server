@@ -35,12 +35,12 @@ func TestRecordPlanNodeContainmentOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{Title: "交付排期", TypeID: "delivery",
+	root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{Title: "交付排期", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}, "developer": {admin.MemberID}}}, "")
 	must(t, err)
 	createTask := func(kind, title, nodeID, start, due string) workitemmodel.Record {
 		t.Helper()
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind,
+		task, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind,
 			Title: title, OwnerID: root.ID, OwnerNodeID: nodeID, Schedule: &workitemmodel.Schedule{StartDate: start, DueDate: due}}, "")
 		must(t, err)
 		return task

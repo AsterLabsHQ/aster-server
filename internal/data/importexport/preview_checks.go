@@ -293,28 +293,21 @@ func mapUpdateErrorColumn(err error, idCol string) string {
 func computeRecordImportPreviewHash(tenantID, projectID, importID string, actor importexportbiz.Actor, mode, typeID string,
 	configRevision, mappingRevision int64, columns []importexportbiz.RecordImportColumn, totalRows, creatableRows, updatableRows, unchangedRows, errorRows int, rowDigests []string,
 ) (string, error) {
-	// Omit update-only fields in create mode so create preview hashes remain identical.
-	hashMode := ""
-	if mode == importexportbiz.RecordImportModeUpdate {
-		hashMode = mode
-	} else {
-		rowDigests = nil
-	}
 	payload, err := json.Marshal(struct {
 		TenantID        string                               `json:"tenantId"`
 		ProjectID       string                               `json:"projectId"`
 		ImportID        string                               `json:"importId"`
 		MemberID        string                               `json:"memberId,omitempty"`
 		InstallationID  string                               `json:"installationId,omitempty"`
-		Mode            string                               `json:"mode,omitempty"`
+		Mode            string                               `json:"mode"`
 		TypeID          string                               `json:"typeId"`
 		ConfigRevision  int64                                `json:"configRevision"`
 		MappingRevision int64                                `json:"mappingRevision"`
 		Columns         []importexportbiz.RecordImportColumn `json:"columns"`
 		TotalRows       int                                  `json:"totalRows"`
 		CreatableRows   int                                  `json:"creatableRows"`
-		UpdatableRows   int                                  `json:"updatableRows,omitempty"`
-		UnchangedRows   int                                  `json:"unchangedRows,omitempty"`
+		UpdatableRows   int                                  `json:"updatableRows"`
+		UnchangedRows   int                                  `json:"unchangedRows"`
 		ErrorRows       int                                  `json:"errorRows"`
 		RowDigests      []string                             `json:"rowDigests,omitempty"`
 	}{
@@ -323,7 +316,7 @@ func computeRecordImportPreviewHash(tenantID, projectID, importID string, actor 
 		ImportID:        importID,
 		MemberID:        actor.MemberID(),
 		InstallationID:  actor.InstallationID(),
-		Mode:            hashMode,
+		Mode:            mode,
 		TypeID:          typeID,
 		ConfigRevision:  configRevision,
 		MappingRevision: mappingRevision,

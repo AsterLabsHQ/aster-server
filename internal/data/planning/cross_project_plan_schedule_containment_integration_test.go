@@ -46,7 +46,7 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 	left, right := project("执行"), project("发布")
 	create := func(projectID string, input workitemmodel.CreateWorkItemInput) workitemmodel.Record {
 		t.Helper()
-		result, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectID, input, "")
+		result, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), projectID, input, "")
 		must(t, err)
 		return result
 	}
@@ -82,7 +82,7 @@ func TestCrossProjectPlanScheduleChangeContainmentOnPostgres(t *testing.T) {
 	link(predecessor, origin, child.Revision)
 	link(predecessor, kept, sibling.Revision)
 	link(node, next, successor.Revision)
-	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5},
+	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1, 2, 3, 4, 5},
 		Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-14", Working: false}}})
 	must(t, err)
 	read := func(e planning.CrossProjectPlanEndpoint) planningbiz.RecordPlanRow {

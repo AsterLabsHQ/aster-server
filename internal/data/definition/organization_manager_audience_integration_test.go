@@ -122,7 +122,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	}
 	create := func(kind string, assigned []string, roles map[string][]string, values map[string]json.RawMessage) workitemmodel.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+		item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: kind, Title: kind, AssigneeIDs: assigned, RoleAssignments: roles, Values: values,
 		}, "")
 		must(t, err)
@@ -134,7 +134,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	reviewed, restricted := create("reviewed", []string{lead.MemberID}, roles, nil), create("gated", nil, roles, nil)
 	either := create("either", []string{worker.MemberID}, nil, nil)
 	participantOnly := create("participant-only", []string{worker.MemberID}, nil, nil)
-	followUp, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+	followUp, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "follow-up", Title: "关联主管权限评审", InitialLinks: []workitemmodel.CreateRecordInitialLink{
 			{RelationID: "review-follow-up", Direction: "reverse", RecordID: reviewed.ID},
 		},

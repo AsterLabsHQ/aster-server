@@ -216,7 +216,7 @@ func (s *Service) runAutomationEventProject(ctx context.Context, key jobs.Key, l
 	switch {
 	case !candidate.eligible:
 		cursor, err = excludedAutomationPrefix(ctx, tx, rule, cursor)
-	case !exclusive && !sharedAutomationEventActions(rule.EffectiveActions()):
+	case !exclusive && !sharedAutomationEventActions(rule.Actions):
 		return false, errAutomationNeedsProjectWrite
 	default:
 		err = s.processAutomationCandidate(ctx, tx, rule, candidate, configRevision, !exclusive)
@@ -350,9 +350,9 @@ func (s *Service) processAutomationRunWithStatus(ctx context.Context, tx *sql.Tx
 		status, reason = "skipped", skipReason
 	}
 	var steps any
-	if status != "succeeded" && automationmodel.RequiresAssignment(rule.EffectiveActions()) {
+	if status != "succeeded" && automationmodel.RequiresAssignment(rule.Actions) {
 		// A rejected rule never enters the action savepoint. Keep the same reasons as preview.
-		outcome := automationbiz.NewRunOutcome(rule.EffectiveActions(), false)
+		outcome := automationbiz.NewRunOutcome(rule.Actions, false)
 		for i := range outcome.Steps {
 			outcome.Steps[i].Status, outcome.Steps[i].ReasonCode = status, reason
 		}
@@ -390,7 +390,7 @@ func (s *Service) processAutomationRunWithStatus(ctx context.Context, tx *sql.Tx
 
 func (s *Service) executeAutomationRun(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
 	source automationWorkItem, runID string, trigger automationRunTrigger) (string, error) {
-	outcome := automationbiz.NewRunOutcome(rule.EffectiveActions(), false)
+	outcome := automationbiz.NewRunOutcome(rule.Actions, false)
 	err := platformdb.WithSavepoint(ctx, tx, func() error {
 		return s.executeAutomationSteps(ctx, tx, actor, rule, configRevision, source, runID, trigger, outcome)
 	})
@@ -410,7 +410,7 @@ func (s *Service) executeAutomationRun(ctx context.Context, tx *sql.Tx, actor ac
 
 func (s *Service) executeAutomationSteps(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
 	source automationWorkItem, runID string, trigger automationRunTrigger, outcome *automationbiz.RunOutcome) error {
-	actions := rule.EffectiveActions()
+	actions := rule.Actions
 	execution := automationtx.InstallationExecutionForActor(ctx, actor)
 	sharedProject := execution != nil && execution.SharedProject
 	for i, action := range actions {
@@ -473,7 +473,7 @@ func checkAutomationSource(ctx context.Context, tx *sql.Tx, rule automationRuleR
 	if eventRecordRevision > 0 && eventRecordRevision < source.RecoveredRevision {
 		return "work_item_recovered_since_event", nil
 	}
-	actions := rule.EffectiveActions()
+	actions := rule.Actions
 	// Earlier non-transition steps cannot change status, so the first transition step must match the current source.
 	for _, action := range actions {
 		if action.Kind != automationTransitionStatus {
@@ -500,10 +500,10 @@ func (s *Service) evaluateAutomationRule(ctx context.Context, tx *sql.Tx, rule a
 		return reason, err
 	}
 	if err := s.collaborators.Worker.ValidateExecutionDefinition(ctx, tx, rule.TenantID, rule.ProjectID, configRevision,
-		rule.Trigger, rule.EffectiveConditionMatch(), rule.Conditions, rule.EffectiveActions()); err != nil {
+		rule.Trigger, rule.ConditionMatch, rule.Conditions, rule.Actions); err != nil {
 		return "", err
 	}
-	matched, err := s.matchAutomationConditions(ctx, tx, rule, source.ID, rule.Conditions, rule.EffectiveConditionMatch())
+	matched, err := s.matchAutomationConditions(ctx, tx, rule, source.ID, rule.Conditions, rule.ConditionMatch)
 	if err == nil && !matched {
 		return "conditions_not_met", nil
 	}
@@ -529,7 +529,7 @@ func automationTransitionEventCurrent(ctx context.Context, tx *sql.Tx, rule auto
 
 const automationConditionSingleMatchSQL = `(SELECT CASE
 	WHEN condition->>'property' = 'assignee' THEN
-		CASE COALESCE(NULLIF(condition->>'operator', ''), 'eq')
+		CASE condition->>'operator'
 		WHEN 'is_empty' THEN NOT EXISTS (SELECT 1 FROM record_assignees assignee
 			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (item.tenant_id, item.project_id, item.id))
 		WHEN 'is_set' THEN EXISTS (SELECT 1 FROM record_assignees assignee
@@ -541,7 +541,7 @@ const automationConditionSingleMatchSQL = `(SELECT CASE
 			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (item.tenant_id, item.project_id, item.id)
 			AND operand.val ? assignee.member_id)
 		ELSE false END
-	ELSE CASE COALESCE(NULLIF(condition->>'operator', ''), 'eq')
+	ELSE CASE condition->>'operator'
 		WHEN 'is_empty' THEN
 			stored.val IS NULL OR stored.val = 'null'::jsonb OR stored.val = '""'::jsonb OR stored.val = '[]'::jsonb
 		WHEN 'is_set' THEN
@@ -600,14 +600,13 @@ const automationConditionSingleMatchSQL = `(SELECT CASE
 		WHEN 'type' THEN to_jsonb(item.type_id)
 		WHEN 'due_date' THEN CASE WHEN item.planned_due_date IS NOT NULL THEN to_jsonb(to_char(item.planned_due_date, 'YYYY-MM-DD')) END
 		END AS val) stored
-	CROSS JOIN (SELECT COALESCE(condition->'value', condition->'equals') AS val) operand)`
+	CROSS JOIN (SELECT condition->'value' AS val) operand)`
 
-const automationConditionsPredicateSQL = `(CASE WHEN jsonb_typeof(automation_condition.predicates) = 'array'
-	THEN jsonb_array_length(automation_condition.predicates) ELSE 0 END = 0 OR
-	CASE COALESCE(NULLIF(automation_condition.match_mode, ''), 'all')
-	WHEN 'any' THEN EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(NULLIF(automation_condition.predicates, 'null'::jsonb), '[]'::jsonb)) condition
+const automationConditionsPredicateSQL = `(jsonb_array_length(automation_condition.predicates) = 0 OR
+	CASE automation_condition.match_mode
+	WHEN 'any' THEN EXISTS (SELECT 1 FROM jsonb_array_elements(automation_condition.predicates) condition
 		WHERE COALESCE(` + automationConditionSingleMatchSQL + `, false))
-	ELSE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(NULLIF(automation_condition.predicates, 'null'::jsonb), '[]'::jsonb)) condition
+	WHEN 'all' THEN NOT EXISTS (SELECT 1 FROM jsonb_array_elements(automation_condition.predicates) condition
 		WHERE NOT COALESCE(` + automationConditionSingleMatchSQL + `, false))
 	END)`
 
@@ -623,9 +622,6 @@ func (s *Service) expandAutomationConditionOptions(ctx context.Context, tx *sql.
 func (s *Service) matchAutomationConditions(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, recordID string, predicates []AutomationCondition, matchMode string) (bool, error) {
 	if len(predicates) == 0 {
 		return true, nil
-	}
-	if matchMode == "" {
-		matchMode = automationmodel.ConditionMatchAll
 	}
 	expanded, err := s.expandAutomationConditionOptions(ctx, tx, rule, predicates)
 	if err != nil {

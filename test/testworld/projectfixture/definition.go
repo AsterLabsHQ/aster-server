@@ -22,6 +22,18 @@ func CreateConfiguredProject(ctx context.Context, definitions *definition.Servic
 	return definitions.CreateProject(ctx, actor, input)
 }
 
+// CaptureTemplate previews the project and confirms that snapshot as the same actor.
+func CaptureTemplate(ctx context.Context, definitions *definition.Service, actor configmodel.Actor,
+	input configmodel.CreateTemplateInput,
+) (configmodel.Template, error) {
+	preview, err := definitions.PreviewProjectTemplateCapture(ctx, actor, input.ProjectID)
+	if err != nil {
+		return configmodel.Template{}, fmt.Errorf("preview fixture template capture: %w", err)
+	}
+	input.CapturePreviewHash = preview.PreviewHash
+	return definitions.CreateTemplate(ctx, actor, input)
+}
+
 // PublishTemplate saves a test blueprint through the ordinary template lifecycle.
 func PublishTemplate(ctx context.Context, definitions *definition.Service, actor configmodel.Actor,
 	spaceID string, configuration configmodel.ProjectDefinition,
@@ -100,11 +112,11 @@ func NodeFlowDefinition() configmodel.ProjectDefinition {
 		}, NodeFlow: &configmodel.ProjectNodeFlow{
 			StartNodeID: "intake", InProgressStatusID: "building", CompletedStatusID: "released",
 			Nodes: []configmodel.ProjectWorkflowNode{
-				{ID: "intake", Name: "受理", Completion: "any", RoleIDs: []string{"lead"}, FormID: "routing-form"},
-				{ID: "build", Name: "实施", Completion: "any", RoleIDs: []string{"developer"}},
-				{ID: "verify", Name: "完整验证", Completion: "all", RoleIDs: []string{"qa"}, FormID: "verification-form"},
-				{ID: "quick", Name: "快速检查", Completion: "any", RoleIDs: []string{"qa"}},
-				{ID: "ship", Name: "交付", Completion: "any", RoleIDs: []string{"lead"}, ReturnToNodeIDs: []string{"intake", "quick"}},
+				{ID: "intake", Name: "受理", Completion: "any", AssigneeMode: "role_linked", DefaultScheduleMode: "node_total", RoleIDs: []string{"lead"}, FormID: "routing-form"},
+				{ID: "build", Name: "实施", Completion: "any", AssigneeMode: "role_linked", DefaultScheduleMode: "node_total", RoleIDs: []string{"developer"}},
+				{ID: "verify", Name: "完整验证", Completion: "all", AssigneeMode: "role_linked", DefaultScheduleMode: "node_total", RoleIDs: []string{"qa"}, FormID: "verification-form"},
+				{ID: "quick", Name: "快速检查", Completion: "any", AssigneeMode: "role_linked", DefaultScheduleMode: "node_total", RoleIDs: []string{"qa"}},
+				{ID: "ship", Name: "交付", Completion: "any", AssigneeMode: "role_linked", DefaultScheduleMode: "node_total", RoleIDs: []string{"lead"}, ReturnToNodeIDs: []string{"intake", "quick"}},
 			},
 			Edges: []configmodel.ProjectNodeEdge{
 				{From: "intake", To: "build"},

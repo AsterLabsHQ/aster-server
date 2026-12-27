@@ -148,7 +148,7 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 	must(t, retry.err)
 	comment := first.comment
 	id, parseErr := uuid.Parse(comment.ID)
-	if parseErr != nil || id == uuid.Nil || id.String() != comment.ID || comment.ID != retry.comment.ID ||
+	if parseErr != nil || id.Version() != 7 || id.Variant() != uuid.RFC4122 || id.String() != comment.ID || comment.ID != retry.comment.ID ||
 		comment.RecordID != item.ID || comment.AuthorMemberID != author.MemberID || comment.Body != initialBody || comment.Revision != 1 ||
 		comment.CreatedAt.IsZero() || !comment.UpdatedAt.Equal(comment.CreatedAt) {
 		t.Fatalf("wrong original comment or concurrent retry: %+v / %+v", comment, retry.comment)
@@ -348,7 +348,7 @@ func TestRecordCommentThreadsOnPostgres(t *testing.T) {
 	must(t, err)
 	newRecord := func(t *testing.T) string {
 		t.Helper()
-		item, err := items.CreateRecord(ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "shot", Title: "镜头讨论"}, "")
+		item, err := items.CreateWorkItem(ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "shot", Title: "镜头讨论"}, "")
 		must(t, err)
 		return item.ID
 	}

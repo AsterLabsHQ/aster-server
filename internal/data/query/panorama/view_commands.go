@@ -243,7 +243,7 @@ func normalizePanoramaViewEdit(input PanoramaViewEditInput) (PanoramaViewEditInp
 func normalizePanoramaViewScope(input *PanoramaViewInput) error {
 	switch input.Scope {
 	case "", "condition":
-		input.Scope = ""
+		input.Scope = "condition"
 	case panoramaquery.ViewScopeFixed:
 	default:
 		return errs.Invalid("invalid_panorama_view_scope", "请选择条件范围或固定范围全景视图")

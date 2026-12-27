@@ -300,9 +300,9 @@ func lockDigestPublisherProjects(ctx context.Context, tx *sql.Tx, publisher auth
 func preparePublicNotificationMetricPlan(ctx context.Context, tx *sql.Tx, caller queryCaller, plan metricPlan) (metricPlan, error) {
 	input := plan.input
 	if plan.projectViewCriteriaAudience == configengine.ProjectViewCriteriaAdmins ||
-		(input.Object != "" && input.Object != panoramaMetricObjectNode && input.Object != panoramaMetricObjectSubtask) ||
+		(input.Object != panoramaMetricObjectWorkItem && input.Object != panoramaMetricObjectNode && input.Object != panoramaMetricObjectSubtask) ||
 		len(input.TeamIDs) != 0 || input.ActualDateRange != nil ||
-		(input.Object != "" && slices.Contains(plan.columnIDs, panoramaMetricActualMinutes)) {
+		(input.Object != panoramaMetricObjectWorkItem && slices.Contains(plan.columnIDs, panoramaMetricActualMinutes)) {
 		return metricPlan{}, publicMetricQueryRequired()
 	}
 	plan.publicOnly = true
@@ -311,7 +311,7 @@ func preparePublicNotificationMetricPlan(ctx context.Context, tx *sql.Tx, caller
 	for i := range plan.sources {
 		source := &plan.sources[i]
 		var columns []string
-		if input.Object == "" {
+		if input.Object == panoramaMetricObjectWorkItem {
 			columns = plan.columnIDs
 		}
 		requested := source.MetricFieldDependencies(columns)

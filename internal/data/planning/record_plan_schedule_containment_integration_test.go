@@ -41,14 +41,14 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, outsideNode.MemberID, "editor")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		Title: "交付计划", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}, "developer": {editor.MemberID}, "qa": {editor.MemberID}},
 	}, "")
 	must(t, err)
 	create := func(kind, title, ownerNode string, schedule *planningbiz.Schedule) workitemmodel.Record {
 		t.Helper()
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		task, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: kind, Title: title, OwnerID: root.ID, OwnerNodeID: ownerNode, Schedule: (*workitemmodel.Schedule)(schedule),
 		}, "")
 		must(t, err)
@@ -80,7 +80,8 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{
-		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
+		StandardDailyMinutes: 480,
+		WorkingWeekdays:      []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
 	})
 	must(t, err)
 	readPlan := func() planningbiz.RecordPlan {

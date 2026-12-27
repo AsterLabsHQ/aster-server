@@ -40,7 +40,7 @@ func TestPinnedReviewIssuesDoNotChangePublicNodePageOnPostgres(t *testing.T) {
 
 	create := func() workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "requirement", Title: "Review item", RoleAssignments: map[string][]string{"pm": {owner.MemberID}},
 		}, "")
 		must(t, err)

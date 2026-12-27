@@ -10,6 +10,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
@@ -51,7 +52,7 @@ func installViewFixtureApp(t *testing.T, world *projectfixture.World, owner test
 	must(t, err)
 	credential, err := world.OpenPlatform.InstallApplication(ctx, subject, owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, subject, owner.RequestID, credential.Installation.ID, project.ID, role)
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, subject, owner.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: role, AutomationAssign: false})
 	must(t, err)
 	return credential
 }

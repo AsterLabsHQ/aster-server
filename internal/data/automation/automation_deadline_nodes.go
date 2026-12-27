@@ -45,12 +45,8 @@ const automationDeadlineNodeAttemptSQL = `
 		THEN attempt_state.raw_reopened::timestamptz END AS reopened_at
 	) attempt_clock`
 
-// A stored node list must match the specific candidate. Older rules continue
-// to use their single node or admit all nodes if the selector is absent.
-const automationScheduledNodeSelectorSQL = `(CASE WHEN r.trigger ? 'nodeIds' THEN
-    NOT (r.trigger ? 'nodeId') AND jsonb_typeof(r.trigger->'nodeIds') = 'array'
-    AND ((r.trigger->'nodeIds') ? plan.node_id)
-    ELSE NULLIF(r.trigger->>'nodeId', '') IS NULL OR plan.node_id = r.trigger->>'nodeId' END)`
+const automationScheduledNodeSelectorSQL = `(NOT (r.trigger ? 'nodeIds')
+	OR (jsonb_typeof(r.trigger->'nodeIds') = 'array' AND (r.trigger->'nodeIds') ? plan.node_id))`
 
 const automationDeadlineNodeEligibleSQL = `item.archived_at IS NULL AND item.deleted_at IS NULL AND item.terminated_at IS NULL AND item.frozen_at IS NULL AND item.flow_key = r.trigger->>'workflowId'
 	AND item.status <> (pinned.snapshot #>> '{nodeFlow,completedStatusId}')

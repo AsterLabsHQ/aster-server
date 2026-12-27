@@ -114,7 +114,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	peerRelation, err := crossSpace.AcceptCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), peerProject.SpaceID, invitation.ID, invitation.Revision)
 	must(t, err)
 	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, notificationCrossSpaceActor(admin), localProject.ID, crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{
-		Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: fieldSlot, RelationID: peerRelation.ID}},
+		Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "request", FieldID: fieldSlot, RelationID: peerRelation.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}}},
 	})
 	must(t, err)
 	for _, item := range []workitemmodel.Record{visiblePeer, privatePeer, olderPeer} {
@@ -179,7 +179,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	const readScope = openplatformbiz.ApplicationScopeWorkItemsRead
 	credential := installViewFixtureApp(t, repo, admin, localProject, "多来源视图读取应用", "viewer", []string{readScope})
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, peerProject.ID, "viewer")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, peerProject.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	app := issueViewFixtureApp(t, repo, credential, []string{readScope})
 	if appPage := read(app, "", 10); len(appPage.Items) != 1 || appPage.Items[0].RecordID != localLinked.ID ||

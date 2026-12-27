@@ -56,7 +56,7 @@ Chart 不创建也不接收密钥，只引用同一命名空间里已有的 Secr
 ## 升级、回退和换根
 
 - `helm upgrade` 先迁移和授权，再滚动更新。迁移只向前，`helm rollback` 只换回旧镜像，不退数据库。只有版本说明注明兼容时才能这样回退。
-- 身份 RPC 有不兼容变化时，按[发现模式](services.md#后端发现模式)的顺序先单独升级 `identity`。
+- 身份服务与调用方使用相同的 RPC 契约，核对[发现模式](services.md#后端发现模式)与双向 TLS 配置。
 - 终止宽限由 `drainWaitSeconds` 和 `httpTimeoutSeconds` 按[排空公式](services.md#后端进程与排空)算出，不要用 `env` 另设 `ONES_DRAIN_WAIT` 或 `ONES_HTTP_TIMEOUT`。
 - 证书更新后，进程自动读取新文件。换根期间须同时信任新旧两个根，把合并后的 CA 包放进 ConfigMap（例如由 trust-manager 分发），再设 `tls.caBundle.configMap`。步骤见[换根](services.md#后端证书热加载与换根)。
 

@@ -171,7 +171,7 @@ func TestSearchServiceAuthorizationRecencyAndLiveInstallationOnPostgres(t *testi
 		tenantID, projectID, rec1, tBase)
 
 	execSQL(t, ctx, db, `INSERT INTO project_views (tenant_id, project_id, id, visibility, revision, access_mode, settings, created_by_member_id, created_at, updated_at, search_metadata_changed_at)
-		VALUES ($1, $2, $3, 'shared', 1, 'project', '{"name":"接口评审视图","visibility":"shared","criteriaAudience":"view_readers","typeId":"bug","mode":"list"}'::jsonb, $4, $5, $5, $5)`,
+		VALUES ($1, $2, $3, 'shared', 1, 'project', '{"scope":"condition","name":"接口评审视图","visibility":"shared","criteriaAudience":"view_readers","typeId":"bug","mode":"list"}'::jsonb, $4, $5, $5, $5)`,
 		tenantID, projectID, viewID, adminID, tBase)
 
 	execSQL(t, ctx, db, `INSERT INTO search_documents (tenant_id, project_id, object_kind, object_id, fragment_kind, fragment_id, content, pinyin, initials)

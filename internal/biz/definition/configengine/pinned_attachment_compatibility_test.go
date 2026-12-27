@@ -38,6 +38,9 @@ func TestPinnedAttachmentReachabilityAfterParallelReturn(t *testing.T) {
 			if tc.fallbackFeedsJoin {
 				flow.Edges = append(flow.Edges, ProjectNodeEdge{From: "fallback", To: "join"})
 			}
+			if err := normalizeProjectNodeFlowDraft(&flow); err != nil {
+				t.Fatal(err)
+			}
 			workflow := ProjectWorkflow{
 				InitialStatusID: "todo",
 				Statuses: []WorkflowStatus{

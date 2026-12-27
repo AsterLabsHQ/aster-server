@@ -39,6 +39,7 @@ type activeSchemaRegister struct {
 	ForeignKeyDeleteActions []foreignKeyDeleteActionChange `yaml:"foreign_key_delete_actions"`
 	AddedTables             []archmap.SQLTable             `yaml:"added_tables"`
 	AddedForeignKeys        []archmap.SQLForeignKey        `yaml:"added_foreign_keys"`
+	RemovedViews            []archmap.SQLView              `yaml:"removed_views"`
 	RemovedTables           []archmap.SQLTable             `yaml:"removed_tables"`
 	RemovedForeignKeys      []archmap.SQLForeignKey        `yaml:"removed_foreign_keys"`
 	RemovedWritePaths       []archmap.SQLWritePath         `yaml:"removed_write_paths"`
@@ -240,6 +241,10 @@ func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchema
 	tables := sqlSchemaDelta[archmap.SQLTable]{Added: schema.AddedTables, Removed: schema.RemovedTables}
 	keys := sqlSchemaDelta[archmap.SQLForeignKey]{Added: schema.AddedForeignKeys, Removed: schema.RemovedForeignKeys}
 	return errors.Join(
+		// Runtime readiness is installed from the separately pinned runtime_status.sql.
+		applySQLSchemaDelta("view", &expected.Views, sqlSchemaDelta[archmap.SQLView]{Removed: schema.RemovedViews},
+			func(v archmap.SQLView) string { return v.Name },
+			func(v archmap.SQLView) bool { return v.Name == "runtime_schema_status" }),
 		applySQLSchemaDelta("table", &expected.Tables, tables,
 			func(t archmap.SQLTable) string { return t.Name },
 			func(t archmap.SQLTable) bool { return allowed(t.Owner, t.Name) }),
@@ -414,6 +419,11 @@ func relocateSchemaInventory(expected *archmap.SQLInventory) error {
 		return fmt.Errorf("unexpected frozen baseline path %q", expected.SQLFile)
 	}
 	expected.SQLFile = archmap.ActiveBaselineSQL
+	// The demo space has an explicit policy with no approvers.
+	expected.WritePaths = append(expected.WritePaths, archmap.SQLWritePath{
+		Kind: "maintenance", Entry: "seed-demo", Function: "SeedDemo", Operation: "insert",
+		Tables: []string{"space_access_policies"}, Source: archmap.ActiveSchemaPath + "/demo.sql",
+	})
 	for index := range expected.WritePaths {
 		path := &expected.WritePaths[index]
 		switch {

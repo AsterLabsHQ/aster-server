@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 )
 
 type permissionGroupHistoricalPosition struct {
@@ -125,15 +126,8 @@ func decodePermissionGroupHistoricalCursor(cursor, scope string, includeAudit bo
 		return permissionGroupHistoricalPosition{}, nil
 	}
 	invalidCursor := invalid("invalid_cursor", "历史权限引用的分页标识无效")
-	if len(cursor) > 2048 {
-		return permissionGroupHistoricalPosition{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return permissionGroupHistoricalPosition{}, invalidCursor
-	}
 	var position permissionGroupHistoricalPosition
-	if err := json.Unmarshal(raw, &position); err != nil || position.Scope != scope || position.Revision < 1 ||
+	if !validate.DecodeCursor(cursor, 2048, &position) || position.Scope != scope || position.Revision < 1 ||
 		!configIdentifier.MatchString(position.TypeID) || !configIdentifier.MatchString(position.FieldID) ||
 		(position.Permission != "field_read" && position.Permission != "field_write") {
 		return permissionGroupHistoricalPosition{}, invalidCursor

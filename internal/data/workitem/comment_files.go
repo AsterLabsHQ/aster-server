@@ -90,11 +90,9 @@ func (access recordAccess) replaceCommentFiles(ctx context.Context, current work
 	return nil
 }
 
-// A hard purge or a delete by an older server bypasses the comment writer.
+// A hard purge clears comment_id through the binding foreign key.
 const orphanedCommentFiles = `SELECT b.tenant_id,b.project_id,b.file_id FROM record_comment_files b
-	LEFT JOIN record_comments c ON (c.tenant_id,c.project_id,c.record_id,c.id)=
-		(b.tenant_id,b.project_id,b.record_id,b.comment_id)
-	WHERE (b.comment_id IS NULL OR c.deleted_at IS NOT NULL)`
+	WHERE b.comment_id IS NULL`
 
 func (s *Service) CleanupOrphanedCommentFiles(ctx context.Context) (int64, error) {
 	var count int64

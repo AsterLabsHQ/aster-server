@@ -35,7 +35,7 @@ func TestRecordHistoryOnPostgres(t *testing.T) {
 	const changedTitle = "private history title after"
 	const beforeValue = `"private history field before"`
 	const afterValue = `"private history field after"`
-	item, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+	item, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "requirement", Title: originalTitle, Values: map[string]json.RawMessage{
 			"requirement_acceptance": json.RawMessage(beforeValue), "requirement_priority": json.RawMessage(`"high"`),
 		},
@@ -59,7 +59,7 @@ func TestRecordHistoryOnPostgres(t *testing.T) {
 	assertHistoryChange(t, created.Items[0].Changes[1], "value", "requirement_acceptance", "null", beforeValue)
 	assertHistoryChange(t, created.Items[0].Changes[2], "value", "requirement_priority", "null", `"high"`)
 
-	target, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "关联缺陷"}, "")
+	target, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "关联缺陷"}, "")
 	must(t, err)
 	status, title := "review", changedTitle
 	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemtx.UpdateRecordTxInput{
@@ -102,24 +102,14 @@ func TestRecordHistoryOnPostgres(t *testing.T) {
 	must(t, world.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, admin), project.ID, link))
 	must(t, world.WorkItems.DeleteLink(ctx, workItemActorForAPITest(t, admin), project.ID, link))
 
-	// Legacy audit has metadata only and can exist after an outbox event has expired.
-	_, err = db.ExecContext(ctx, `INSERT INTO audit_events
-		(id,tenant_id,project_id,actor_member_id,request_id,event_type,resource_type,resource_id,resource_revision,details,occurred_at)
-		VALUES ('history-legacy-updated',$1,$2,$3,'legacy','work_item.updated','work_item',$4,1,
-		'{"titleChanged":true,"fieldIds":["requirement_acceptance"]}', '2025-03-01 00:00:00+00'),
-		('history-legacy-link',$1,$2,$3,'legacy','work_item.linked','record_link','legacy-link',NULL,
-		jsonb_build_object('sourceId',$4::text,'targetId',$5::text,'relationId','requirement_bug'),'2025-03-01 00:00:00+00')`,
-		admin.TenantID, project.ID, admin.MemberID, item.ID, target.ID)
-	must(t, err)
 	all, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemmodel.RecordPageQuery{})
 	must(t, err)
-	if len(all.Items) != 11 || all.NextCursor != "" || all.Items[len(all.Items)-2].ID != "history-legacy-updated" ||
-		all.Items[len(all.Items)-1].ID != "history-legacy-link" || len(all.Items[len(all.Items)-2].Changes) != 0 {
-		t.Fatalf("unexpected legacy or live audit projection: %+v", all)
+	if len(all.Items) != 9 || all.NextCursor != "" || all.Items[len(all.Items)-1].ID != created.Items[0].ID {
+		t.Fatalf("unexpected audit projection: %+v", all)
 	}
 	var linkedID, unlinkedID string
 	for _, event := range all.Items {
-		if event.Type == "work_item.updated" && event.ID != "history-legacy-updated" {
+		if event.Type == "work_item.updated" {
 			if event.Actor.ID != editor.MemberID || event.Actor.Name == "" || len(event.Changes) != 3 {
 				t.Fatalf("failed to read edit by former project member: %+v", event)
 			}
@@ -129,9 +119,7 @@ func TestRecordHistoryOnPostgres(t *testing.T) {
 		}
 		switch event.Type {
 		case "work_item.linked":
-			if event.ID != "history-legacy-link" {
-				linkedID = event.ID
-			}
+			linkedID = event.ID
 		case "work_item.unlinked":
 			unlinkedID = event.ID
 		case "work_item.restored":
@@ -146,8 +134,8 @@ func TestRecordHistoryOnPostgres(t *testing.T) {
 	}
 	targetHistory, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, target.ID, workitemmodel.RecordPageQuery{})
 	must(t, err)
-	if linkedID == "" || unlinkedID == "" || len(targetHistory.Items) != 4 ||
-		targetHistory.Items[0].ID != unlinkedID || targetHistory.Items[1].ID != linkedID || targetHistory.Items[3].ID != "history-legacy-link" {
+	if linkedID == "" || unlinkedID == "" || len(targetHistory.Items) != 3 ||
+		targetHistory.Items[0].ID != unlinkedID || targetHistory.Items[1].ID != linkedID || targetHistory.Items[2].Type != "work_item.created" {
 		t.Fatalf("link histories do not project the same event IDs to both endpoints: %+v", targetHistory.Items)
 	}
 
@@ -220,7 +208,7 @@ func TestRecordHistoryDoesNotExposeFollowerIdentityOnPostgres(t *testing.T) {
 		_, err := world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "viewer")
 		must(t, err)
 	}
-	item, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "关注动态"}, "")
+	item, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "关注动态"}, "")
 	must(t, err)
 	must(t, world.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, follower), project.ID, item.ID, "", true))
 	title := "更新关注动态"

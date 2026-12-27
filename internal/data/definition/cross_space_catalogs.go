@@ -102,7 +102,7 @@ func loadCrossSpaceNodeSyncCatalog(ctx context.Context, tx *sql.Tx, tenantID str
 			ref := crossspacemodel.CrossSpaceNodeSyncNodeRef{WorkflowID: workflowID, NodeID: node.ID}
 			entry := crossspacemodel.CrossSpaceNodeSyncCatalogNode{
 				CrossSpaceNodeSyncNodeRef: ref, WorkflowName: workflow.Name, NodeName: node.Name,
-				AssigneeMode: configengine.EffectiveNodeAssigneeMode(node), Milestone: node.Milestone,
+				AssigneeMode: node.AssigneeMode, Milestone: node.Milestone,
 			}
 			entry.Assignment.Mode = entry.AssigneeMode
 			entry.Assignment.Milestone = node.Milestone

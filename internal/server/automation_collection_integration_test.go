@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -111,7 +112,7 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 	}
 	create := func(title, eligible, sealed string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: title,
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: title,
 			Values: map[string]json.RawMessage{"eligible": json.RawMessage(eligible), "sealed": json.RawMessage(sealed)}}, "")
 		must(t, err)
 		return record
@@ -135,10 +136,10 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 	input := map[string]any{
 		"name": "按日处理符合条件的工作项", "installationId": installed.Installation.ID, "enabled": true,
 		"trigger": map[string]any{"eventType": "automation.collection_scheduled", "typeId": "issue", "collection": schedule},
-		"action":  map[string]any{"kind": "create_record", "typeId": "issue", "title": "批次创建的工作项", "values": map[string]any{"eligible": true}},
+		"actions": []map[string]any{{"kind": "create_record", "typeId": "issue", "title": "批次创建的工作项", "values": map[string]any{"eligible": true}}},
 	}
 	request(http.MethodPut, "", input, http.StatusBadRequest)
-	input["conditions"] = []map[string]any{{"fieldId": "eligible", "equals": true}}
+	input["conditions"] = []map[string]any{{"fieldId": "eligible", "operator": "eq", "value": true}}
 	var rule automationmodel.AutomationRule
 	must(t, json.Unmarshal(request(http.MethodPut, "", input, http.StatusOK), &rule))
 	var preview automationmodel.AutomationCollectionPreview
@@ -231,7 +232,7 @@ func TestAutomationCollectionOnPostgres(t *testing.T) {
 		t.Fatal("new clock did not open the next local date")
 	}
 	must(t, world.OpenPlatform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installed.Installation.ID, project.ID))
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installed.Installation.ID, project.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installed.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	drain(secondSlot)
 	canceled := batches()

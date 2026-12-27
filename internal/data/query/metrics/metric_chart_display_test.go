@@ -19,7 +19,7 @@ func TestMetricChartDisplayNormalizesAndValidatesMappings(t *testing.T) {
 		Dimensions: []metricsquery.PanoramaMetricDimension{oneDimension, {Kind: "column", ColumnID: "label"}},
 		Measures:   []PanoramaMetricMeasure{count, sum},
 	}
-	legacy := metricsquery.PanoramaMetricQueryInput{Dimension: &oneDimension, Measures: []PanoramaMetricMeasure{count}}
+	single := metricsquery.PanoramaMetricQueryInput{Dimensions: []metricsquery.PanoramaMetricDimension{oneDimension}, Measures: []PanoramaMetricMeasure{count}}
 	total := metricsquery.PanoramaMetricQueryInput{Measures: []PanoramaMetricMeasure{count}}
 	index0, index1 := 0, 1
 	for _, kind := range []string{"bar", "line", "horizontal_bar", "area", "table"} {
@@ -33,7 +33,7 @@ func TestMetricChartDisplayNormalizesAndValidatesMappings(t *testing.T) {
 	}
 	for _, kind := range []string{"donut", "funnel"} {
 		t.Run(kind, func(t *testing.T) {
-			got, err := configengine.NormalizeMetricChartDisplay(metricsquery.MetricChartDisplay{Type: kind}, legacy)
+			got, err := configengine.NormalizeMetricChartDisplay(metricsquery.MetricChartDisplay{Type: kind}, single)
 			if err != nil || !reflect.DeepEqual(got.Dimensions, []int{0}) || !reflect.DeepEqual(got.MeasureIDs, []string{"count"}) {
 				t.Fatalf("single-dimension query did not supply mappings: %+v, %v", got, err)
 			}

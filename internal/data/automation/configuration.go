@@ -15,13 +15,8 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/outbox"
 )
 
-const (
-	automationMultiStepActionKind          = "multi_step"
-	automationMultiStepRequiresActionsCode = "automation_multi_step_requires_actions"
-)
-
 const automationRuleColumns = `r.tenant_id, r.project_id, r.rule_id, r.revision, r.name, r.installation_id,
-	r.authorization_id, r.enabled, r.trigger, r.conditions, r.condition_match, r.action, r.actions, r.start_position, r.created_at,
+	r.authorization_id, r.enabled, r.trigger, r.conditions, r.condition_match, r.actions, r.start_position, r.created_at,
 	r.recurrence_generation, r.recurrence_started_at, r.recurrence_active_since, r.collection_generation, r.collection_active_since,
 	r.schedule_generation, r.schedule_active_since, r.created_by_member_id, r.assignment_generation`
 
@@ -35,9 +30,9 @@ func scanAutomationRule(row scanner) (automationRuleRevision, error) {
 
 func scanAutomationRuleWithPrefix(row scanner, prefix ...any) (automationRuleRevision, error) {
 	var rule automationRuleRevision
-	var trigger, conditions, action, actions []byte
+	var trigger, conditions, actions []byte
 	if err := row.Scan(append(prefix, &rule.TenantID, &rule.ProjectID, &rule.ID, &rule.Revision, &rule.Name, &rule.InstallationID,
-		&rule.AuthorizationID, &rule.Enabled, &trigger, &conditions, &rule.ConditionMatch, &action, &actions, &rule.StartPosition, &rule.UpdatedAt,
+		&rule.AuthorizationID, &rule.Enabled, &trigger, &conditions, &rule.ConditionMatch, &actions, &rule.StartPosition, &rule.UpdatedAt,
 		&rule.RecurrenceGeneration, &rule.RecurrenceStartedAt, &rule.RecurrenceActiveSince, &rule.CollectionGeneration, &rule.CollectionActiveSince,
 		&rule.ScheduleGeneration, &rule.ScheduleActiveSince, &rule.PublisherID, &rule.AssignmentGeneration)...); err != nil {
 		return automationRuleRevision{}, err
@@ -48,16 +43,9 @@ func scanAutomationRuleWithPrefix(row scanner, prefix ...any) (automationRuleRev
 	if err := json.Unmarshal(conditions, &rule.Conditions); err != nil {
 		return automationRuleRevision{}, err
 	}
-	if err := json.Unmarshal(action, &rule.Action); err != nil {
+	if err := json.Unmarshal(actions, &rule.Actions); err != nil {
 		return automationRuleRevision{}, err
 	}
-	if len(actions) > 0 {
-		if err := json.Unmarshal(actions, &rule.Actions); err != nil {
-			return automationRuleRevision{}, err
-		}
-	}
-	rule.ConditionMatch = rule.EffectiveConditionMatch()
-	rule.SyncActions()
 	rule.UpdatedAt = rule.UpdatedAt.UTC()
 	return rule, nil
 }
@@ -206,7 +194,7 @@ func (s *Service) saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, ac
 	if err != nil {
 		return automationbiz.AutomationRule{}, err
 	}
-	actions, usedLegacyAction, err := input.ResolveActions()
+	actions, err := automationmodel.NormalizeActions(input.Actions)
 	if err != nil {
 		return automationbiz.AutomationRule{}, err
 	}
@@ -214,23 +202,8 @@ func (s *Service) saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, ac
 	if err != nil {
 		return automationbiz.AutomationRule{}, err
 	}
-	if previous > 0 && usedLegacyAction {
-		// Prevent old clients writing back singular "action" from silently dropping steps.
-		prior, err := loadAutomationRule(ctx, tx, actor.TenantID, projectID, ruleID)
-		if err != nil {
-			return automationbiz.AutomationRule{}, err
-		}
-		if len(prior.EffectiveActions()) > 1 {
-			return automationbiz.AutomationRule{}, conflict(automationMultiStepRequiresActionsCode, "当前规则包含多个动作步骤，请使用 actions 字段更新")
-		}
-	}
 	input.Conditions = automationmodel.NormalizeConditions(input.Conditions)
-	if input.Trigger.Deadline != nil && input.Trigger.Deadline.Recurrence != nil && input.Trigger.Deadline.Recurrence.StopWhen != nil {
-		input.Trigger.Deadline.Recurrence.StopWhen = automationmodel.NormalizeConditions(input.Trigger.Deadline.Recurrence.StopWhen)
-	}
-	for i := range actions {
-		actions[i].Normalize()
-	}
+	input.Trigger.NormalizeSelectors()
 	if err := s.collaborators.ValidateDefinition(ctx, tx, actor.TenantID, projectID, configRevision, input.Trigger, conditionMatch, input.Conditions, actions); err != nil {
 		return automationbiz.AutomationRule{}, err
 	}
@@ -260,7 +233,6 @@ func (s *Service) saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, ac
 			}
 		}
 	}
-	input.Trigger.NormalizeSelectors()
 	var timeZone string
 	if deadline := input.Trigger.Deadline; deadline != nil {
 		timeZone = deadline.TimeZone
@@ -281,15 +253,11 @@ func (s *Service) saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, ac
 			return automationbiz.AutomationRule{}, invalidAutomationDefinition("当前排程数据库不支持所选时区")
 		}
 	}
-	if input.Conditions == nil {
-		input.Conditions = []AutomationCondition{}
-	}
 	rule := automationRuleRevision{TenantID: actor.TenantID, AuthorizationID: authorizationID,
 		AssignmentGeneration: assignmentGeneration, PublisherID: actor.MemberID,
 		AutomationRule: automationbiz.AutomationRule{ID: ruleID, ProjectID: projectID, Revision: previous + 1, Name: input.Name,
 			InstallationID: input.InstallationID, Enabled: input.Enabled, Trigger: input.Trigger,
 			ConditionMatch: conditionMatch, Conditions: input.Conditions, Actions: actions}}
-	rule.SyncActions()
 	if err := assignAutomationRecurrence(ctx, tx, &rule, previous); err != nil {
 		return automationbiz.AutomationRule{}, err
 	}
@@ -367,16 +335,10 @@ func sameAutomationRecurrenceSchedule(left, right AutomationTrigger) bool {
 	if a == nil || b == nil || a.Recurrence == nil || b.Recurrence == nil {
 		return false
 	}
-	nodes := func(trigger AutomationTrigger) []string {
-		if trigger.NodeID != "" {
-			return []string{trigger.NodeID}
-		}
-		return trigger.NodeIDs // List selectors are sorted when saved.
-	}
 	// The local clock time can move a scheduled occurrence within its date
 	// without changing the date series or replaying an earlier date.
 	return left.EventType == right.EventType && left.TypeID == right.TypeID && left.FieldID == right.FieldID &&
-		left.WorkflowID == right.WorkflowID && slices.Equal(nodes(left), nodes(right)) &&
+		left.WorkflowID == right.WorkflowID && slices.Equal(left.NodeIDs, right.NodeIDs) &&
 		a.Source == b.Source && a.OffsetDays == b.OffsetDays && a.TimeZone == b.TimeZone &&
 		a.Recurrence.EveryDays == b.Recurrence.EveryDays
 }
@@ -385,11 +347,11 @@ func sameAutomationConditions(ctx context.Context, tx *sql.Tx, left, right []Aut
 	if len(left) == 0 || len(right) == 0 {
 		return len(left) == len(right), nil
 	}
-	a, err := json.Marshal(automationmodel.NormalizeConditions(left))
+	a, err := json.Marshal(left)
 	if err != nil {
 		return false, err
 	}
-	b, err := json.Marshal(automationmodel.NormalizeConditions(right))
+	b, err := json.Marshal(right)
 	if err != nil {
 		return false, err
 	}
@@ -440,30 +402,6 @@ func staleAutomationRule() error {
 	return conflict("stale_revision", "自动化规则已更新，请刷新后重试")
 }
 
-// automationRuleRequiresLegacySentinel reports whether an older worker binary
-// would misread or mis-evaluate this rule if its action column held actions[0].
-func automationRuleRequiresLegacySentinel(rule automationRuleRevision) bool {
-	actions := rule.EffectiveActions()
-	if len(actions) != 1 || rule.EffectiveConditionMatch() != automationmodel.ConditionMatchAll {
-		return true
-	}
-	if actions[0].Kind == automationSetDates || actions[0].Kind == automationmodel.AutomationSetAssignees {
-		return true
-	}
-	if slices.ContainsFunc(rule.Conditions, automationConditionRequiresNewWorker) {
-		return true
-	}
-	if rule.Trigger.Deadline != nil && rule.Trigger.Deadline.Recurrence != nil &&
-		slices.ContainsFunc(rule.Trigger.Deadline.Recurrence.StopWhen, automationConditionRequiresNewWorker) {
-		return true
-	}
-	return false
-}
-
-func automationConditionRequiresNewWorker(condition AutomationCondition) bool {
-	return condition.Property != "" || condition.EffectiveOperator() != automationmodel.ConditionOperatorEquals
-}
-
 func persistAutomationRule(ctx context.Context, tx *sql.Tx, memberID string, rule *automationRuleRevision) error {
 	trigger, err := json.Marshal(rule.Trigger)
 	if err != nil {
@@ -473,34 +411,22 @@ func persistAutomationRule(ctx context.Context, tx *sql.Tx, memberID string, rul
 	if err != nil {
 		return err
 	}
-	actions := rule.EffectiveActions()
-	actionsJSON, err := json.Marshal(actions)
+	actions, err := json.Marshal(rule.Actions)
 	if err != nil {
 		return err
 	}
-	// Older workers must reject actions they cannot interpret.
-	var actionJSON []byte
-	if !automationRuleRequiresLegacySentinel(*rule) {
-		actionJSON, err = json.Marshal(actions[0])
-		if err != nil {
-			return err
-		}
-	} else {
-		actionJSON = []byte(`{"kind":"` + automationMultiStepActionKind + `"}`)
-	}
-	conditionMatch := rule.EffectiveConditionMatch()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO automation_rules (tenant_id, project_id, id, current_revision) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (tenant_id, project_id, id) DO UPDATE SET current_revision = EXCLUDED.current_revision`,
 		rule.TenantID, rule.ProjectID, rule.ID, rule.Revision); err != nil {
 		return err
 	}
 	err = tx.QueryRowContext(ctx, `INSERT INTO automation_rule_revisions
-		(tenant_id, project_id, rule_id, revision, name, installation_id, authorization_id, enabled, trigger, conditions, condition_match, action, actions, start_position,
+		(tenant_id, project_id, rule_id, revision, name, installation_id, authorization_id, enabled, trigger, conditions, condition_match, actions, start_position,
 		 created_by_member_id, recurrence_generation, recurrence_started_at, recurrence_active_since, collection_generation, collection_active_since,
 		 schedule_generation, schedule_active_since, assignment_generation)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23) RETURNING created_at`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) RETURNING created_at`,
 		rule.TenantID, rule.ProjectID, rule.ID, rule.Revision, rule.Name, rule.InstallationID, rule.AuthorizationID, rule.Enabled,
-		string(trigger), string(conditions), conditionMatch, string(actionJSON), string(actionsJSON), rule.StartPosition, memberID,
+		string(trigger), string(conditions), rule.ConditionMatch, string(actions), rule.StartPosition, memberID,
 		rule.RecurrenceGeneration, rule.RecurrenceStartedAt, rule.RecurrenceActiveSince,
 		rule.CollectionGeneration, rule.CollectionActiveSince, rule.ScheduleGeneration, rule.ScheduleActiveSince, rule.AssignmentGeneration).Scan(&rule.UpdatedAt)
 	if err != nil {

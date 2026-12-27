@@ -704,6 +704,26 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 		if !reflect.DeepEqual(updated.Board, visible.Board) || owner.Name != edit.Name || !reflect.DeepEqual(owner.Board, settings.Board) {
 			t.Fatalf("rename lost or exposed a protected lane: collaborator=%+v owner=%+v", updated.Board, owner.Board)
 		}
+
+		settings.Name = "仅隐藏泳道"
+		settings.Board = &viewsmodel.ProjectBoardViewSettings{SwimlaneBy: settings.Board.SwimlaneBy}
+		hidden, err := world.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, settings)
+		must(t, err)
+		visible, err = reader.View(ctx, editor, project.ID, hidden.ID)
+		must(t, err)
+		if !visible.CanEdit || visible.Board != nil {
+			t.Fatalf("expected no visible settings, got %+v", visible.Board)
+		}
+		edit = viewsmodel.ProjectViewEditInput{ViewInput: visible.ViewInput, Revision: visible.SettingsRevision}
+		edit.Name = "隐藏泳道改名"
+		edit.Board = &viewsmodel.ProjectBoardViewSettings{}
+		updated, err = world.Views.UpdateView(ctx, viewFixtureActor(t, editor), project.ID, hidden.ID, edit)
+		must(t, err)
+		owner, err = reader.View(ctx, admin, project.ID, hidden.ID)
+		must(t, err)
+		if updated.Board != nil || owner.Name != edit.Name || !reflect.DeepEqual(owner.Board, settings.Board) {
+			t.Fatalf("empty board echo changed the hidden settings: collaborator=%+v owner=%+v", updated.Board, owner.Board)
+		}
 	})
 
 	offset := 0
@@ -870,7 +890,6 @@ func TestRecordChangesOnPostgres(t *testing.T) {
 	if want20k != "b" {
 		t.Errorf("a cursor at the limit returned %q", want20k)
 	}
-	legacy := base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"p":%q,"s":3,"e":"event"}`, project))
 	// A restore can change the event at a previously issued position.
 	_, err = db.ExecContext(ctx, `UPDATE event_log_positions SET event_id=gen_random_uuid()::text
 		WHERE (tenant_id,scope_kind,scope_id)=($1,'project',$2) AND stream_sequence=(
@@ -887,7 +906,6 @@ func TestRecordChangesOnPostgres(t *testing.T) {
 		"unknown event":    {project, latest, http.StatusGone, "record_change_cursor_expired", nil},
 		"other reader":     {project, adminStart, http.StatusBadRequest, "invalid_cursor", nil},
 		"other project":    {other, latest, http.StatusBadRequest, "invalid_cursor", nil},
-		"old cursor":       {project, legacy, http.StatusBadRequest, "invalid_cursor", nil},
 		"not a cursor":     {project, "next", http.StatusBadRequest, "invalid_cursor", nil},
 		"unknown project":  {"missing", "", http.StatusNotFound, "project_not_found", nil},
 		"not an item":      {project, "", http.StatusBadRequest, "invalid_record_changes", []string{"b"}},

@@ -90,7 +90,7 @@ func TestPersonalNotificationsAssignedNodeMergeDedupAndPreferencesOnPostgres(t *
 	personalMust(t, err)
 
 	// 1. Creation assignment: alice gets work_item_assigned; owner (self) and agent-1 do NOT.
-	item, err := world.WorkItems.CreateRecord(ctx, wiActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+	item, err := world.WorkItems.CreateWorkItem(ctx, wiActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:      "issue",
 		Title:       "指派通知测试",
 		AssigneeIDs: []string{owner.MemberID(), alice.MemberID(), "agent-1"},
@@ -158,7 +158,7 @@ func TestPersonalNotificationsAssignedNodeMergeDedupAndPreferencesOnPostgres(t *
 	// (a) initial node activation notifies role-linked handler (not self)
 	// (b) adding handler to an ALREADY-active node via SetRecordNodeAssignees notifies them (and deduplicates follower)
 	// (c) adding handler via roles_changed to an already-active role_linked node notifies them
-	nodeItem, err := world.WorkItems.CreateRecord(ctx, wiActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+	nodeItem, err := world.WorkItems.CreateWorkItem(ctx, wiActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:          "delivery",
 		Title:           "节点处理测试",
 		RoleAssignments: map[string][]string{"lead": {alice.MemberID()}},
@@ -214,7 +214,7 @@ func TestPersonalNotificationsAssignedNodeMergeDedupAndPreferencesOnPostgres(t *
 
 	// 5. No read access:
 	// (a) At write time: assigning alice (not in restrictedGroup) to a secret type writes 0 receipts.
-	secretItem, err := world.WorkItems.CreateRecord(ctx, wiActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+	secretItem, err := world.WorkItems.CreateWorkItem(ctx, wiActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:      "secret",
 		Title:       "不可读工作项",
 		AssigneeIDs: []string{alice.MemberID()},
@@ -259,7 +259,7 @@ func TestPersonalNotificationsAssignedNodeMergeDedupAndPreferencesOnPostgres(t *
 	})
 	personalMust(t, err)
 
-	mutedItem, err := world.WorkItems.CreateRecord(ctx, wiActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+	mutedItem, err := world.WorkItems.CreateWorkItem(ctx, wiActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:      "issue",
 		Title:       "静音项目工作项",
 		AssigneeIDs: []string{alice.MemberID()},
@@ -284,7 +284,7 @@ func TestPersonalNotificationsAssignedNodeMergeDedupAndPreferencesOnPostgres(t *
 		ExpectedRevision: 1, MutedKinds: []string{notificationmodel.WorkItemAssignedKind}, MutedProjectIDs: []string{},
 	})
 	personalMust(t, err)
-	_, err = world.WorkItems.CreateRecord(ctx, wiActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+	_, err = world.WorkItems.CreateWorkItem(ctx, wiActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:      "issue",
 		Title:       "静音指派通知的工作项",
 		AssigneeIDs: []string{alice.MemberID()},

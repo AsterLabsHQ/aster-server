@@ -41,16 +41,16 @@ func TestAutomationNotificationRecipientSelectorsOnPostgres(t *testing.T) {
 	rule := automationmodel.AutomationRuleInput{
 		Name: "通知订阅和角色", InstallationID: credential.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{TypeID: "delivery", EventType: eventType},
-		Action: automationmodel.AutomationAction{Kind: "send_notification",
+		Actions: []automationmodel.AutomationAction{{Kind: "send_notification",
 			Recipients: []automationmodel.AutomationNotificationRecipient{
 				{Kind: "members", MemberIDs: []string{operator.MemberID, follower.MemberID, disabledMember, "not-a-project-member"}},
 				{Kind: "roles", RoleIDs: []string{"lead", "qa"}},
 				{Kind: "record_assignees"}, {Kind: "active_node_assignees"}, {Kind: "followers"}, {Kind: "creator"}},
-			NotificationTemplate: &notificationmodel.NotificationTemplate{Title: "核实交付事项"}},
+			NotificationTemplate: &notificationmodel.NotificationTemplate{Title: "核实交付事项"}}},
 	}
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, noActorRule, rule)
 	must(t, err)
-	rule.Action.Recipients = append(slices.Clone(rule.Action.Recipients), automationmodel.AutomationNotificationRecipient{Kind: "trigger_actor"})
+	rule.Actions[0].Recipients = append(slices.Clone(rule.Actions[0].Recipients), automationmodel.AutomationNotificationRecipient{Kind: "trigger_actor"})
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, explicitActorRule, rule)
 	must(t, err)
 	invalid := rule
@@ -62,7 +62,7 @@ func TestAutomationNotificationRecipientSelectorsOnPostgres(t *testing.T) {
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "invalid-scheduled-rule", invalid)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 
-	item, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "初稿",
+	item, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "初稿",
 		AssigneeIDs:     []string{operator.MemberID, follower.MemberID},
 		RoleAssignments: map[string][]string{"lead": {operator.MemberID}, "qa": {follower.MemberID}}}, "")
 	must(t, err)

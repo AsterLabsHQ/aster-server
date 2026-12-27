@@ -153,8 +153,8 @@ func loadDueNotificationCandidates(ctx context.Context, tx *sql.Tx, now time.Tim
 			AND attempt.snapshot->>'archivedByWorkflowMigration' IS DISTINCT FROM 'true'
 		JOIN LATERAL jsonb_array_elements(flow.snapshot #> '{nodeFlow,nodes}') node(def)
 			ON node.def->>'id' = attempt.node_id
-			AND COALESCE(node.def->>'completion', 'any') <> 'automatic'
-			AND COALESCE(node.def->>'assigneeMode', '') IN ('', 'role_linked', 'direct', 'role_scope')
+			AND node.def->>'completion' IN ('any', 'all')
+			AND node.def->>'assigneeMode' IN ('role_linked', 'direct', 'role_scope')
 		JOIN project_members recipient
 			ON (recipient.tenant_id, recipient.project_id) = (r.tenant_id, r.project_id)
 			AND recipient.role IN ('admin', 'editor')
@@ -172,7 +172,7 @@ func loadDueNotificationCandidates(ctx context.Context, tx *sql.Tx, now time.Tim
 			AND member.kind = 'human' AND member.disabled_at IS NULL AND account.status = 'active'
 			AND NOT ('` + notificationmodel.WorkItemDueKind + `' = ANY(COALESCE(pref.muted_kinds, '{}'::text[])))
 			AND NOT (r.project_id = ANY(COALESCE(pref.muted_project_ids, '{}'::text[])))
-			AND (COALESCE(node.def->>'assigneeMode', '') IN ('', 'role_linked') OR EXISTS (
+			AND (node.def->>'assigneeMode' = 'role_linked' OR EXISTS (
 				SELECT 1 FROM record_node_assignees assigned
 				WHERE (assigned.tenant_id, assigned.project_id, assigned.record_id, assigned.type_id,
 					assigned.flow_config_revision, assigned.flow_key, assigned.node_id, assigned.member_id) =

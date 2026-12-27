@@ -219,8 +219,8 @@ func TestPanoramaMetricPlanningTeamTransport(t *testing.T) {
 	}
 	data.chart.Revision = 5
 	sendPanoramaMetricRequest(t, server, http.MethodPost, chart+":drilldown", drillInput+`,"chartRevision":5}`, testToken, http.StatusOK)
-	legacy := strings.Replace(query, `,"teamIds":`+selectedIDs, "", 1)
-	updated := sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"All eligible members","revision":5,"display":{"type":"table"},"query":`+legacy+`}`, testToken, http.StatusOK)
+	allTeamsQuery := strings.Replace(query, `,"teamIds":`+selectedIDs, "", 1)
+	updated := sendPanoramaMetricRequest(t, server, http.MethodPut, chart, `{"name":"All eligible members","revision":5,"display":{"type":"table"},"query":`+allTeamsQuery+`}`, testToken, http.StatusOK)
 	if data.chart.Query == nil || data.chart.Query.TeamIDs != nil || strings.Contains(updated.Body.String(), `"teamIds"`) {
 		t.Fatalf("replacing a chart query did not clear its selector: %s", updated.Body)
 	}

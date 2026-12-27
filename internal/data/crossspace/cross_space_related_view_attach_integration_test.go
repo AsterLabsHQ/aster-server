@@ -76,7 +76,7 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	bind(peer, "需求")
 	record := func(project definitionmodel.Project, title string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
 		must(t, err)
 		return record
 	}
@@ -160,7 +160,7 @@ func TestCrossSpaceRelatedViewAttachOnPostgres(t *testing.T) {
 	installation, err := world.OpenPlatform.InstallApplication(ctx, actorSubject(admin), admin.RequestID, openplatformbiz.InstallApplicationInput{ApplicationID: appDefinition.ID, Scopes: scopes})
 	must(t, err)
 	for _, project := range []definitionmodel.Project{source, peer} {
-		_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, project.ID, "editor")
+		_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 		must(t, err)
 	}
 	asApp := func(tokenScopes []string) testworld.Actor {

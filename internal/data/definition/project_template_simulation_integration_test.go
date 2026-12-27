@@ -119,7 +119,7 @@ func exerciseProjectTemplateSimulation(t *testing.T, db *sql.DB, repo *projectfi
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	actual, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", WorkflowID: "hotfix", Title: "流程模拟对照项",
+	actual, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", WorkflowID: "hotfix", Title: "流程模拟对照项",
 		RoleAssignments: map[string][]string{"qa": {editor.MemberID}, "developer": {editor.MemberID}}}, "template-sim-actual")
 	must(t, err)
 	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, actual.ID, workitemtx.UpdateRecordTxInput{Revision: actual.Revision, Status: &passStatus.TargetStatusID})

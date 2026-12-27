@@ -253,8 +253,9 @@ func seedRoughSearchProject(t *testing.T, ctx context.Context, db *sql.DB, admin
 			SELECT inserted.tenant_id,inserted.project_id,inserted.id,$8
 			FROM inserted JOIN fixture USING (id) WHERE $7::bool AND fixture.n%20=0
 		)
-		INSERT INTO record_comments (tenant_id,project_id,record_id,author_member_id,body,created_at,updated_at)
-		SELECT inserted.tenant_id,inserted.project_id,inserted.id,$3,
+		INSERT INTO record_comments (id,tenant_id,project_id,record_id,author_member_id,body,created_at,updated_at)
+		SELECT ('0199e002-0000-7000-8000-' || lpad(to_hex(fixture.n),12,'0'))::uuid,
+			inserted.tenant_id,inserted.project_id,inserted.id,$3,
 			CASE WHEN fixture.n%257=3 THEN '请继续核对 **检索批注意见**。' ELSE '确认完成，后续跟踪补充资料。' END,
 			inserted.created_at + interval '1 hour',inserted.created_at + interval '1 hour'
 		FROM inserted JOIN fixture USING (id) WHERE fixture.n%5=3 AND inserted.deleted_at IS NULL`,

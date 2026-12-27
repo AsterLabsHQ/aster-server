@@ -195,7 +195,7 @@ func (access recordAccess) requireReviewNodeAuthority(ctx context.Context, recor
 	}
 	if node.Completion != automaticNodeCompletion {
 		var explicit []string
-		if effectiveNodeAssigneeMode(node) != nodeAssigneeModeRoleLinked {
+		if node.AssigneeMode != nodeAssigneeModeRoleLinked {
 			sets, err := loadRecordNodeAssigneeSets(ctx, access.tx, access.actor.TenantID(), access.projectID, record.ID)
 			if err != nil {
 				return err

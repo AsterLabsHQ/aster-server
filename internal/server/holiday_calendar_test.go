@@ -75,9 +75,9 @@ func TestHolidayCalendarTransportAndValidation(t *testing.T) {
 
 	// Invalid holidayRegion types rejected at HTTP boundary.
 	for _, body := range []string{
-		`{"revision":0,"workingWeekdays":[1],"holidayRegion":null}`,
-		`{"revision":0,"workingWeekdays":[1],"holidayRegion":123}`,
-		`{"revision":0,"workingWeekdays":[1],"holidayRegion":"CN","holidayRegion":"US"}`,
+		`{"revision":0,"workingWeekdays":[1],"standardDailyMinutes":480,"holidayRegion":null}`,
+		`{"revision":0,"workingWeekdays":[1],"standardDailyMinutes":480,"holidayRegion":123}`,
+		`{"revision":0,"workingWeekdays":[1],"standardDailyMinutes":480,"holidayRegion":"CN","holidayRegion":"US"}`,
 	} {
 		req := httptest.NewRequest(http.MethodPut, "/open/v1/tenant/work-calendar", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -89,7 +89,7 @@ func TestHolidayCalendarTransportAndValidation(t *testing.T) {
 	}
 
 	// Valid holidayRegion passes through.
-	req := httptest.NewRequest(http.MethodPut, "/open/v1/tenant/work-calendar", strings.NewReader(`{"revision":0,"workingWeekdays":[1],"holidayRegion":"CN"}`))
+	req := httptest.NewRequest(http.MethodPut, "/open/v1/tenant/work-calendar", strings.NewReader(`{"revision":0,"workingWeekdays":[1],"standardDailyMinutes":480,"holidayRegion":"CN"}`))
 	req.Header.Set("Content-Type", "application/json")
 	res := httptest.NewRecorder()
 	server.ServeHTTP(res, req)

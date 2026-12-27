@@ -165,7 +165,7 @@ func exercisePanoramaDerivedMetrics(t *testing.T, repo *projectfixture.World, ow
 	page, err = repo.Metrics.DrilldownPanoramaMetricChart(ctx, viewFixtureMetricCaller(t, reader), view.ID, chart.ID, request)
 	must(t, err)
 	if len(page.Items) != 2 || page.Items[0].Contribution != "1" || page.Items[0].Contributions != nil {
-		t.Fatalf("base drilldown no longer returns the legacy scalar contribution: %+v", page)
+		t.Fatalf("base measure drilldown must return a scalar contribution: %+v", page)
 	}
 	anchorQuery := input
 	anchorQuery.Filter = pending

@@ -16,13 +16,12 @@ CREATE TABLE runtime_active_grants (
 );
 REVOKE ALL ON runtime_active_grants FROM PUBLIC;
 
-DO $upgrade$
+DO $runtime$
 DECLARE
     app oid := current_schema()::regnamespace;
     unsafe text;
 BEGIN
-    -- A retained ledger digest alone cannot establish that the physical
-    -- lock columns still match #111. Check all twenty before publishing v2.
+    -- Validate every lock column before the runtime grant views are installed.
     SELECT required.name INTO unsafe
     FROM unnest(ARRAY[
         'account_sessions', 'agent_limits', 'agent_runtimes', 'agents',
@@ -49,34 +48,8 @@ BEGIN
         RAISE EXCEPTION 'unsafe or missing baseline runtime lock column: %', unsafe;
     END IF;
 
-    -- Cold installations do not have B2 grants. On upgrade read the old
-    -- views before refreshing them. Only previously provisioned logins
-    -- have SELECT on this schema's status view.
-    IF EXISTS (SELECT FROM pg_class WHERE relnamespace = app AND relname = 'runtime_service_grants') THEN
-        INSERT INTO runtime_active_grants
-        SELECT g.role_name, g.object_name, g.owner_service, g.permissions, g.task,
-               g.grants_checksum, g.lock_column, 1, 0
-        FROM runtime_service_grants g
-        JOIN pg_roles r ON r.rolname::text = g.role_name
-        WHERE has_table_privilege(r.oid, 'runtime_schema_status'::regclass, 'SELECT');
-
-        -- B2 shared logins had no explicit rows. Snapshot the objects the
-        -- old projection covered, including its own views and sequences.
-        INSERT INTO runtime_active_grants
-        SELECT p.role_name, p.object_name, '',
-               CASE WHEN p.kind = 'routine' THEN 'x'
-                    WHEN p.kind = 'S' THEN 'USAGE'
-                    WHEN p.kind IN ('v', 'm') THEN 's'
-                    ELSE 'siud' END,
-               '', (SELECT checksum FROM schema_migrations WHERE version = 1), NULL, 1, 0
-        FROM runtime_object_privileges p
-        WHERE (p.role_name = 'aster_runtime' OR starts_with(p.role_name, 'ones_rt_'))
-          AND p.object_name NOT IN ('schema_migrations', 'runtime_active_grants')
-          AND has_table_privilege(p.role_oid, 'runtime_schema_status'::regclass, 'SELECT');
-    END IF;
-
     -- Baseline functions have PostgreSQL's default PUBLIC execute grant
     -- until the first provision. Keep the pre-provision window closed too.
     EXECUTE format('REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA %I FROM PUBLIC', current_schema());
 END
-$upgrade$;
+$runtime$;

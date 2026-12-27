@@ -73,12 +73,12 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 			Target: crossspacemodel.CrossSpaceFlowTarget{WorkflowID: "node-flow", NodeID: automaticID}}},
 	})
 	must(t, err)
-	receiver, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "接收项", WorkflowID: "node-flow",
+	receiver, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "接收项", WorkflowID: "node-flow",
 		RoleAssignments: map[string][]string{"qa": {owner.MemberID}}}, "")
 	must(t, err)
 	createOrigin := func(title string) string {
 		t.Helper()
-		origin, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
+		origin, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
 		must(t, err)
 		_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, origin.ID, crossspacemodel.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: receiver.ID,
@@ -193,7 +193,7 @@ func TestCrossSpaceFlowNodeExecutionOnPostgres(t *testing.T) {
 	assertAudit(assertRun(second, fresh, 2, "succeeded", "applied"), 1, 1)
 	consume(false)
 
-	receiver, err = world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "Issue-gated receiver",
+	receiver, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "Issue-gated receiver",
 		WorkflowID: "node-flow", RoleAssignments: map[string][]string{"qa": {owner.MemberID}}}, "")
 	must(t, err)
 	origin := createOrigin("Issue-gated origin")

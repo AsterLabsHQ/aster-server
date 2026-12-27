@@ -19,6 +19,7 @@ import (
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/importexport"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -141,8 +142,8 @@ func TestRecordImportExecutionSharedCreateRecordParityOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
-	// 1. Create one work item manually via Store.CreateRecord.
-	manual, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	// 1. Create one work item manually via CreateWorkItem.
+	manual, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:      "bug",
 		Title:       "对比一致性工作项",
 		AssigneeIDs: []string{editor.MemberID},
@@ -200,7 +201,7 @@ func TestRecordImportExecutionSharedCreateRecordParityOnPostgres(t *testing.T) {
 	imported, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, importedID)
 	must(t, err)
 
-	// Verify record attributes, defaults, initial status, assignees, schedule match manual CreateRecord.
+	// Verify record attributes, defaults, initial status, assignees, schedule match manual CreateWorkItem.
 	if imported.TypeID != manual.TypeID || imported.Title != manual.Title || imported.Status != manual.Status {
 		t.Fatalf("record mismatch: imported=(%s,%s,%s) manual=(%s,%s,%s)",
 			imported.TypeID, imported.Title, imported.Status, manual.TypeID, manual.Title, manual.Status)
@@ -219,7 +220,7 @@ func TestRecordImportExecutionSharedCreateRecordParityOnPostgres(t *testing.T) {
 		t.Fatalf("schedule mismatch: imported=%+v manual=%+v", imported.Schedule, manual.Schedule)
 	}
 
-	// Verify work_item.created event in event_outbox matches manual CreateRecord.
+	// Verify work_item.created event in event_outbox matches manual CreateWorkItem.
 	loadCreatedOutbox := func(recID string) (bool, map[string]any) {
 		var visible bool
 		var payload []byte
@@ -240,7 +241,7 @@ func TestRecordImportExecutionSharedCreateRecordParityOnPostgres(t *testing.T) {
 		t.Fatalf("event type mismatch: %v vs %v", manualEvt["type"], importEvt["type"])
 	}
 
-	// Verify search_documents fragments match manual CreateRecord identically.
+	// Verify search_documents fragments match manual CreateWorkItem identically.
 	loadSearchFragments := func(recID string) map[string][3]string {
 		rows, err := db.QueryContext(ctx, `SELECT fragment_kind || ':' || fragment_id, content, pinyin, initials
 			FROM search_documents
@@ -290,7 +291,7 @@ func TestRecordImportExecutionParentOrderResumeAndRowFailureOnPostgres(t *testin
 	must(t, err)
 
 	// Existing parent record that we will archive AFTER preview to trigger a runtime row failure!
-	archivedAfterPreview, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	archivedAfterPreview, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug",
 		Title:  "预览后将被归档的父项",
 	}, "existing-parent-1")
@@ -742,7 +743,7 @@ func TestRecordImportErrorReportReimportRoundTripAndAppExecutionOnPostgres(t *te
 		Scopes:        []string{"work_items:write", "work_items:read"},
 	})
 	must(t, err)
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, cred.Installation.ID, project.ID, "editor")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, cred.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	tok, err := repo.OpenPlatform.IssueApplicationToken(ctx, cred.Installation.TenantID, cred.ClientID, cred.ClientSecret, []string{"work_items:write", "work_items:read"})
 	must(t, err)
@@ -1036,7 +1037,7 @@ func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
 	must(t, err)
 
 	est := 120
-	bug1, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	bug1, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:   "bug",
 		Title:    "原始缺陷一",
 		Schedule: &workitemmodel.Schedule{StartDate: "2026-04-01", DueDate: "2026-04-10", EstimateMinutes: &est},
@@ -1048,7 +1049,7 @@ func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
 		},
 	}, "")
 	must(t, err)
-	bug2, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	bug2, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:   "bug",
 		Title:    "保持不变缺陷二",
 		Schedule: &workitemmodel.Schedule{StartDate: "2026-05-01", DueDate: "2026-05-05"},
@@ -1184,7 +1185,7 @@ func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
 		admin.TenantID, project.ID, sess.ID).Scan(&summaryRaw))
 	var summary map[string]any
 	must(t, json.Unmarshal(summaryRaw, &summary))
-	if summary["mode"] != "update" || summary["updatedRows"] != float64(1) || summary["unchangedRows"] != float64(1) || summary["createdRows"] != float64(0) {
+	if len(summary) != 10 || summary["mode"] != "update" || summary["updatedRows"] != float64(1) || summary["unchangedRows"] != float64(1) || summary["createdRows"] != float64(0) {
 		t.Fatalf("unexpected update import_completed summary: %+v", summary)
 	}
 
@@ -1250,7 +1251,6 @@ func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
 	if createDone.Status != importexport.RecordImportStatusSucceeded || createDone.CreatedRows != 2 || createDone.UpdatedRows != 0 {
 		t.Fatalf("unexpected create result from exported file: %+v", createDone)
 	}
-	// Create-mode work_item.import_completed keeps exact 7 legacy keys for expand-phase compatibility.
 	var createSummaryRaw []byte
 	must(t, db.QueryRowContext(ctx, `SELECT details FROM audit_events
 		WHERE tenant_id=$1 AND project_id=$2 AND resource_type='record_import'
@@ -1258,35 +1258,36 @@ func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
 		admin.TenantID, project.ID, createSess.ID).Scan(&createSummaryRaw))
 	var createSummary map[string]any
 	must(t, json.Unmarshal(createSummaryRaw, &createSummary))
-	if len(createSummary) != 7 {
-		t.Fatalf("create-mode import_completed should keep 7 legacy keys, got %+v", createSummary)
+	if len(createSummary) != 10 || createSummary["mode"] != "create" || createSummary["createdRows"] != float64(2) ||
+		createSummary["updatedRows"] != float64(0) || createSummary["unchangedRows"] != float64(0) {
+		t.Fatalf("unexpected create import_completed summary, got %+v", createSummary)
 	}
 
-	// 4. Old export file without __id/__code still imports in create mode, but fails update preview with missing_identifier_column.
-	legacyCSV := "__title,priority\n名称,优先级\n旧导出新建项,normal\n"
-	legacyCreate, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportbiz.CreateRecordImportInput{
+	// 4. Only updates need an identifier column.
+	noIDCSV := "__title,priority\n名称,优先级\n无标识列新建项,normal\n"
+	noIDCreate, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportbiz.CreateRecordImportInput{
 		TypeID:   "bug",
-		FileName: "legacy-create.csv",
-		Content:  strings.NewReader(legacyCSV),
+		FileName: "noID-create.csv",
+		Content:  strings.NewReader(noIDCSV),
 	})
 	must(t, err)
-	legacyCreatePrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, legacyCreate.ID)
+	noIDCreatePrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, noIDCreate.ID)
 	must(t, err)
-	if legacyCreatePrev.CreatableRows != 1 || legacyCreatePrev.ErrorRows != 0 {
-		t.Fatalf("legacy create preview failed: %+v", legacyCreatePrev)
+	if noIDCreatePrev.CreatableRows != 1 || noIDCreatePrev.ErrorRows != 0 {
+		t.Fatalf("noID create preview failed: %+v", noIDCreatePrev)
 	}
-	legacyUpdate, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportbiz.CreateRecordImportInput{
+	noIDUpdate, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportbiz.CreateRecordImportInput{
 		TypeID:   "bug",
 		Mode:     importexportbiz.RecordImportModeUpdate,
-		FileName: "legacy-update.csv",
-		Content:  strings.NewReader(legacyCSV),
+		FileName: "noID-update.csv",
+		Content:  strings.NewReader(noIDCSV),
 	})
 	must(t, err)
-	legacyUpdatePrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, legacyUpdate.ID)
+	noIDUpdatePrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, noIDUpdate.ID)
 	must(t, err)
-	if legacyUpdatePrev.PreviewHash != "" || len(legacyUpdatePrev.ColumnErrors) != 1 ||
-		legacyUpdatePrev.ColumnErrors[0].ErrorCode != "missing_identifier_column" {
-		t.Fatalf("expected missing_identifier_column for legacy update file: %+v", legacyUpdatePrev)
+	if noIDUpdatePrev.PreviewHash != "" || len(noIDUpdatePrev.ColumnErrors) != 1 ||
+		noIDUpdatePrev.ColumnErrors[0].ErrorCode != "missing_identifier_column" {
+		t.Fatalf("expected missing_identifier_column for noID update file: %+v", noIDUpdatePrev)
 	}
 }
 
@@ -1332,22 +1333,22 @@ func TestRecordImportUpdateValidationErrorsAndPermissionsOnPostgres(t *testing.T
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
-	activeBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	activeBug, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "正常可见缺陷", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
-	unreadableBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	unreadableBug, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "不可读缺陷", AssigneeIDs: []string{admin.MemberID},
 	}, "")
 	must(t, err)
-	archivedBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	archivedBug, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "已归档缺陷", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(admin), project.ID, archivedBug.ID,
 		lifecycleFixtureRevision(t, repo, admin, project.ID, archivedBug.ID), true)
 	must(t, err)
-	frozenBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	frozenBug, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "已冻结缺陷", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
@@ -1355,7 +1356,7 @@ func TestRecordImportUpdateValidationErrorsAndPermissionsOnPostgres(t *testing.T
 		Revision: lifecycleFixtureRevision(t, repo, admin, project.ID, frozenBug.ID),
 	})
 	must(t, err)
-	terminatedBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	terminatedBug, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "已终止缺陷", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
@@ -1363,22 +1364,22 @@ func TestRecordImportUpdateValidationErrorsAndPermissionsOnPostgres(t *testing.T
 		Revision: lifecycleFixtureRevision(t, repo, admin, project.ID, terminatedBug.ID),
 	})
 	must(t, err)
-	reqItem, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	reqItem, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "requirement", Title: "类型不匹配需求", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
-	hiddenTypeItem, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	hiddenTypeItem, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "secret_type", Title: "隐藏类型工作项", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
-	qaBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	qaBug, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:          "bug",
 		Title:           "有角色写权限缺陷",
 		AssigneeIDs:     []string{editor.MemberID},
 		RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
 	}, "")
 	must(t, err)
-	nonQaBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	nonQaBug, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:          "bug",
 		Title:           "无角色写权限缺陷",
 		AssigneeIDs:     []string{editor.MemberID},
@@ -1521,11 +1522,11 @@ func TestRecordImportUpdateCrashRecoveryCancelAndApplicationOnPostgres(t *testin
 	})
 	must(t, err)
 
-	bugA, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	bugA, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "恢复测试A", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"v0"`)},
 	}, "")
 	must(t, err)
-	bugB, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	bugB, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "恢复测试B", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"v0"`)},
 	}, "")
 	must(t, err)

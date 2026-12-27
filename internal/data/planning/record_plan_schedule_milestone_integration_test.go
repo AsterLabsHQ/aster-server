@@ -41,12 +41,12 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{Title: "版本交付", TypeID: "delivery",
+	root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{Title: "版本交付", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}, "developer": {admin.MemberID}}}, "")
 	must(t, err)
 	create := func(title, ownerNodeID string, schedule *planningbiz.Schedule) workitemmodel.Record {
 		t.Helper()
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		task, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "joint-task", Title: title, OwnerID: root.ID, OwnerNodeID: ownerNodeID, Schedule: (*workitemmodel.Schedule)(schedule),
 		}, "")
 		must(t, err)
@@ -88,8 +88,9 @@ func TestRecordPlanScheduleAroundMilestoneOnPostgres(t *testing.T) {
 	}
 	saveDue("2026-12-11")
 	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{
-		WorkingWeekdays: []int{1, 2, 3, 4, 5},
-		Rules:           []planningfixture.WorkCalendarRule{{Date: "2026-12-10", Working: false}, {Date: "2026-12-14", Working: false}},
+		StandardDailyMinutes: 480,
+		WorkingWeekdays:      []int{1, 2, 3, 4, 5},
+		Rules:                []planningfixture.WorkCalendarRule{{Date: "2026-12-10", Working: false}, {Date: "2026-12-14", Working: false}},
 	})
 	must(t, err)
 	before := read()

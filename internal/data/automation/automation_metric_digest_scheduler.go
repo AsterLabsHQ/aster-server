@@ -91,7 +91,7 @@ func (s *Service) runMetricDigestOccurrence(ctx context.Context, tx *sql.Tx, rul
 	if err != nil {
 		return false, err
 	}
-	action := rule.EffectiveActions()[0]
+	action := rule.Actions[0]
 	status, reason := "succeeded", ""
 	err = platformdb.WithSavepoint(ctx, tx, func() error {
 		skipped, err := s.enqueueMetricDigest(ctx, tx, rule, action, runID)

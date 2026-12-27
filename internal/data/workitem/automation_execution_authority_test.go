@@ -25,16 +25,16 @@ func TestAutomationActionRequiresItsTransactionRuleSourceAndMode(t *testing.T) {
 		TenantID: actor.TenantID, AuthorizationID: 7,
 		AutomationRule: automationmodel.AutomationRule{ID: "set", ProjectID: "project", Revision: 3,
 			InstallationID: actor.InstallationID, Trigger: automationmodel.AutomationTrigger{TypeID: "bug"},
-			Action: automationmodel.AutomationAction{Kind: "set_fields", Values: values}},
+			Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: values}}},
 	}
-	actionJSON, err := json.Marshal(rule.Action)
+	actionsJSON, err := json.Marshal(rule.Actions)
 	if err != nil {
 		t.Fatal(err)
 	}
 	execution := &automationtx.InstallationExecution{
 		Tx: tx, Subject: subject, ProjectID: rule.ProjectID, ProjectRevision: 11,
 		AuthorizationID: rule.AuthorizationID, RuleID: rule.ID, RuleRevision: rule.Revision,
-		SourceTypeID: rule.Trigger.TypeID, ActionJSON: actionJSON,
+		SourceTypeID: rule.Trigger.TypeID, ActionsJSON: actionsJSON,
 	}
 	ctx := automationtx.WithInstallationExecution(t.Context(), execution)
 	source := workitembiz.Record{ID: "019b76da-a800-7afb-8cc7-19e3a0ae7724", Revision: 5, TypeID: "bug"}
@@ -54,8 +54,8 @@ func TestAutomationActionRequiresItsTransactionRuleSourceAndMode(t *testing.T) {
 	prepareAction := func(ctx context.Context, tx *sql.Tx, actor automationmodel.Actor, rule automationtx.AutomationRuleRevision, configRevision int64,
 		source workitembiz.Record, runID string, dryRun bool,
 	) (context.Context, *automationtx.ActionExecution, error) {
-		command, err := automationtx.PrepareActionExecution(ctx, tx, actor, rule, configRevision,
-			automationWorkerSourceFromRecord(source), runID, dryRun, func() error {
+		command, err := automationtx.PrepareStepExecution(ctx, tx, actor, rule, configRevision,
+			automationWorkerSourceFromRecord(source), runID, 0, dryRun, func() error {
 				t.Fatal("test execution unexpectedly requires a verified receipt")
 				return nil
 			})
@@ -105,7 +105,7 @@ func TestAutomationActionRequiresItsTransactionRuleSourceAndMode(t *testing.T) {
 	// The supplied rule's identity is checked but its action payload is never
 	// taken from the caller after the transaction grants the pinned revision.
 	changedAction := rule
-	changedAction.Action = automationmodel.AutomationAction{Kind: "create_record", TypeID: "requirement", Title: "unexpected"}
+	changedAction.Actions = []automationmodel.AutomationAction{{Kind: "create_record", TypeID: "requirement", Title: "unexpected"}}
 	actionCtx, command, err := prepareAction(ctx, tx, actor, changedAction, 11, source, "", true)
 	if err != nil {
 		t.Fatal(err)
@@ -117,9 +117,9 @@ func TestAutomationActionRequiresItsTransactionRuleSourceAndMode(t *testing.T) {
 	_, err = requireAutomationAction(access, source, automationSendNotification, true, actionCtx)
 	checkDenied("another action", err)
 
-	// A run already consumed by this transaction cannot mint another command.
+	// A step already consumed by this transaction cannot mint another command.
 	execution.InstallationLocked = true
-	execution.UsedRuns = map[string]bool{"used-run": true}
+	execution.UsedSteps = map[string]map[int]bool{"used-run": {0: true}}
 	_, _, err = prepareAction(ctx, tx, actor, rule, 11, source, "used-run", false)
 	checkDenied("receipt already used", err)
 }

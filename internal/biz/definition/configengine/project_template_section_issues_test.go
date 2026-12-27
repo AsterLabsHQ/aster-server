@@ -26,7 +26,9 @@ func TestCollectProjectTemplateSectionIssues(t *testing.T) {
 			{ID: "bad-link", Title: "缺少关系工序", TypeID: "child", InitialLinks: []TaskTemplateInitialLink{{RelationID: "missing", Direction: "forward"}}},
 		}},
 	}
-	config.AutomationTemplates = []AutomationTemplate{{ID: "preset", Name: "缺少触发类型的自动化", Trigger: AutomationTrigger{EventType: "work_item.created", TypeID: "missing"}}}
+	config.AutomationTemplates = []AutomationTemplate{{ID: "preset", Name: "缺少触发类型的自动化",
+		Trigger: AutomationTrigger{EventType: "work_item.created", TypeID: "missing"}, ConditionMatch: "all",
+		Actions: []AutomationAction{{Kind: "create_record", TypeID: "parent", Title: "生成工作项"}}}}
 	contents := projectTemplateContents{config: config, definition: (*release), views: []ProjectTemplateSharedView{
 		{SourceID: "bad-view", ViewInput: ViewInput{Name: "无效视图模式", TypeID: "parent", Mode: "grid", Visibility: "shared"}},
 	}}

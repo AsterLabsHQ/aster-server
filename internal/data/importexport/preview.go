@@ -242,7 +242,7 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor importexportbiz
 					}
 				}
 
-				// Run the exact shared CreateRecord normalization + preparation pipeline.
+				// Run the exact shared CreateWorkItem normalization + preparation pipeline.
 				if len(parsed.errors) == 0 {
 					record, err := access.PrepareCreation(ctx, revision, parsed.input)
 					if err != nil {

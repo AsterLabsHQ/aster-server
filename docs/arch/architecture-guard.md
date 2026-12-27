@@ -72,7 +72,7 @@ Wire 使用 [Go 模块](../../go.mod)锁定的工具版本。[分层说明](#分
 
 [发现适配器](../../internal/infra/discovery/registry.go)实现 Kratos `registry.Registrar` 和 `registry.Discovery`。应用、网关和 Wire 仅使用通用发现接口、稳定服务名和协议。[包门禁](../../tools/archguard/packages.go)拒绝其他生产包直接导入注册中心 SDK 或其专用适配器。验证命令见[服务说明](../services.md#验证)。
 
-[五域 HTTP 契约](proto-contracts.md)生成的消息在传输适配层与业务对象之间转换，[包门禁](../../tools/archguard/packages.go)将 aster-proto 生产依赖限制在 service 与 server 层，并排除客户端聚合包。[导入检查](../../tools/archguard/proto_test.go)拒绝重复协议代码和生成工具。同步认证的 [Protobuf](https://github.com/AsterLabsHQ/aster-proto/blob/1910d5649a99df325e4bd0e577c587607400c1f6/business/support/identity/v1/identity.proto) 属于内部传输契约，禁止业务包引入 gRPC。内部契约变更运行 `make check-proto` 和 `make check-arch`。
+[五域 HTTP 契约](proto-contracts.md)生成的消息在传输适配层与业务对象之间转换，[包门禁](../../tools/archguard/packages.go)将 aster-proto 生产依赖限制在 service 与 server 层，并排除客户端聚合包。[导入检查](../../tools/archguard/proto_test.go)拒绝重复协议代码和生成工具。同步认证的 [Protobuf](https://github.com/AsterLabsHQ/aster-proto/blob/3c1cfc280b9e00bf88423f6b79e361c69eab6ed2/business/support/identity/v1/identity.proto) 属于内部传输契约，禁止业务包引入 gRPC。内部契约变更运行 `make check-proto` 和 `make check-arch`。
 
 [api](../../api) 保留 [OpenAPI](../../api/openapi.yaml)、[事件](../../api/events.md)和[权限](../../api/permissions.md)契约。[错误码](../../api/errors.json)从源码生成，列出每个 `code` 的 HTTP 状态和固定文案；状态为空的只出现在预览等回答内部。新增或修改错误后运行 `go run -mod=readonly ./cmd/archmap -errors`。错误码须为常量，否则守卫失败。[文档命令](../../cmd/openapi)仅从 `internal/service/protohttp` 引入注册依赖，避免依赖已有的嵌入文档。按[导出流程](proto-contracts.md#仅导出-openapi-文档)用 `make check-openapi` 复验投影，只有批准后的文档更新才能运行 `make openapi`。
 
@@ -197,22 +197,22 @@ B1b 收窄后，`insights` 在 `records` 上只保留读取和行锁。原整表
 | B2-H | 目前由 identity 承载 agent、openplatform，由 project 承载 automation、notification。拆出入口后移除。 |
 | B2-L1、B2-L2、B2-L3 | 分别跟踪账号、授权与通知状态锁，文件与配额锁，以及项目、记录、团队与跨空间范围锁。用对应服务的校验、预留或版本检查替代后撤权。 |
 
-### B3 账本与授权兼容
+### 迁移账本与运行授权
 
-[执行器](../../internal/data/schema/migrate)仅支持 PostgreSQL 17。共享库先全量部署 B3-1a 读端，再运行 `ones migrate`。首次升级要求 #111 最终基线的 LF SHA-256 为 `f44273ef255ec9ae2519d64a2f817d42d36b14689dc618f1195fb148c12431ef`，并复核 20 个锁列。旧表切换主键、执行 [0002](../../internal/data/schema/migrations/0002_runtime_grant_state.sql)、回填已授权角色及更新视图在同一事务提交。旧版单行执行器将拒绝新账本。禁止重写旧卷摘要或回退账本。
+[执行器](../../internal/data/schema/migrate)仅支持 PostgreSQL 17。共享库在空库运行 `ones migrate`。账本按迁移版本登记文件名、校验和、最低程序版本和应用状态。
 
 - **锁与历史**。迁移全程在同一专属连接持有会话锁 `49464612282`。外部 DDL 也必须遵守此协议，在同一连接先执行 `SELECT pg_advisory_lock(49464612282)`，完成核查及全部 DDL 后再执行 `SELECT pg_advisory_unlock(49464612282)`。否则索引可能在身份核查与按名操作之间被替换。迁移前核对全部历史及两份清单的角色并集，库中任一角色缺少本地登记、版本领先、同版本摘要或下限不同、兼容下限后退时停止。
-- **事务边界**。仅冷建的 `0001`、`0002` 与初始视图，或 B2 账本升级、`0002` 与初始视图合并提交。B2 初始化提交前，按 #111 冻结清单复算旧服务视图和已回填角色的对象、权限与锁列摘要。只有冷建允许空回填。若链止于此，同一事务发布最终清单并运行种子钩子。若还有后续文件，初始视图只反映已生效权限，事务文件逐份提交 DDL 与账本行。整条链成功后才在一个事务中发布最终 desired 并运行一次种子钩子，末尾为并发索引时也一样。每次提交前独立核查 PUBLIC 以及运行账号对账本及 active 的表级和列级权限，发现任何权限即回滚该事务。新函数在迁移中撤销 PUBLIC EXECUTE。
-- **脚本门禁**。仅 [schema/migrate](../../internal/data/schema/migrate/ledger.go) 可维护账本。迁移脚本禁止改写或清空账本，新增过程体禁止引用账本或执行动态 SQL。[archmap](../../tools/archmap/sql_inventory.go) 与执行器共用[文件头解析](../../internal/data/schema/migrate/header.go)。保留冻结基线的只读状态视图及按摘要固定的 `0002` 例外。
+- **事务边界**。首次运行将 `0001`、[0002](../../internal/data/schema/migrations/0002_runtime_grant_state.sql) 与初始视图在一个事务中提交。若链止于此，同一事务发布最终清单并运行种子钩子。若还有后续文件，初始视图只反映已生效权限，事务文件逐份提交 DDL 与账本行。整条链成功后才在一个事务中发布最终 desired 并运行一次种子钩子，末尾为并发索引时也一样。每次提交前独立核查 PUBLIC 以及运行账号对账本及 active 的表级和列级权限，发现任何权限即回滚该事务。新函数在迁移中撤销 PUBLIC EXECUTE。
+- **脚本门禁**。仅 [schema/migrate](../../internal/data/schema/migrate/ledger.go) 可维护账本。迁移脚本禁止改写或清空账本，新增过程体禁止引用账本或执行动态 SQL。[archmap](../../tools/archmap/sql_inventory.go) 与执行器共用[文件头解析](../../internal/data/schema/migrate/header.go)。`0002` 对当前模式下的函数动态撤权，门禁按文件摘要核准该操作。
 - **过程体引用**。新增迁移中的 `DO`、`CREATE [OR REPLACE] FUNCTION` 和 `CREATE [OR REPLACE] PROCEDURE` 必须使用单个 `$$...$$` 或 `$tag$...$tag$` 包裹过程体。普通单引号、`E'...'`、`U&'...'` 和分段字符串均会被拒绝。函数清单和迁移门禁[共用解析逻辑](../../tools/archmap/sql_objects.go)，保留冻结基线 `0001_baseline.sql` 中已有的 `BEGIN ATOMIC` 定义。静态 `REVOKE EXECUTE` 和触发器的 `EXECUTE FUNCTION` 可以使用。
 - **发布授权**。[期望清单](../../internal/data/schema/desired.sql)从生成清单和共享账号的冻结对象列表投影。新增表须在 `shared_added` 中登记，并注明从共享账号的哪个版本起授权。任一账号的清单有变化，都须在[角色版本](../../internal/data/schema/grants.go)中升一版，否则已安装的库会拒绝迁移。`migrate` 后逐角色执行 [provision-runtime.sql](../../deploy/postgres/provision-runtime.sql)，同键事务锁内按 desired 生成 ACL，替换该角色的 active 后逐对象复核。中断时重跑授权，其他已提交角色无需回退。运行账号不能直接读写账本或 active。
-- **登记**。[写路径登记](active-write-paths.yaml)中的 `sql_sha256` 对按序迁移逐份拼接仓内路径、冒号、LF 规范化后的字节数、冒号与原文后求 SHA-256。`desired_sha256` 单独登记期望视图的 LF 摘要。修改[状态视图](../../internal/data/schema/runtime_status.sql)后用 `go run ./cmd/archmap` 更新 `runtime_status_sha256` 与生成清单。
+- **登记**。[写路径登记](active-write-paths.yaml)中的 `sql_sha256` 对按序迁移逐份拼接仓内路径、冒号、LF 规范化后的字节数、冒号与原文后求 SHA-256。`desired_sha256` 单独登记期望视图的 LF 摘要。运行时状态视图由授权步骤安装，其定义独立于迁移链。修改[状态视图](../../internal/data/schema/runtime_status.sql)后用 `go run ./cmd/archmap` 更新 `runtime_status_sha256` 与生成清单。
 
-- **账本**。B2 校验唯一基线的名称与摘要。B3 对已应用迁移逐项核对程序已知前缀的版本、文件名与摘要，允许数据库领先。全部行（含 `applying`）的 `min_compatible_version` 最大值高于程序版本时拒启，提示“Please upgrade the binary.”。
-- **授权**。B2 共享账号校验基线和实际权限。服务账号另核对自身按对象名排序的对象名、权限代码与锁列的 SHA-256。B3 将 B2 授权视为 v1，共享账号 v1 以基线摘要标识，之后的版本以 `desired.sql` 的 LF 摘要标识。当前角色须满足 `min_compatible_grants_version ≤ 程序授权版本 ≤ grants_version`，同版本还须匹配摘要。期望版本仅供诊断，缺少已生效清单时拒启。
-- **明细**。B3 逐项核对当前角色的 `runtime_active_grants` 和真实 ACL。已登记服务账号同版须与二进制内嵌清单的对象、权限和锁列完全一致。仅当库端授权版本领先时，整表 UPDATE（含 `u` 且 `lock_column` 为空）可覆盖锁读 `l`，其余必需权限仍须逐项保留。版本、摘要、下限各自必须唯一且非空。
+- **账本**。对已应用迁移逐项核对程序已知前缀的版本、文件名与摘要，允许数据库领先。全部行（含 `applying`）的 `min_compatible_version` 最大值高于程序版本时拒启，提示“Please upgrade the binary.”。
+- **授权**。服务账号核对自身按对象名排序的对象名、权限代码与锁列的 SHA-256。当前角色须满足 `min_compatible_grants_version ≤ 程序授权版本 ≤ grants_version`，同版本还须匹配摘要。期望版本仅供诊断，缺少已生效清单时拒启。
+- **明细**。逐项核对当前角色的 `runtime_active_grants` 和真实 ACL。已登记服务账号同版须与二进制内嵌清单的对象、权限和锁列完全一致。仅当库端授权版本领先时，整表 UPDATE（含 `u` 且 `lock_column` 为空）可覆盖锁读 `l`，其余必需权限仍须逐项保留。版本、摘要、下限各自必须唯一且非空。
 - **新角色**。非共享角色的初始授权版本为 1。未在本二进制的 `service_grants.sql` 登记时，程序授权版本为 0。仅当 `grants_version >= 1` 且 `min_compatible_grants_version = 0` 时，允许仅用已生效明细与真实 ACL 比对。登记了该角色的二进制按自身清单管理。
-- **启动**。保留当前角色、成员关系、属主、对象和列权限、只追加策略与账本隔离检查。有效授权清单的兼容下限高于程序授权版本时，拒启并提示升级二进制，不重验。其他授权不一致时先关闭事务，间隔 1 秒用新事务重验，最多重验 3 次，受启动超时约束。权限持续缺失或多出均拒启。基线摘要不同的旧库须重建，步骤见[部署文档](../compose.md#数据库账号与回滚)。
+- **启动**。保留当前角色、成员关系、属主、对象和列权限、只追加策略与账本隔离检查。有效授权清单的兼容下限高于程序授权版本时，拒启并提示升级二进制，不重验。其他授权不一致时先关闭事务，间隔 1 秒用新事务重验，最多重验 3 次，受启动超时约束。权限持续缺失或多出均拒启。基线摘要不匹配时须重建数据库，步骤见[部署文档](../compose.md#数据库账号与回滚)。
 
 共享库 `internal/data/schema/migrations` 从 `0001_baseline.sql` 起连续编号，服务库 `internal/data/schema/<svc>/migrations` 各自从 `0001` 起检查，不并入共享库归属。服务名须在 [服务边界](service-boundaries.yaml) 登记，测试专用的 sample 单独登记。每个迁移目录的父包须完整且独占地嵌入磁盘迁移链，祖先包不得重复嵌入。[构建上下文检查](../../tools/archguard/docker_context_test.go)对后端镜像各 `ASTER_COMMAND` 入口执行 Linux 目标的 `go list -deps`，用 Moby 匹配器逐项核对主模块依赖并集的 `EmbedFiles` 与 `.dockerignore`。服务入口及其装配只能引入本服务的迁移资产。写路径扫描覆盖整个 schema 子树，仅根包与 `schema/migrate` 可执行平台 SQL。
 

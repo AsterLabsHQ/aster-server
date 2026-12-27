@@ -114,16 +114,7 @@ func (s *Service) normalizeCreateRecordInput(actor workitembiz.Actor, projectID 
 }
 
 // CreateWorkItem creates one work item, replaying an accepted idempotency key.
-func (s *Service) CreateWorkItem(ctx context.Context, actor workitembiz.Actor, projectID string, input workitembiz.CreateWorkItemInput, idempotencyKey string) (workitembiz.Record, error) {
-	return s.createRecordCommand(ctx, actor, projectID, input, idempotencyKey, true)
-}
-
-// CreateRecord creates one work item without requiring public scoped revision on legacy replays.
-func (s *Service) CreateRecord(ctx context.Context, actor workitembiz.Actor, projectID string, input workitembiz.CreateWorkItemInput, idempotencyKey string) (workitembiz.Record, error) {
-	return s.createRecordCommand(ctx, actor, projectID, input, idempotencyKey, false)
-}
-
-func (s *Service) createRecordCommand(ctx context.Context, actor workitembiz.Actor, projectID string, input workitembiz.CreateWorkItemInput, key string, public bool) (workitembiz.Record, error) {
+func (s *Service) CreateWorkItem(ctx context.Context, actor workitembiz.Actor, projectID string, input workitembiz.CreateWorkItemInput, key string) (workitembiz.Record, error) {
 	if len(key) > 128 {
 		return workitembiz.Record{}, invalid("invalid_idempotency_key", "幂等键最多 128 字节")
 	}
@@ -195,10 +186,9 @@ func (s *Service) createRecordCommand(ctx context.Context, actor workitembiz.Act
 		return workitembiz.Record{}, errors.New("work item creation use case not configured")
 	}
 	return s.recordCreation.Create(ctx, &RecordCreationRequest{
-		service: s, actor: actor, projectID: projectID, input: input, public: public,
-		guardedInitialLinks: guardedInitialLinks, viewAnchorProject: viewAnchorProject,
+		service: s, actor: actor, projectID: projectID, input: input, viewAnchorProject: viewAnchorProject,
 		dateRules: dateRules, dateRuleProjects: dateRuleProjects,
-		receiptScope: newIdempotencyReceiptScope(actor, projectID, createRecordOperation, key),
+		receiptScope: workitemmodel.NewIdempotencyReceiptScope(actor, projectID, createRecordOperation, key),
 		digest:       sha256.Sum256(body),
 	})
 }
@@ -615,9 +605,7 @@ func (s *Service) finishRecordCreation(ctx context.Context, access recordAccess,
 	if result.Schedule != nil {
 		data["schedule"] = result.Schedule
 	}
-	if result.WorkflowID != "" {
-		data["workflowId"] = result.WorkflowID
-	}
+	addEventWorkflows(data, "", result.WorkflowID)
 	if result.Status != "" {
 		data["status"] = result.Status
 	}
@@ -1789,5 +1777,14 @@ func contentTemplateSamples() projectTemplateSample {
 			{RelationID: "cast", SourceID: "shot", TargetID: "character"},
 			{RelationID: "props", SourceID: "shot", TargetID: "prop"},
 		},
+	}
+}
+
+func addEventWorkflows(data map[string]any, previous, current string) {
+	if previous != "" {
+		data["previousWorkflowId"] = previous
+	}
+	if current != "" {
+		data["workflowId"] = current
 	}
 }

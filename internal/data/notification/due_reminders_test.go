@@ -78,7 +78,7 @@ func TestDueRemindersOnPostgres(t *testing.T) {
 	dueTestMust(t, err)
 
 	// Open item due 2026-06-10 assigned to assigneeSub and mutedSub.
-	openItem, err := world.WorkItems.CreateRecord(ctx, wiActor(ownerSub), project.ID, workitemmodel.CreateWorkItemInput{
+	openItem, err := world.WorkItems.CreateWorkItem(ctx, wiActor(ownerSub), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:      "issue",
 		Title:       "到期事项",
 		AssigneeIDs: []string{assigneeSub.MemberID(), mutedSub.MemberID()},
@@ -87,7 +87,7 @@ func TestDueRemindersOnPostgres(t *testing.T) {
 	dueTestMust(t, err)
 
 	// Done item due 2026-06-10 must NOT trigger due notifications.
-	doneItem, err := world.WorkItems.CreateRecord(ctx, wiActor(ownerSub), project.ID, workitemmodel.CreateWorkItemInput{
+	doneItem, err := world.WorkItems.CreateWorkItem(ctx, wiActor(ownerSub), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:      "issue",
 		Title:       "已完成事项",
 		AssigneeIDs: []string{assigneeSub.MemberID()},
@@ -109,7 +109,7 @@ func TestDueRemindersOnPostgres(t *testing.T) {
 	}
 
 	// Active node (intake) handled by nodeHandlerSub with node due date 2026-06-10.
-	nodeItem, err := world.WorkItems.CreateRecord(ctx, wiActor(ownerSub), project.ID, workitemmodel.CreateWorkItemInput{
+	nodeItem, err := world.WorkItems.CreateWorkItem(ctx, wiActor(ownerSub), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:          "delivery",
 		Title:           "节点到期事项",
 		RoleAssignments: map[string][]string{"lead": {nodeHandlerSub.MemberID()}},
@@ -263,7 +263,7 @@ func TestDueRemindersSkipTerminatedAndFrozenOnPostgres(t *testing.T) {
 	}
 	createDue := func(title string) workitemmodel.Record {
 		t.Helper()
-		item, err := world.WorkItems.CreateRecord(ctx, wiActor(ownerSub), project.ID, workitemmodel.CreateWorkItemInput{
+		item, err := world.WorkItems.CreateWorkItem(ctx, wiActor(ownerSub), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID:      "issue",
 			Title:       title,
 			AssigneeIDs: []string{assigneeSub.MemberID()},

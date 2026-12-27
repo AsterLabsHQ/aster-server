@@ -54,8 +54,10 @@ func validateDefinitionWorkPolicies(raw []byte) error {
 				return validateSprintSettingsJSON(value)
 			}
 			if strings.EqualFold(name, "actionPolicy") {
-				_, err := validateStrictWorkItemActionRules(value)
-				return err
+				if name != "actionPolicy" {
+					return errors.New("invalid work item action policy property")
+				}
+				return validateWorkItemActionPolicyJSON(value)
 			}
 			if !strings.EqualFold(name, "workTimeTracking") {
 				return nil
@@ -91,47 +93,15 @@ func validateDefinitionWorkPolicies(raw []byte) error {
 	return nil
 }
 
-func validateStrictWorkItemActionRules(raw json.RawMessage) (bool, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return false, err
-	}
-	var present bool
-	var siblings []string
-	for name := range fields {
-		if strictWorkItemActionRuleName(name) != "" {
-			present = true
-		} else {
-			siblings = append(siblings, name)
-		}
-	}
-	if !present {
-		return false, nil
-	}
-	// The older project config decoder allows null for other action rules.
-	return true, validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
-		canonical := strictWorkItemActionRuleName(name)
-		if canonical == "" {
-			return nil
-		}
-		if name != canonical {
+func validateWorkItemActionPolicyJSON(raw json.RawMessage) error {
+	return validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		switch name {
+		case "create", "update", "batchUpdate", "export", "transition", "archive", "restore", "delete", "recover", "teamWorkTime", "teamWorkload":
+			return validateObjectProperties(value, "projectEditors", "creator", "assignees", "applications", "roleIds", "groupIds")
+		default:
 			return errors.New("invalid work item action policy property")
 		}
-		return validateObjectProperties(value, "projectEditors", "creator", "assignees", "applications", "roleIds", "groupIds")
-	}, siblings...)
-}
-
-func strictWorkItemActionRuleName(name string) string {
-	switch strings.ToLower(name) {
-	case "teamworkload":
-		return "teamWorkload"
-	case "delete":
-		return "delete"
-	case "recover":
-		return "recover"
-	default:
-		return ""
-	}
+	})
 }
 
 func validateWorkTimeTrackingMode(raw json.RawMessage) error {
@@ -165,9 +135,6 @@ func validateOverallScheduleJSON(raw json.RawMessage) error {
 }
 
 func validateTerminationReasonsJSON(raw json.RawMessage) error {
-	if string(raw) == "null" {
-		return nil
-	}
 	var items []json.RawMessage
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return errors.New("terminationReasons must be an array")

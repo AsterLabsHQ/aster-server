@@ -30,6 +30,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "周期规则流程筛选")
 	must(t, err)
 	definition := projectfixture.BatchWorkflowMigrationDefinition()
+	definition.Types = append(definition.Types, configmodel.ProjectWorkItemType{ID: "task", Key: "task", Name: "事项"})
 	graph := definition.Workflows[0].NodeFlow
 	graph.Nodes[1].ReturnToNodeIDs = []string{"intake"}
 	graph.Nodes = append(graph.Nodes, configmodel.ProjectWorkflowNode{ID: "handoff", Name: "交接", Completion: "any", RoleIDs: []string{"qa"}, ReturnToNodeIDs: []string{"intake"}})
@@ -83,7 +84,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 			"trigger": map[string]any{"eventType": "automation.collection_scheduled", "typeId": kind, "collection": map[string]any{
 				"frequency": "day", "every": 1, "startDate": day, "endDate": day, "localTime": hour, "timeZone": location.String(), "filters": filters,
 			}},
-			"action": map[string]any{"kind": "set_fields", "values": map[string]any{"evidence": "批次命中"}},
+			"actions": []map[string]any{{"kind": "set_fields", "values": map[string]any{"evidence": "批次命中"}}},
 		}
 	}
 	put := func(id string, input map[string]any) automationmodel.AutomationRule {
@@ -98,7 +99,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	request(http.MethodPut, "private-date", newRule("issue", "08:00", map[string]any{
 		"kind": "date_window", "source": "date_field", "fieldId": "private_launch", "fromDays": -1, "toDays": 0,
 	}), http.StatusBadRequest)
-	request(http.MethodPut, "unbound-status", newRule("issue", "08:00", map[string]any{
+	request(http.MethodPut, "missing-bound-workflow", newRule("issue", "08:00", map[string]any{
 		"kind": "status", "operator": "in", "statusIds": []string{"reviewing"},
 	}), http.StatusBadRequest)
 	statusRule := put("status-window", newRule("issue", "08:00", status, category, launch))
@@ -130,7 +131,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 			must(t, err)
 			input.Values = map[string]json.RawMessage{"launch": value}
 		}
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
 		must(t, err)
 		if reviewing {
 			next := "reviewing"
@@ -145,7 +146,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	}
 	maximum := createIssue("下一页日期窗口上界", day, true)
 	createIssue("日期窗口外", base.AddDate(0, 0, 1).Format(time.DateOnly), true)
-	brokenDate := createIssue("旧格式的错误日期", day, true)
+	brokenDate := createIssue("格式错误的日期", day, true)
 	seedMalformedAutomationLaunchDate(t, ctx, db, admin.TenantID, project.ID, brokenDate.ID, "old-broken-date")
 
 	createDelivery := func(title, workflow, planned string) workitemmodel.Record {
@@ -155,7 +156,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 		if planned != "" {
 			input.Schedule = &workitemmodel.Schedule{StartDate: planned, DueDate: planned}
 		}
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -204,7 +205,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	lastNanosecond := complete("在次日本地零点前一纳秒完成", base.Add(-time.Nanosecond).Format(time.RFC3339Nano))
 	complete("完成时间等于下一天零点", base.UTC().Format(time.RFC3339))
 	complete("完成时间早于本地零点", startWindow.Add(-time.Second).UTC().Format(time.RFC3339))
-	complete("旧记录的错误完成时间", "not-a-time")
+	complete("格式错误的完成时间", "not-a-time")
 	complete("错误完成时间不能跨日归一", startWindow.AddDate(0, 0, -1).Format(time.DateOnly)+"T24:00:00+08:00")
 	invalidated := complete("已经退回的历史复核完成", startWindow.Add(time.Hour).UTC().Format(time.RFC3339))
 	returned := act(invalidated.ID, "handoff", "return")
@@ -231,9 +232,22 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	_, err = publishAPITestDefinition(ctx, world.Definition, definitionActorForAPITest(t, admin), project.ID, draft)
 	must(t, err)
 	fresh := createIssue("新流程版本重用了相同状态标识", day, true)
-	put("negative-v2-status", newRule("issue", "15:00", launch, map[string]any{
+	put("exclude-waived", newRule("issue", "15:00", launch, map[string]any{
 		"kind": "status", "operator": "not_in", "workflowId": "issue-flow", "statusIds": []string{"waived"},
 	}))
+
+	task, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "task", Title: "默认流程",
+	}, "")
+	must(t, err)
+	move := newRule("task", "16:00", map[string]any{
+		"kind": "status", "operator": "in", "statusIds": []string{"todo"},
+	})
+	move["actions"] = []map[string]any{{"kind": "transition_status", "fromStatusId": "todo", "toStatusId": "in_progress"}}
+	saved := request(http.MethodPut, "default-transition", move, http.StatusOK)
+	if bytes.Contains(saved, []byte(`"workflowId"`)) {
+		t.Fatal("unbound workflow returned a workflowId")
+	}
 
 	assertMatch := func(ruleID string, got []string, want ...string) {
 		t.Helper()
@@ -243,11 +257,11 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 			t.Fatalf("%s matched %v, want %v", ruleID, got, want)
 		}
 	}
-	verifyPreview := func(ruleID string, want ...string) {
+	verifyPreviewOn := func(filterDate, ruleID string, want ...string) {
 		t.Helper()
 		var result automationmodel.AutomationCollectionPreview
 		must(t, json.Unmarshal(request(http.MethodGet, ruleID+"/collection-preview", nil, http.StatusOK), &result))
-		if result.FilterDate != day || result.NextScheduledFor == nil || result.Truncated {
+		if result.FilterDate != filterDate || result.NextScheduledFor == nil || result.Truncated {
 			t.Fatalf("unexpected relative preview boundary: %+v", result)
 		}
 		var ids []string
@@ -256,6 +270,10 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 		}
 		assertMatch(ruleID, ids, want...)
 	}
+	verifyPreview := func(ruleID string, want ...string) {
+		t.Helper()
+		verifyPreviewOn(day, ruleID, want...)
+	}
 	verifyPreview("status-window", minimum.ID, maximum.ID)
 	verifyPreview("active-and-present", running.ID)
 	verifyPreview("completion-window", completed.ID, lastNanosecond.ID)
@@ -263,7 +281,9 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	verifyPreview("graph-presence", running.ID, waiting.ID)
 	verifyPreview("node-overdue", running.ID)
 	verifyPreview("node-start-window", running.ID, waiting.ID)
-	verifyPreview("negative-v2-status", fresh.ID)
+	verifyPreview("exclude-waived", fresh.ID)
+	// Without a relative date condition there is no filter date.
+	verifyPreviewOn("", "default-transition", task.ID)
 
 	next := func(at time.Time) bool {
 		t.Helper()
@@ -280,11 +300,11 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	reordered := newRule("issue", "08:00", launch, category, status)
 	reordered["expectedRevision"] = statusRule.Revision
 	put("status-window", reordered)
-	for i := range 28 {
+	for i := range 32 {
 		if !next(firstSlot.AddDate(0, 0, 2)) {
 			break
 		}
-		if i == 27 {
+		if i == 31 {
 			t.Fatal("late batch processing did not drain")
 		}
 	}
@@ -308,5 +328,6 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	verifyRuns("graph-presence", base.Add(12*time.Hour), running.ID, waiting.ID)
 	verifyRuns("node-overdue", base.Add(13*time.Hour), running.ID)
 	verifyRuns("node-start-window", base.Add(14*time.Hour), running.ID, waiting.ID)
-	verifyRuns("negative-v2-status", base.Add(15*time.Hour), fresh.ID)
+	verifyRuns("exclude-waived", base.Add(15*time.Hour), fresh.ID)
+	verifyRuns("default-transition", base.Add(16*time.Hour), task.ID)
 }

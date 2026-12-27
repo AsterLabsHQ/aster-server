@@ -12,6 +12,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/files"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -118,7 +119,7 @@ func TestAttachmentClaimAtomicityOnPostgres(t *testing.T) {
 		t.Fatalf("attachment field definitions are missing from create form: %+v", form.Fields)
 	}
 	create := func(actor testworld.Actor, title string, values map[string]json.RawMessage, key string) (workitemmodel.Record, error) {
-		return repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: attachmentTypeID, Title: title, Values: values}, key)
+		return repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: attachmentTypeID, Title: title, Values: values}, key)
 	}
 	_, err = create(admin, "缺少必填材料", nil, "")
 	requireDomainError(t, err, http.StatusBadRequest, "required_field")
@@ -236,7 +237,7 @@ func TestAttachmentAccessOnPostgres(t *testing.T) {
 	public := uploadAPITestAttachment(t, db, store, repo, admin, project.ID, "普通附件.txt", publicBody)
 	side := uploadAPITestAttachment(t, db, store, repo, admin, project.ID, "补充附件.txt", sideBody)
 	internal := uploadAPITestAttachment(t, db, store, repo, admin, project.ID, "内部附件.txt", internalBody)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: attachmentTypeID, Title: "供成员编辑",
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: attachmentTypeID, Title: "供成员编辑",
 		Values: map[string]json.RawMessage{
 			requiredAttachmentField:   attachmentFieldValue(t, public.ID),
 			optionalAttachmentField:   attachmentFieldValue(t, side.ID),
@@ -292,13 +293,13 @@ func TestAttachmentAccessOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	_, err = repo.WorkItems.CreateFileUpload(ctx, workItemActorForAPITest(t, appWrite), project.ID, attachmentfixture.Input("无项目编辑授权.txt", []byte("不应写入")), "probe")
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	_, err = repo.WorkItems.CreateFileUpload(ctx, workItemActorForAPITest(t, appRead), project.ID, attachmentfixture.Input("没有写入令牌范围.txt", []byte("只读令牌")), "probe")
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	staleFile := uploadAPITestAttachment(t, db, store, repo, appWrite, project.ID, "旧授权.bin", []byte("旧授权的上传"))
 	must(t, repo.OpenPlatform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID))
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	_, err = repo.WorkItems.GetFileUpload(ctx, workItemActorForAPITest(t, appWrite), project.ID, staleFile.ID)
 	requireDomainError(t, err, http.StatusNotFound, "upload_not_found")
@@ -373,7 +374,7 @@ func TestAttachmentDetachAndRecycleBinRestoreOnPostgres(t *testing.T) {
 	keptBody, removedBody := []byte("保留材料"), []byte("移除材料")
 	kept := uploadAPITestAttachment(t, db, store, world, admin, project.ID, "keep.txt", keptBody)
 	removed := uploadAPITestAttachment(t, db, store, world, admin, project.ID, "remove.txt", removedBody)
-	item, err := world.WorkItems.CreateRecord(ctx, actor, project.ID, workitemmodel.CreateWorkItemInput{
+	item, err := world.WorkItems.CreateWorkItem(ctx, actor, project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: attachmentTypeID, Title: "包含附件",
 		Values: map[string]json.RawMessage{
 			requiredAttachmentField: attachmentFieldValue(t, kept.ID),
@@ -457,11 +458,11 @@ func TestRecordCommentFilesOnPostgres(t *testing.T) {
 	must(t, err)
 	field := uploadAPITestAttachment(t, db, store, world, admin, project.ID, "field.txt", []byte("字段"))
 	items := world.WorkItems
-	item, err := items.CreateRecord(ctx, actor, project.ID, workitemmodel.CreateWorkItemInput{
+	item, err := items.CreateWorkItem(ctx, actor, project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "entry", Title: "资料讨论", Values: map[string]json.RawMessage{"docs": attachmentFieldValue(t, field.ID)},
 	}, "")
 	must(t, err)
-	private, err := items.CreateRecord(ctx, actor, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "private", Title: "内部资料"}, "")
+	private, err := items.CreateWorkItem(ctx, actor, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "private", Title: "内部资料"}, "")
 	must(t, err)
 	other := makeLegacyAttachmentProject(t, world, admin, "其他项目")
 	foreign := otherTenantAdmin(t, db)
@@ -585,19 +586,6 @@ func TestRecordCommentFilesOnPostgres(t *testing.T) {
 		t.Fatalf("expected all removed and deleted files to await GC, got %d", retired)
 	}
 
-	// An older writer can soft-delete a comment without knowing its files.
-	legacy := uploadAPITestAttachment(t, db, store, world, admin, project.ID, "legacy.txt", body)
-	old, err := create([]string{legacy.ID}, "")
-	must(t, err)
-	_, err = db.ExecContext(ctx, `UPDATE record_comments SET deleted_at=statement_timestamp(),revision=revision+1
-		WHERE (tenant_id,project_id,record_id,id)=($1,$2,$3,$4)`, admin.TenantID, project.ID, item.ID, old.ID)
-	must(t, err)
-	assertAttachmentTestMissing(t, world, reader, project.ID, item.ID, legacy.ID)
-	cleaned, err := items.CleanupOrphanedCommentFiles(ctx)
-	must(t, err)
-	if cleaned != 1 {
-		t.Fatalf("expected only the legacy deletion to be retired, got %d", cleaned)
-	}
 	_, err = items.SetRecordArchived(ctx, actor, project.ID, private.ID, lifecycleFixtureRevision(t, world, admin, project.ID, private.ID), true)
 	must(t, err)
 	assertAttachmentTestDownload(t, world, admin, project.ID, private.ID, uploads[10], body)
@@ -608,7 +596,7 @@ func TestRecordCommentFilesOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `DELETE FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, private.ID)
 	must(t, err)
 	assertAttachmentTestMissing(t, world, admin, project.ID, private.ID, ids[10])
-	cleaned, err = items.CleanupOrphanedCommentFiles(ctx)
+	cleaned, err := items.CleanupOrphanedCommentFiles(ctx)
 	must(t, err)
 	var queued bool
 	must(t, db.QueryRowContext(ctx, `SELECT state='discarding' AND NOT EXISTS (
@@ -687,7 +675,7 @@ func TestPinnedAttachmentCompatibilityOnPostgres(t *testing.T) {
 			saved := fieldTemplateDefinition(t, repo, admin, initialRelease)
 			project, err := createAPITestProjectFromTemplate(t, ctx, repo, admin, configmodel.CreateProjectInput{Name: tc.name, SpaceID: space.ID}, initialRelease)
 			must(t, err)
-			item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: "仍待提交附件的固定表单",
+			item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: "仍待提交附件的固定表单",
 				RoleAssignments: map[string][]string{"reviewer": {admin.MemberID}}}, "")
 			must(t, err)
 			act := func(node string, attempt int, action string, values map[string]json.RawMessage) (configmodel.RecordNodeFlow, error) {
@@ -713,7 +701,7 @@ func TestPinnedAttachmentCompatibilityOnPostgres(t *testing.T) {
 			var retainedAttachment workitemmodel.WorkItemAttachment
 			if tc.archived {
 				retainedAttachment = uploadAPITestAttachment(t, db, store, repo, admin, project.ID, "历史表单已上传.txt", []byte("归档前的材料"))
-				prefilled, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: "归档前已填写审核附件",
+				prefilled, err = repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: "归档前已填写审核附件",
 					Values: map[string]json.RawMessage{fieldID: attachmentFieldValue(t, retainedAttachment.ID)}}, "")
 				must(t, err)
 				prefilled, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, prefilled.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, prefilled.ID), true)

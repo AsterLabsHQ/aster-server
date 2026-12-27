@@ -291,7 +291,7 @@ func TestApplicationLinkReplacementOnPostgres(t *testing.T) {
 	}
 	_, err = command(app, input, key)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	_, err = command(viewer, input, key)
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
@@ -304,7 +304,7 @@ func TestApplicationLinkReplacementOnPostgres(t *testing.T) {
 			WHERE (tenant_id,project_id,type_id,id)=($1,$2,'requirement','priority')`, admin.TenantID, project.ID, restricted)
 		must(t, err)
 	}
-	// A current published configuration rejects protected selectors. Simulate a materialized legacy policy.
+	// A current published configuration rejects protected selectors. Simulate an inconsistent stored policy.
 	setSelectorRestricted(true)
 	_, err = command(app, input, key)
 	requireDomainError(t, err, http.StatusForbidden, "record_field_read_forbidden")
@@ -374,7 +374,7 @@ func TestApplicationLinkReplacementOnPostgres(t *testing.T) {
 	must(t, world.OpenPlatform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID))
 	_, err = command(app, input, key)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 
 	definitionDraft, err := world.Definition.ProjectDefinitionDraft(ctx, definitionActorForAPITest(t, admin), project.ID)

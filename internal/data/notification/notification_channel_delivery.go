@@ -363,7 +363,7 @@ func (s *Service) loadNotificationDeliveryAuthority(ctx context.Context, tx *sql
 	var data notificationChannelDeliveryData
 	var installationID, publisherID string
 	var authorizationID int64
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(d.notification_template,rule.action),rule.name,run.scheduled_for,
+	err := tx.QueryRowContext(ctx, `SELECT CASE WHEN run.origin_kind = 'metric_digest' THEN rule.actions->0 ELSE d.notification_template END,rule.name,run.scheduled_for,
 		rule.installation_id,rule.authorization_id,rule.created_by_member_id
 		FROM notification_channel_deliveries d
 		JOIN automation_runs run ON (run.tenant_id,run.project_id,run.id)=(d.tenant_id,d.project_id,d.run_id)

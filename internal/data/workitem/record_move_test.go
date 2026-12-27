@@ -1042,8 +1042,8 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 			workitembiz.CreateRecordCommentInput{Body: "保留讨论位置"}, "")
 		personalMust(t, err)
 		_, err = db.ExecContext(ctx, `INSERT INTO record_comments
-			(tenant_id,project_id,record_id,parent_comment_id,author_member_id,body)
-			SELECT $1,$2,$3::uuid,$4::uuid,$5,'回复' FROM generate_series(1,$6::integer)`,
+			(id,tenant_id,project_id,record_id,parent_comment_id,author_member_id,body)
+			SELECT ('0199f004-0000-7000-8000-' || lpad(to_hex(n),12,'0'))::uuid,$1,$2,$3::uuid,$4::uuid,$5,'回复' FROM generate_series(1,$6::integer) AS fixture(n)`,
 			owner.TenantID(), sourceProject.ID, peer.ID, root.ID, owner.MemberID(), workitembiz.MaxMoveComments)
 		personalMust(t, err)
 		personalMust(t, world.WorkItems.DeleteRecordComment(ctx, moveWIActor(owner), sourceProject.ID, peer.ID, root.ID, root.Revision))

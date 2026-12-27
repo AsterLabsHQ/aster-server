@@ -8,6 +8,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
@@ -53,7 +54,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 		if kind == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID}}
 		}
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, "")
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -64,7 +65,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	finishTask := create(targetProject, "wbs-task", targetRoot.ID, "下游联调")
 	upstream := create(predecessorProject, "wbs-task", predecessorRoot.ID, "上游任务")
 	hidden := create(predecessorProject, "wbs-private", predecessorRoot.ID, "上游内部任务")
-	nested, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), predecessorProject.ID, workitemmodel.CreateWorkItemInput{
+	nested, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), predecessorProject.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "wbs-flow-task", OwnerID: hidden.ID, Title: "受限分支的子任务", RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
 	}, "")
 	must(t, err)
@@ -182,7 +183,7 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 	}
 	_, err = patch(app, nodeGate)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, predecessorProject.ID, "editor")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, predecessorProject.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	_, err = patch(app, nodeGate)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")

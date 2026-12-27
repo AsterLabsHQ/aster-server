@@ -346,28 +346,6 @@ func (recordNumberingWriter) IssueRecordNumberTx(ctx context.Context, tx *sql.Tx
 	return result, err
 }
 
-// idempotencyReceiptWriter owns idempotency_keys receipts for legacy commands.
-type idempotencyReceiptWriter struct{}
-
-func (idempotencyReceiptWriter) LookupIdempotencyReceiptTx(ctx context.Context, tx *sql.Tx, scope workitemmodel.IdempotencyReceiptScope) (*workitemmodel.StoredIdempotencyReceipt, error) {
-	receipt, err := lookupIdempotencyReceipt(ctx, tx, idempotencyReceiptScope{
-		tenantID: scope.TenantID, projectID: scope.ProjectID, operation: scope.Operation, key: scope.Key,
-		memberID: scope.MemberID, installationID: scope.InstallationID, recordID: scope.RecordID,
-	})
-	if err != nil || receipt == nil {
-		return nil, err
-	}
-	return &workitemmodel.StoredIdempotencyReceipt{RequestHash: receipt.requestHash, Response: receipt.response}, nil
-}
-
-func (idempotencyReceiptWriter) SaveIdempotencyReceiptTx(ctx context.Context, tx *sql.Tx, receipt workitemmodel.IdempotencyReceipt) error {
-	scope := idempotencyReceiptScope{
-		tenantID: receipt.TenantID, projectID: receipt.ProjectID, operation: receipt.Operation, key: receipt.Key,
-		memberID: receipt.MemberID, installationID: receipt.InstallationID, recordID: receipt.RecordID,
-	}
-	return saveIdempotencyReceipt(ctx, tx, scope, receipt.RequestHash, receipt.Response)
-}
-
 // recordAssignmentWriter owns record_assignees and record_role_assignments.
 type recordAssignmentWriter struct{}
 

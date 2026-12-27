@@ -12,6 +12,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -59,13 +60,10 @@ func parseSprintListPagination(input workitemquery.ProjectSprintQuery, actor wor
 		return limit, sprintListCursor{Scope: scope}, nil
 	}
 	invalidCursor := errs.Invalid("invalid_cursor", "迭代分页标识无效")
-	if len(input.Cursor) > 512 {
-		return 0, sprintListCursor{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(input.Cursor)
 	var pos sprintListCursor
-	if err != nil || json.Unmarshal(raw, &pos) != nil || pos.Scope != scope ||
-		!workitemmodel.ValidWorkItemID(pos.ID) || pos.StateRank < 0 || pos.StateRank > 2 {
+	if !validate.DecodeCursor(input.Cursor, 512, &pos) || pos.Scope != scope ||
+		!workitemmodel.ValidWorkItemID(pos.ID) || pos.StateRank < 0 || pos.StateRank > 2 ||
+		(input.State != "" && pos.StateRank != sprintStateRank(input.State)) {
 		return 0, sprintListCursor{}, invalidCursor
 	}
 	if pos.StartDate != "" {
@@ -73,7 +71,8 @@ func parseSprintListPagination(input workitemquery.ProjectSprintQuery, actor wor
 			return 0, sprintListCursor{}, invalidCursor
 		}
 	}
-	if pos.StateRank == 2 && (pos.CompletedAt == nil || pos.CompletedAt.IsZero()) {
+	if (pos.StateRank == 2 && (pos.StartDate != "" || pos.CompletedAt == nil || pos.CompletedAt.IsZero())) ||
+		(pos.StateRank != 2 && pos.CompletedAt != nil) {
 		return 0, sprintListCursor{}, invalidCursor
 	}
 	return limit, pos, nil

@@ -84,7 +84,7 @@ func TestCrossSpaceProjectOwnedSyncAndPrerequisiteOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(projectID, title string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), projectID, workitemmodel.CreateWorkItemInput{TypeID: "bug", WorkflowID: "regular", Title: title}, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), projectID, workitemmodel.CreateWorkItemInput{TypeID: "bug", WorkflowID: "regular", Title: title}, "")
 		must(t, err)
 		return record
 	}

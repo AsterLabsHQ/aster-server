@@ -194,7 +194,7 @@ func TestAuthorizationImportInstallationWriteScopeHTTPOnPostgres(t *testing.T) {
 	installation := configurationHTTPDecode[openplatformbiz.ApplicationInstallationCredential](h, http.MethodPost, "/open/v1/application-installations", world.owner,
 		openplatformbiz.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes}, http.StatusCreated)
 	h.request(http.MethodPut, "/open/v1/application-installations/"+installation.Installation.ID+"/projects/"+world.project.ID,
-		world.owner, map[string]string{"role": "editor"}, http.StatusOK)
+		world.owner, map[string]any{"role": "editor", "automationAssign": false}, http.StatusOK)
 	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(installation.ClientID+":"+installation.ClientSecret))
 	bearer := func(scope string) string {
 		t.Helper()

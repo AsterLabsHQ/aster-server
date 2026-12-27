@@ -144,12 +144,12 @@ func TestFoundationOrganizationIsolationOnPostgres(t *testing.T) {
 			Trigger: automationmodel.AutomationTrigger{EventType: "automation.recurring_scheduled", Schedule: &automationmodel.AutomationSchedule{
 				Frequency: "day", Every: 1, StartDate: start, LocalTime: "09:00", TimeZone: scheduleZone,
 			}},
-			Action: automationmodel.AutomationAction{Kind: "send_metric_digest", MemberIDs: []string{recipient.MemberID},
-				Charts: []viewsmodel.MetricChartRef{{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID, ChartID: chart.ID}}},
+			Actions: []automationmodel.AutomationAction{{Kind: "send_metric_digest", MemberIDs: []string{recipient.MemberID},
+				Charts: []viewsmodel.MetricChartRef{{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID, ChartID: chart.ID}}}},
 		}
 		actor := metricDigestAutomationActor(t, owner)
 		authzWorldResult(automations.PutAutomationRule(ctx, actor, project.ID, "inbox", input)).require(t)
-		input.Action.MemberIDs, input.Action.ChannelID = nil, channel.Channel.ID
+		input.Actions[0].MemberIDs, input.Actions[0].ChannelID = nil, channel.Channel.ID
 		authzWorldResult(automations.PutAutomationRule(ctx, actor, project.ID, "channel", input)).require(t)
 		preview := authzWorldResult(automations.PreviewAutomationRule(ctx, actor, project.ID, "inbox", automationmodel.AutomationPreviewInput{})).require(t)
 		if preview.ScheduledFor == nil || preview.Status != "would_apply" || (!due.IsZero() && !preview.ScheduledFor.Equal(due)) {

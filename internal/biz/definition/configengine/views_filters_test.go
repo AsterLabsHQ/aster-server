@@ -61,9 +61,9 @@ func TestSavedViewBoardSettings(t *testing.T) {
 		BoardHistorical:  map[string]map[string]bool{"issue": {"review": true}},
 	}
 	input := ViewInput{Name: "看板", Visibility: "shared", Mode: "board", TypeID: "issue"}
-	legacy, err := MarshalProjectViewSettings(input, "")
-	if err != nil || bytes.Contains(legacy, []byte(`"board":`)) {
-		t.Fatalf("legacy board = %s, %v", legacy, err)
+	emptyBoard, err := MarshalProjectViewSettings(input, "")
+	if err != nil || bytes.Contains(emptyBoard, []byte(`"board":`)) {
+		t.Fatalf("board without settings = %s, %v", emptyBoard, err)
 	}
 	limits := []viewsmodel.BoardColumnLimit{{StatusID: "review", Limit: 3}, {StatusID: "open", Limit: 4}}
 	input.Board = &viewsmodel.ProjectBoardViewSettings{SwimlaneBy: &viewsmodel.BoardSwimlaneBy{FieldID: "priority"}, ColumnLimits: limits}
@@ -132,7 +132,7 @@ func TestSavedViewBoardSettings(t *testing.T) {
 	}
 }
 
-func TestSavedViewBoardProjectionAndEdit(t *testing.T) {
+func TestSavedViewBoardProjection(t *testing.T) {
 	catalog := ViewCatalog{
 		WorkflowStatuses: map[string]map[string]bool{"visible": {"open": true}, "hidden": {"review": true, "secret": true}},
 		BoardTypes:       map[string]bool{"visible": true},
@@ -152,37 +152,5 @@ func TestSavedViewBoardProjectionAndEdit(t *testing.T) {
 	visible.Board = catalog.ProjectSavedViewBoard(board, stored.TypeID, nil)
 	if visible.Board.SwimlaneBy != nil || board.SwimlaneBy == nil || len(board.ColumnLimits) != 2 {
 		t.Fatal("hidden lane was disclosed or settings were mutated")
-	}
-	edit := viewsmodel.ProjectViewEditInput{ReplaceCriteria: true, ViewInput: ViewInput{Mode: "board", TypeID: stored.TypeID}}
-	if got, err := ResolveBoardEdit(stored, visible, edit, true); err != nil || got != board {
-		t.Fatalf("omitted settings changed: %+v, %v", got, err)
-	}
-	for name, change := range map[string]func(*ViewInput){
-		"mode":  func(in *ViewInput) { in.Mode = "list" },
-		"group": func(in *ViewInput) { in.GroupFieldID = "priority" },
-		"type":  func(in *ViewInput) { in.TypeID = "bug" },
-	} {
-		left := edit
-		change(&left.ViewInput)
-		if got, err := ResolveBoardEdit(stored, visible, left, true); err != nil || got != nil {
-			t.Errorf("%s kept settings of another board: %+v, %v", name, got, err)
-		}
-		if _, err := ResolveBoardEdit(stored, visible, left, false); formulaTestErrCode(err) != "project_view_criteria_forbidden" {
-			t.Errorf("%s dropped settings of a restricted view: %v", name, err)
-		}
-	}
-	edit.BoardSpecified = true
-	if got, err := ResolveBoardEdit(stored, visible, edit, true); err != nil || got != nil {
-		t.Fatalf("explicit reset failed: %+v, %v", got, err)
-	}
-	edit.ReplaceCriteria = false
-	for _, full := range []bool{false, true} {
-		if _, err := ResolveBoardEdit(stored, visible, edit, full); formulaTestErrCode(err) != "project_view_criteria_forbidden" {
-			t.Errorf("restricted clear succeeded: %v", err)
-		}
-	}
-	edit.Board = visible.Board
-	if got, err := ResolveBoardEdit(stored, visible, edit, false); err != nil || got != board {
-		t.Fatalf("scoped save overwrote hidden settings: %+v, %v", got, err)
 	}
 }

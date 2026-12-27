@@ -44,15 +44,15 @@ func TestSQ6AutomationKeepsCommitOrderWithoutBlockingOtherRecordsOnPostgres(t *t
 		_, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationmodel.AutomationRuleInput{
 			Name: ruleID, InstallationID: installation.Installation.ID, Enabled: true,
 			Trigger: automationmodel.AutomationTrigger{TypeID: "delivery", EventType: eventType},
-			Action: automationmodel.AutomationAction{Kind: "send_notification",
+			Actions: []automationmodel.AutomationAction{{Kind: "send_notification",
 				Recipients:           []automationmodel.AutomationNotificationRecipient{{Kind: "record_assignees"}},
-				NotificationTemplate: &notificationmodel.NotificationTemplate{Title: "Check your work item"}},
+				NotificationTemplate: &notificationmodel.NotificationTemplate{Title: "Check your work item"}}},
 		})
 		must(t, err)
 	}
 	create := func(title string) (workitemmodel.Record, string) {
 		t.Helper()
-		item, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		item, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "delivery", Title: title, AssigneeIDs: []string{"zhou"},
 		}, "")
 		must(t, err)
@@ -241,7 +241,7 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 			Revision: 1, Types: []configmodel.ProjectWorkItemType{{ID: "delivery", Key: "delivery", Name: "交付事项"}},
 		})
 	must(t, err)
-	source, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID,
+	source, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID,
 		workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "已存在的来源工作项"}, "")
 	must(t, err)
 	installation := installStatusAutomationApp(t, world, admin, project)
@@ -249,7 +249,7 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 	input := automationmodel.AutomationRuleInput{
 		Name: "按提交顺序处理", Enabled: true, InstallationID: installation.Installation.ID,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
-		Action:  automationmodel.AutomationAction{Kind: "create_record", TypeID: "delivery", Title: "自动化结果"},
+		Actions: []automationmodel.AutomationAction{{Kind: "create_record", TypeID: "delivery", Title: "自动化结果"}},
 	}
 	created, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, input)
 	must(t, err)

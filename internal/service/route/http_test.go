@@ -44,9 +44,9 @@ func TestAgentCredentialsRequireExactSubjectAndEntry(t *testing.T) {
 				t.Errorf("%s accepted credential %v", tc.name, other.Names())
 			}
 		}
-		legacy := HTTPEntry{Credentials: authz.MemberOrInstallationCredentials}
-		if legacy.AllowsSubject(tc.subject, tc.credential) {
-			t.Errorf("legacy entry admitted %s", tc.name)
+		memberOrInstallation := HTTPEntry{Credentials: authz.MemberOrInstallationCredentials}
+		if memberOrInstallation.AllowsSubject(tc.subject, tc.credential) {
+			t.Errorf("member and installation entry admitted %s", tc.name)
 		}
 		_, err := authz.NewProjectContext(new(struct{}), tc.subject, "tenant", "project", "work_item.read")
 		if !errors.Is(err, authz.ErrSubjectNotAllowed) {

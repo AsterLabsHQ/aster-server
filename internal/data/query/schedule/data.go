@@ -28,17 +28,10 @@ type workflowNode struct {
 	Completion           string   `json:"completion"`
 	Restricted           bool     `json:"restricted,omitempty"`
 	ScheduleRequired     bool     `json:"scheduleRequired,omitempty"`
-	AssigneeMode         string   `json:"assigneeMode,omitempty"`
+	AssigneeMode         string   `json:"assigneeMode"`
 	RoleIDs              []string `json:"roleIds"`
 	BaseDurationWorkdays *int     `json:"baseDurationWorkdays,omitempty"`
 	Milestone            bool     `json:"milestone,omitempty"`
-}
-
-func effectiveNodeAssigneeMode(node workflowNode) string {
-	if node.AssigneeMode == "" {
-		return nodeAssigneeModeLinked
-	}
-	return node.AssigneeMode
 }
 
 type workflowNodeEdge struct {
@@ -663,7 +656,7 @@ func containsNodeRole(roles []string, assignments map[string][]string, memberID 
 
 func nodeAssigneesFromEditors(roles map[string][]string, node workflowNode, explicit, editors []string) map[string]bool {
 	eligible := make(map[string]bool)
-	mode := effectiveNodeAssigneeMode(node)
+	mode := node.AssigneeMode
 	for _, memberID := range editors {
 		assigned := slices.Contains(explicit, memberID)
 		if mode == nodeAssigneeModeLinked {

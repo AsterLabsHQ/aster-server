@@ -26,10 +26,10 @@ func crossSpaceNodeTargetTestWorkflow() ProjectWorkflow {
 		},
 		NodeFlow: &ProjectNodeFlow{StartNodeID: "prepare", InProgressStatusID: "active", CompletedStatusID: "done",
 			Nodes: []ProjectWorkflowNode{
-				{ID: "prepare", Name: "准备", Completion: "any", RoleIDs: []string{"qa"}},
-				{ID: "automatic-first", Name: "联动校验", Completion: automaticNodeCompletion},
-				{ID: "automatic-second", Name: "联动复核", Completion: automaticNodeCompletion},
-				{ID: "restricted", Name: "保密复核", Completion: "all", RoleIDs: []string{"qa"}, Restricted: true},
+				{ID: "prepare", Name: "准备", Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"qa"}},
+				{ID: "automatic-first", Name: "联动校验", Completion: automaticNodeCompletion, AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal},
+				{ID: "automatic-second", Name: "联动复核", Completion: automaticNodeCompletion, AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal},
+				{ID: "restricted", Name: "保密复核", Completion: "all", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"qa"}, Restricted: true},
 			},
 			Edges: []ProjectNodeEdge{
 				{From: "prepare", To: "automatic-first"}, {From: "automatic-first", To: "automatic-second"},
@@ -173,7 +173,7 @@ func TestAutomaticDeliverableNodeConfigurationAndCrossSpaceTargets(t *testing.T)
 	}
 	destination.NodeID = "automatic-second"
 	if !crossspacemodel.CrossSpaceFlowTargetAllowed(destination, []crossspacemodel.CrossSpaceFlowWorkflow{external}) {
-		t.Fatal("legacy external automatic node was removed from completion targets")
+		t.Fatal("external automatic node was removed from completion targets")
 	}
 	sources := []crossspacemodel.CrossSpaceFlowWorkflow{ProjectCrossSpaceFlowWorkflow(workflow, false)}
 	observed := crossspacemodel.CrossSpaceFlowSource{WorkflowID: workflow.ID, Kind: crossspacemodel.CrossSpaceFlowNodeCompleted, NodeID: node.ID}

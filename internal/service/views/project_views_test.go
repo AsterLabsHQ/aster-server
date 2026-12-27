@@ -4,10 +4,22 @@ import "testing"
 
 func TestValidateSavedViewBoardJSON(t *testing.T) {
 	hooks := testWriteHooks()
+	if err := hooks.validateSavedViewJSON([]byte(`{"mode":"board"}`), savedViewCreate); err != nil {
+		t.Errorf("board creation requires settings: %v", err)
+	}
+	if err := hooks.validateSavedViewJSON([]byte(`{"mode":"list"}`), savedViewUpdate); err != nil {
+		t.Errorf("list edit requires board settings: %v", err)
+	}
+	for _, raw := range []string{`{"mode":"board"}`, `{"mode":"board","board":null}`} {
+		if err := hooks.validateSavedViewJSON([]byte(raw), savedViewUpdate); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
 	for _, raw := range []string{
 		`{"mode":"board","board":{"swimlaneBy":{"property":"assignee"}}}`,
 		`{"mode":"board","typeId":"issue","board":{"swimlaneBy":{"fieldId":"priority"},"columnLimits":[{"statusId":"open","limit":2}]}}`,
 		`{"mode":"list","board":{}}`,
+		`{"mode":"board","board":{}}`,
 		`{"mode":"board","board":{"columnLimits":[]}}`,
 	} {
 		if err := hooks.validateSavedViewJSON([]byte(raw), savedViewUpdate); err != nil {

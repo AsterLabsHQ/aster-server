@@ -427,10 +427,6 @@ function Assert-MigrationLedger(
         if ($file.Name -cnotmatch $pattern -or $row.name -cne $file.Name -or $row.checksum -cne (Get-StringSha256 $sql)) {
             throw "Migration name or checksum mismatch for $($file.Name)"
         }
-        if ($FirstFile -ceq '0001_baseline.sql' -and $rows.Count -eq 1 -and
-            $null -eq $row.version -and $null -eq $row.state -and $null -eq $row.min_compatible_version) {
-            continue # Only the shared B2 ledger predates versioned migrations.
-        }
         if ($row.version -ne $version -or $row.state -cne 'applied' -or $null -eq $row.min_compatible_version -or
             $row.min_compatible_version -lt 0 -or $row.min_compatible_version -gt $version) {
             throw "Invalid migration version, state or compatibility floor for $($file.Name)"

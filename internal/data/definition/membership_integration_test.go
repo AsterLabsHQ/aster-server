@@ -88,14 +88,14 @@ func TestProjectMembershipAndRolesOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(editor), project.ID, "chen", "viewer")
 	requireStatus(t, err, http.StatusForbidden)
 
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "requirement", Title: "后台权限修订", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
 	requireStatus(t, repo.Definition.RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID), http.StatusConflict)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "viewer")
 	must(t, err)
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "只读不能新增"}, "")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "只读不能新增"}, "")
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, item.ID, workitemtx.UpdateRecordTxInput{
 		Revision: item.Revision, AssigneeIDs: []string{},

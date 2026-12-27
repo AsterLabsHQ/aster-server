@@ -30,7 +30,7 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 		Types: []configmodel.ProjectWorkItemType{{ID: "work", Key: "work", Name: "工作项"}}}
 	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, definitionActor(admin), configmodel.CreateProjectInput{Name: "度量摘要排程项目", SpaceID: space.ID}, definition)
 	must(t, err)
-	record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "work", Title: "工作项"}, "")
+	record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "work", Title: "工作项"}, "")
 	must(t, err)
 	for _, member := range []string{"zhou", "lin"} {
 		_, err := world.Definition.SetProjectMember(ctx, definitionActor(admin), project.ID, member, "viewer")
@@ -55,9 +55,14 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	chartRef := notificationmodel.MetricChartRef{Kind: "project_view", ProjectID: project.ID, ViewID: view.ID, ChartID: chart.ID}
 	input := automationmodel.AutomationRuleInput{Name: "项目定时度量摘要", InstallationID: installed.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "automation.recurring_scheduled", Schedule: &schedule},
-		Action:  automationmodel.AutomationAction{Kind: "send_metric_digest", Charts: []notificationmodel.MetricChartRef{chartRef}, MemberIDs: []string{"zhou", "lin"}},
+		Actions: []automationmodel.AutomationAction{{Kind: "send_metric_digest", Charts: []notificationmodel.MetricChartRef{chartRef}, MemberIDs: []string{"zhou", "lin"}}},
 	}
 	const ruleID = "project-metric-digest"
+	copyInput := func() automationmodel.AutomationRuleInput {
+		candidate := input
+		candidate.Actions = []automationmodel.AutomationAction{input.Actions[0].Clone()}
+		return candidate
+	}
 	for _, invalid := range []func(*automationmodel.AutomationRuleInput){
 		func(input *automationmodel.AutomationRuleInput) {
 			input.Trigger.EventType = "work_item.created"
@@ -66,35 +71,50 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 		func(input *automationmodel.AutomationRuleInput) { input.Trigger.TypeID = "shot" },
 		func(input *automationmodel.AutomationRuleInput) { input.Trigger.NodeID = "design" },
 		func(input *automationmodel.AutomationRuleInput) {
-			input.Conditions = []automationmodel.AutomationCondition{{FieldID: "name"}}
+			input.Conditions = []automationmodel.AutomationCondition{{FieldID: "name", Operator: "is_set"}}
 		},
-		func(input *automationmodel.AutomationRuleInput) { input.Action.Kind = "create_record" },
+		func(input *automationmodel.AutomationRuleInput) { input.Actions[0].Kind = "create_record" },
+		func(input *automationmodel.AutomationRuleInput) { input.ConditionMatch = "any" },
 		func(input *automationmodel.AutomationRuleInput) {
-			input.Action.Charts = make([]notificationmodel.MetricChartRef, 11)
+			input.Actions = append(input.Actions, input.Actions[0])
 		},
 		func(input *automationmodel.AutomationRuleInput) {
-			input.Action.Charts = []notificationmodel.MetricChartRef{chartRef, chartRef}
+			input.Actions[0].Charts = make([]notificationmodel.MetricChartRef, 11)
 		},
-		func(input *automationmodel.AutomationRuleInput) { input.Action.ChannelID = chartRef.ChartID },
+		func(input *automationmodel.AutomationRuleInput) {
+			input.Actions[0].Charts = []notificationmodel.MetricChartRef{chartRef, chartRef}
+		},
+		func(input *automationmodel.AutomationRuleInput) { input.Actions[0].ChannelID = chartRef.ChartID },
 	} {
-		candidate := input
+		candidate := copyInput()
 		invalid(&candidate)
 		_, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, candidate)
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 	}
-	candidate := input
-	candidate.Action.MemberIDs = []string{"not-a-project-member"}
+	candidate := copyInput()
+	candidate.Actions[0].MemberIDs = []string{"not-a-project-member"}
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, candidate)
 	requireDomainError(t, err, http.StatusBadRequest, "metric_digest_recipient_unavailable")
-	candidate = input
+	candidate = copyInput()
 	missingView := chartRef
 	missingView.ViewID = "nonexistent-view"
-	candidate.Action.Charts = []notificationmodel.MetricChartRef{missingView}
+	candidate.Actions[0].Charts = []notificationmodel.MetricChartRef{missingView}
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, candidate)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 
 	rule, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, input)
 	must(t, err)
+	for _, actions := range []string{
+		`[{"kind":"set_fields"}]`,
+		`[{"kind":"send_metric_digest"},{"kind":"set_fields"}]`,
+	} {
+		_, err := db.ExecContext(ctx, `UPDATE automation_rule_revisions SET actions=$5::jsonb
+			WHERE (tenant_id,project_id,rule_id,revision)=($1,$2,$3,$4)`, admin.TenantID, project.ID, ruleID, rule.Revision, actions)
+		var violation *pgconn.PgError
+		if !errors.As(err, &violation) || violation.ConstraintName != "automation_rule_revisions_schedule_check" {
+			t.Fatalf("expected scheduled rule to require exactly one digest action for %s, got %v", actions, err)
+		}
+	}
 	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationmodel.AutomationPreviewInput{ExpectedRevision: &rule.Revision})
 	must(t, err)
 	if preview.Status != "would_apply" || preview.ScheduledFor == nil || !preview.ScheduledFor.Equal(firstSlot) ||
@@ -171,7 +191,7 @@ func TestAutomationMetricDigestOccurrencesOnPostgres(t *testing.T) {
 	input.Name = "已修改摘要规则"
 	updatedRef := chartRef
 	updatedRef.ChartID = alternate.ID
-	input.Action.Charts = []notificationmodel.MetricChartRef{updatedRef}
+	input.Actions[0].Charts = []notificationmodel.MetricChartRef{updatedRef}
 	schedule.LocalTime = "13:00"
 	updated, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, input)
 	must(t, err)

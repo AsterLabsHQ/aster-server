@@ -48,7 +48,7 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *projectfix
 		config.Modules = []configmodel.Module{{ID: "bugs", TypeID: "bug", Name: moduleName, DefaultViewID: view.ID}}
 		config, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(config))
 		must(t, err)
-		_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "不应复制的实例",
+		_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "不应复制的实例",
 			AssigneeIDs: []string{spaceMember.MemberID}, RoleAssignments: map[string][]string{"qa": {spaceMember.MemberID}}}, "")
 		must(t, err)
 		return project, config, view
@@ -58,7 +58,9 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *projectfix
 	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, spaceAdminOnly.MemberID, "admin")
 	must(t, err)
 	firstSource, sourceConfig, firstView := newSource("首版来源", v1, "首版模块")
-	input := configmodel.CreateTemplateInput{ProjectID: firstSource.ID, Name: "未发布模板", Description: "第一版草稿", DraftOnly: true}
+	firstPreview, err := repo.Definition.PreviewProjectTemplateCapture(ctx, definitionActorForTest(owner), firstSource.ID)
+	must(t, err)
+	input := configmodel.CreateTemplateInput{ProjectID: firstSource.ID, CapturePreviewHash: firstPreview.PreviewHash, Name: "未发布模板", Description: "第一版草稿", DraftOnly: true}
 	_, err = repo.Definition.CreateTemplate(ctx, definitionActorForTest(spaceMember), input)
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
 	_, err = repo.Definition.CreateTemplate(ctx, definitionActorForTest(projectOnly), input)
@@ -169,10 +171,14 @@ func exerciseProjectTemplateLifecycle(t *testing.T, db *sql.DB, repo *projectfix
 	must(t, err)
 	secondSource, _, secondView := newSource("其次来源", v2, "第二版模块")
 	wrongSpaceProject := create(configmodel.CreateProjectInput{Name: "不同项目空间"})
-	secondDraftInput := configmodel.SaveProjectTemplateDraftInput{DraftRevision: draft.DraftRevision, Name: "模板第二版", Description: "同空间重新捕获", ProjectID: wrongSpaceProject.ID}
+	wrongSpacePreview, err := repo.Definition.PreviewProjectTemplateCapture(ctx, definitionActorForTest(owner), wrongSpaceProject.ID)
+	must(t, err)
+	secondDraftInput := configmodel.SaveProjectTemplateDraftInput{CapturePreviewHash: wrongSpacePreview.PreviewHash, DraftRevision: draft.DraftRevision, Name: "模板第二版", Description: "同空间重新捕获", ProjectID: wrongSpaceProject.ID}
 	_, err = repo.Definition.SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, secondDraftInput)
 	requireDomainError(t, err, http.StatusBadRequest, "template_source_scope_mismatch")
-	secondDraftInput.ProjectID = secondSource.ID
+	secondPreview, err := repo.Definition.PreviewProjectTemplateCapture(ctx, definitionActorForTest(owner), secondSource.ID)
+	must(t, err)
+	secondDraftInput.ProjectID, secondDraftInput.CapturePreviewHash = secondSource.ID, secondPreview.PreviewHash
 	nextDraft, err := repo.Definition.SaveTemplateDraft(ctx, definitionActorForTest(owner), template.ID, secondDraftInput)
 	must(t, err)
 	if nextDraft.DraftRevision != draft.DraftRevision+1 || nextDraft.ProjectID != secondSource.ID || nextDraft.Revision != 1 ||

@@ -52,7 +52,7 @@ func (s *Service) ReplaceLink(ctx context.Context, actor workitembiz.Actor, proj
 		previous.SourceID, previous.TargetID = previous.TargetID, previous.SourceID
 		replacement.SourceID, replacement.TargetID = replacement.TargetID, replacement.SourceID
 	}
-	receiptScope := newIdempotencyReceiptScope(actor, projectID, replaceLinkOperation, key)
+	receiptScope := workitemmodel.NewIdempotencyReceiptScope(actor, projectID, replaceLinkOperation, key)
 	var result workitembiz.Link
 	err := s.writeProject(ctx, actor, projectID, applicationScopeWorkItemsWrite, func(tx *sql.Tx, configRevision int64) error {
 		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
@@ -266,13 +266,13 @@ func linkReplacementDigest(relationID string, input workitembiz.ReplaceLinkInput
 
 // Recheck access to both endpoints before disclosing a saved result or a
 // conflicting request hash.
-func replayLinkReplacement(ctx context.Context, access recordAccess, scope idempotencyReceiptScope, digest [sha256.Size]byte) (workitembiz.Link, bool, error) {
+func replayLinkReplacement(ctx context.Context, access recordAccess, scope workitemmodel.IdempotencyReceiptScope, digest [sha256.Size]byte) (workitembiz.Link, bool, error) {
 	receipt, err := lookupIdempotencyReceipt(ctx, access.tx, scope)
 	if err != nil || receipt == nil {
 		return workitembiz.Link{}, false, err
 	}
 	var previous workitembiz.Link
-	if err := json.Unmarshal(receipt.response, &previous); err != nil {
+	if err := json.Unmarshal(receipt.Response, &previous); err != nil {
 		return workitembiz.Link{}, false, err
 	}
 	definition, err := validateLink(ctx, access, previous, false)
@@ -290,7 +290,7 @@ func replayLinkReplacement(ctx context.Context, access recordAccess, scope idemp
 			return workitembiz.Link{}, false, err
 		}
 	}
-	if err := receipt.requireHash(digest, idempotencyConflictMessage); err != nil {
+	if err := receipt.RequireHash(digest, idempotencyConflictMessage); err != nil {
 		return workitembiz.Link{}, false, err
 	}
 	return previous, true, nil

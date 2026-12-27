@@ -51,7 +51,7 @@ func TestProjectReviewElementLibraryPinsGeneratedElementsOnPostgres(t *testing.T
 
 	create := func(title string) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "requirement", Title: title,
 			Values:          map[string]json.RawMessage{"highload": json.RawMessage("false")},
 			RoleAssignments: map[string][]string{"pm": {admin.MemberID}},

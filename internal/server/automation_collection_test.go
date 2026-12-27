@@ -19,8 +19,8 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 	const daily = `{"frequency":"day","every":1,"startDate":"2026-11-26","localTime":"08:30","timeZone":"UTC"}`
 	const weekly = `{"frequency":"week","every":365,"startDate":"2026-11-26","endDate":"2026-11-26","localTime":"08:30","timeZone":"UTC","weekday":7}`
 	const monthly = `{"frequency":"month","every":2,"startDate":"2026-11-26","localTime":"08:30","timeZone":"UTC","monthDay":-1}`
-	const conditions = `,"conditions":[{"fieldId":"match","equals":false}]`
-	const action = `,"action":{"kind":"set_fields","values":{"notes":"Matched"}}`
+	const conditions = `,"conditions":[{"fieldId":"match","operator":"eq","value":false}]`
+	const actions = `,"actions":[{"kind":"set_fields","values":{"notes":"Matched"}}]`
 	makeTrigger := func(schedule string) string {
 		return `{"eventType":"automation.collection_scheduled","typeId":"task","collection":` + schedule + "}"
 	}
@@ -32,7 +32,7 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 		return "[" + strings.Repeat(categoryFilter+",", count-1) + categoryFilter + "]"
 	}
 	makePreset := func(body string) string {
-		return `{"id":"collect","name":"Collect", "trigger":` + body + action + "}"
+		return `{"id":"collect","name":"Collect", "trigger":` + body + actions + "}"
 	}
 	for _, route := range []struct {
 		path     string
@@ -42,7 +42,7 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 		{
 			path: "/open/v1/projects/project/automation-rules/rule",
 			body: func(body string) string {
-				return `{"name":"Collect","installationId":"executor","enabled":true,"trigger":` + body + action + "}"
+				return `{"name":"Collect","installationId":"executor","enabled":true,"trigger":` + body + actions + "}"
 			},
 			settings: func(data *deadlineAutomationTestStore) (automationmodel.AutomationTrigger, []automationmodel.AutomationCondition) {
 				return data.rule.Trigger, data.rule.Conditions
@@ -107,9 +107,9 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 				{"invalid clock", makeTrigger(strings.Replace(daily, "08:30", "8:30", 1)) + conditions, nil},
 				{"missing conditions", makeTrigger(daily), nil},
 				{"empty conditions", makeTrigger(daily) + `,"conditions":[]`, nil},
-				{"non-scalar conditions", makeTrigger(daily) + `,"conditions":[{"fieldId":"match","equals":[false]}]`, nil},
+				{"non-scalar conditions", makeTrigger(daily) + `,"conditions":[{"fieldId":"match","operator":"eq","value":[false]}]`, nil},
 				{"missing condition value", makeTrigger(daily) + `,"conditions":[{"fieldId":"match"}]`, nil},
-				{"aliased condition property", makeTrigger(daily) + `,"conditions":[{"fieldId":"match","equals":false,"Equals":true}]`, nil},
+				{"aliased condition property", makeTrigger(daily) + `,"conditions":[{"fieldId":"match","operator":"eq","value":false,"Value":true}]`, nil},
 			} {
 				t.Run(test.name, func(t *testing.T) {
 					data, response := send(test.body)
@@ -124,7 +124,7 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 					}
 					trigger, match := route.settings(data)
 					if trigger.EventType != automationCollectionScheduled || trigger.TypeID != "task" || trigger.Collection == nil ||
-						!reflect.DeepEqual(trigger.Collection, test.want) || len(match) != 1 || match[0].FieldID != "match" || string(match[0].Equals) != "false" {
+						!reflect.DeepEqual(trigger.Collection, test.want) || len(match) != 1 || match[0].FieldID != "match" || match[0].Operator != "eq" || string(match[0].Value) != "false" {
 						t.Fatalf("forwarded settings %+v, conditions %+v, wanted schedule %+v", trigger, match, test.want)
 					}
 				})
@@ -145,7 +145,8 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 					{"kind":"date_window","source":"node_planned_due_date","workflowId":"flow","nodeId":"review","fromDays":-30,"toDays":0},
 					{"kind":"date_window","source":"node_completed_date","workflowId":"flow","nodeId":"review","fromDays":0,"toDays":0}
 				]`, conditions, true},
-				{"legacy status without workflow", `[{"kind":"status","operator":"not_in","statusIds":["done"]}]`, "", true},
+				{"status of the default workflow", `[{"kind":"status","operator":"not_in","statusIds":["done"]}]`, "", true},
+				{"empty status workflow", `[{"kind":"status","operator":"not_in","statusIds":["done"],"workflowId":""}]`, "", false},
 				{"explicit empty filter array with equalities", "[]", conditions, true},
 				{"both match forms empty", "[]", `,"conditions":[]`, false},
 				{"combined limit", manyFilters(19), conditions, true},
@@ -155,8 +156,8 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 				{"duplicate category", `[{"kind":"status_category","operator":"in","categories":["done","done"]}]`, "", false},
 				{"unknown category", `[{"kind":"status_category","operator":"in","categories":["closed"]}]`, "", false},
 				{"empty category workflow", `[{"kind":"status_category","operator":"in","categories":["done"],"workflowId":""}]`, "", false},
-				{"empty optional status workflow", `[{"kind":"status","operator":"in","statusIds":["done"],"workflowId":""}]`, "", false},
-				{"unknown operator", `[{"kind":"status","operator":"eq","statusIds":["done"]}]`, "", false},
+				{"null status workflow", `[{"kind":"status","operator":"in","statusIds":["done"],"workflowId":null}]`, "", false},
+				{"unknown operator", `[{"kind":"status","operator":"eq","workflowId":"flow","statusIds":["done"]}]`, "", false},
 				{"forbidden node operator", `[{"kind":"active_node","operator":"","workflowId":"flow","nodeIds":["review"]}]`, "", false},
 				{"aliased node IDs", `[{"kind":"workflow_node","workflowId":"flow","NodeIds":["review"]}]`, "", false},
 				{"duplicate node IDs", `[{"kind":"workflow_node","workflowId":"flow","nodeIds":["review","review"]}]`, "", false},
@@ -192,7 +193,7 @@ func TestAutomationCollectionAuthoringJSON(t *testing.T) {
 						t.Fatalf("forwarded filters %s, wanted %s", encoded, test.filters)
 					}
 					if (test.equalities == "" && len(match) != 0) ||
-						(test.equalities == conditions && (len(match) != 1 || match[0].FieldID != "match" || string(match[0].Equals) != "false")) {
+						(test.equalities == conditions && (len(match) != 1 || match[0].FieldID != "match" || match[0].Operator != "eq" || string(match[0].Value) != "false")) {
 						t.Fatalf("unexpected equality conditions %+v", match)
 					}
 				})

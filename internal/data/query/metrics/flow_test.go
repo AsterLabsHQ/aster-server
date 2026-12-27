@@ -106,8 +106,8 @@ func seedFlowWorld(t *testing.T, db *sql.DB, prefix string) *flowTestWorld {
 		exec(`INSERT INTO entity_types (tenant_id, project_id, id, key, name, read_group_ids) VALUES ($1, $2, 'secret', 'secret', 'Secret', $3::text[])`,
 			w.tenantID, projectID, []string{w.groupID})
 		exec(`INSERT INTO project_record_flows (tenant_id, project_id, config_revision, type_id, flow_key, snapshot) VALUES
-			($1, $2, 1, 'task', 'default', '{}'),
-			($1, $2, 1, 'secret', 'default', '{}')`, w.tenantID, projectID)
+			($1, $2, 1, 'task', '', '{}'),
+			($1, $2, 1, 'secret', '', '{}')`, w.tenantID, projectID)
 	}
 	seedProject(w.projectA, w.spaceShanghai, true)
 	seedProject(w.projectB, w.spaceShanghai, true)
@@ -151,7 +151,7 @@ func (w *flowTestWorld) seedRecordWithSpans(t *testing.T, projectID, typeID stri
 	}
 	if _, err := w.db.ExecContext(ctx, `INSERT INTO records
 		(tenant_id, project_id, id, type_id, title, status, revision, config_revision, flow_key, created_at, updated_at, archived_at, deleted_at, deleted_by_member_id, record_recycle_stamp)
-		VALUES ($1, $2, $3, $4, 'Item', $5, $6, 1, 'default', $7, $7, $8, $9, $10, $11::uuid)`,
+		VALUES ($1, $2, $3, $4, 'Item', $5, $6, 1, '', $7, $7, $8, $9, $10, $11::uuid)`,
 		w.tenantID, projectID, id, typeID, currentStatus, maxRev, createdAt, archivedAt, deletedAt, deletedBy, recycleStamp); err != nil {
 		t.Fatal(err)
 	}

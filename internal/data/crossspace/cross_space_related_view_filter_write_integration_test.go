@@ -85,12 +85,12 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(admin), right.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), left.ID, crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{
-		Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slotID, RelationID: relation.ID}},
+		Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: slotID, RelationID: relation.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}}},
 	})
 	must(t, err)
-	anchor, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), left.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "需求待发版"}, "")
+	anchor, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), left.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "需求待发版"}, "")
 	must(t, err)
-	peer, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), right.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "待选择发布"}, "")
+	peer, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), right.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "待选择发布"}, "")
 	must(t, err)
 	counts := func() [3]int {
 		t.Helper()
@@ -143,7 +143,7 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 			t.Fatalf("missing valid target option: %+v", options)
 		}
 		option := options.Items[0]
-		return world.WorkItems.CreateRecord(ctx, workItemActor(editor), right.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, Values: values,
+		return world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), right.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, Values: values,
 			ExpectedConfigRevision:                  &option.ConfigRevision,
 			ExpectedCrossSpaceFieldBindingsRevision: &option.CrossSpaceFieldBindingsRevision,
 			CrossSpaceRelatedView:                   &crossspacemodel.CreateRecordCrossSpaceRelatedView{AnchorProjectID: left.ID, AnchorRecordID: anchor.ID, CrossSpaceRelatedViewGuard: *options.Guard},
@@ -168,7 +168,7 @@ func TestCrossSpaceRelatedViewFilterWritesOnPostgres(t *testing.T) {
 
 	seed := func(title, ready, proof string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), right.ID, workitemmodel.CreateWorkItemInput{
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), right.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "bug", Title: title, Values: map[string]json.RawMessage{
 				"ready-id": json.RawMessage(ready), proofFieldID: json.RawMessage(proof),
 			},

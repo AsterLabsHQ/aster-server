@@ -32,8 +32,8 @@ func checkTemplateEvents(t *testing.T, f upgradeFixture, role string) {
 	if standalone {
 		checkTemplateOrigins(t, login)
 	} else {
-		f.activate(relayRole)
-		publisher = f.logins[relayRole]
+		f.activate("aster_relay_runtime")
+		publisher = f.logins["aster_relay_runtime"]
 	}
 	must := func(err error) {
 		t.Helper()

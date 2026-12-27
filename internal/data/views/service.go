@@ -280,12 +280,8 @@ func recycleBinPagination(input RecordPageQuery, actor Actor, kind, containerID 
 		return limit, recycleBinPosition{Scope: scope}, nil
 	}
 	invalidCursor := invalid("invalid_cursor", "回收站分页标识无效")
-	if len(input.Cursor) > 512 {
-		return 0, recycleBinPosition{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(input.Cursor)
 	var position recycleBinPosition
-	if err != nil || json.Unmarshal(raw, &position) != nil || position.Scope != scope || position.DeletedAt == nil ||
+	if !validate.DecodeCursor(input.Cursor, 512, &position) || position.Scope != scope || position.DeletedAt == nil ||
 		position.DeletedAt.IsZero() || !configIdentifier.MatchString(position.ID) {
 		return 0, recycleBinPosition{}, invalidCursor
 	}

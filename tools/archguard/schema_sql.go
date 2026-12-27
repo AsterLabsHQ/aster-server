@@ -55,23 +55,10 @@ func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expre
 			target_oid oid,
 			applied_at timestamptz NOT NULL DEFAULT now()
 		)`
-		const upgrade = `ALTER TABLE schema_migrations
-    DROP CONSTRAINT schema_migrations_pkey;
-ALTER TABLE schema_migrations
-    ADD COLUMN version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
-    ADD PRIMARY KEY (version),
-    ADD UNIQUE (name),
-    ADD CHECK (name ~ '^[0-9]{4}_[a-z0-9_]+\.sql$'),
-    ADD COLUMN min_compatible_version bigint NOT NULL DEFAULT 0 CHECK (min_compatible_version >= 0 AND min_compatible_version <= version),
-    ADD COLUMN state text NOT NULL DEFAULT 'applied' CHECK (state IN ('applying', 'applied')),
-    ADD COLUMN target_oid oid;
-ALTER TABLE schema_migrations ALTER COLUMN version DROP DEFAULT`
-
 		if selector.Sel.Name != "ExecContext" || len(call.Args) != 2 {
 			return false
 		}
-		if matchesSchemaSQL(pkg.TypesInfo, statement, strings.Join(strings.Fields(ledger), " ")) ||
-			matchesSchemaSQL(pkg.TypesInfo, statement, strings.Join(strings.Fields(upgrade), " ")) {
+		if matchesSchemaSQL(pkg.TypesInfo, statement, strings.Join(strings.Fields(ledger), " ")) {
 			return true
 		}
 		// Only the private, embedded step and the narrow concurrent-index

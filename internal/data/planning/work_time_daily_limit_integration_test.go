@@ -31,7 +31,7 @@ func TestWorkTimeDailyLimitOnPostgres(t *testing.T) {
 		must(t, err)
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, author.MemberID, "editor")
 		must(t, err)
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "entry", Title: name}, "")
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "entry", Title: name}, "")
 		must(t, err)
 		return destination{projectID: project.ID, recordID: record.ID}
 	}

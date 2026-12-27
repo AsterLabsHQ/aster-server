@@ -123,7 +123,7 @@ func checkTemplateStatus(t *testing.T, status runtimeStatus, history []migration
 }
 
 func TestInfrastructureTemplateOnPostgres(t *testing.T) {
-	shared := openUpgradeFixtureWithRoles(t, []string{"aster_runtime", relayRole, sampleRole})
+	shared := openUpgradeFixtureWithRoles(t, []string{"aster_runtime", "aster_relay_runtime", sampleRole})
 	if err := Migrate(t.Context(), shared.db); err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +368,7 @@ func TestTemplateProvisionOnPostgres(t *testing.T) {
 	f, history := openTemplateDatabase(t, shared)
 	reject := func() {
 		t.Helper()
-		if err := f.provision(provisionPath, sampleRole, nil); err == nil || !strings.Contains(err.Error(), "effective migration owner") {
+		if err := f.provision(sampleRole, nil); err == nil || !strings.Contains(err.Error(), "effective migration owner") {
 			t.Fatalf("expected migration owner guard, got %v", err)
 		}
 		f.assert("SELECT NOT EXISTS (SELECT FROM runtime_active_grants)")

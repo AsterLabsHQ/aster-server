@@ -824,7 +824,7 @@ func ValidateTaskOwnerNodeTx(
 		return err
 	}
 	var explicit []string
-	if effectiveNodeAssigneeMode(node) != panoramaquery.NodeAssigneeModeRoleLinked {
+	if node.AssigneeMode != panoramaquery.NodeAssigneeModeRoleLinked {
 		sets, err := loadRecordNodeAssigneeSets(ctx, tx, subject.TenantID(), projectID, recordID)
 		if err != nil {
 			return err
@@ -1179,7 +1179,7 @@ func projectMetricNodes(
 		}
 		if !managesRestricted {
 			if slices.ContainsFunc(flow.NodeFlow.Nodes, func(n workflowNode) bool {
-				return n.Restricted && n.Completion != panoramaquery.AutomaticNodeCompletion && effectiveNodeAssigneeMode(n) != panoramaquery.NodeAssigneeModeRoleLinked
+				return n.Restricted && n.Completion != panoramaquery.AutomaticNodeCompletion && n.AssigneeMode != panoramaquery.NodeAssigneeModeRoleLinked
 			}) {
 				sets, err = loadRecordNodeAssigneeSets(ctx, tx, tenantID, projectID, parent.recordID)
 				if err != nil {
@@ -1191,7 +1191,7 @@ func projectMetricNodes(
 				roleMembers = append(roleMembers, m...)
 			}
 			if len(roleMembers) > 0 && slices.ContainsFunc(flow.NodeFlow.Nodes, func(n workflowNode) bool {
-				return n.Restricted && n.Completion != panoramaquery.AutomaticNodeCompletion && effectiveNodeAssigneeMode(n) == panoramaquery.NodeAssigneeModeRoleLinked
+				return n.Restricted && n.Completion != panoramaquery.AutomaticNodeCompletion && n.AssigneeMode == panoramaquery.NodeAssigneeModeRoleLinked
 			}) {
 				linkedEditors, err = recordNodeProjectEditors(ctx, tx, tenantID, projectID, roleMembers)
 				if err != nil {
@@ -1199,7 +1199,7 @@ func projectMetricNodes(
 				}
 			}
 			if sets != nil || slices.ContainsFunc(flow.NodeFlow.Nodes, func(n workflowNode) bool {
-				return n.Restricted && n.Completion != panoramaquery.AutomaticNodeCompletion && effectiveNodeAssigneeMode(n) != panoramaquery.NodeAssigneeModeRoleLinked
+				return n.Restricted && n.Completion != panoramaquery.AutomaticNodeCompletion && n.AssigneeMode != panoramaquery.NodeAssigneeModeRoleLinked
 			}) {
 				selected := slices.Clone(roleMembers)
 				for _, m := range sets {
@@ -1224,7 +1224,7 @@ func projectMetricNodes(
 					continue
 				}
 				editors := manualEditors
-				if effectiveNodeAssigneeMode(node) == panoramaquery.NodeAssigneeModeRoleLinked {
+				if node.AssigneeMode == panoramaquery.NodeAssigneeModeRoleLinked {
 					editors = linkedEditors
 				}
 				assigned := recordNodeAssigneesFromEditors(record.roleAssignments, node, sets[node.ID], editors)[access.memberID()]

@@ -93,7 +93,7 @@ func (item HandoverItem) Decide(in MemberHandoverInput) HandoverDecision {
 			continue
 		}
 		chosen := node.Chosen && slices.Contains(in.Kinds, HandoverNodeOwners)
-		linked := d.Roles && node.SourceRole && (node.Mode == NodeAssigneeModeRoleLinked || node.Mode == "") && !node.Automatic
+		linked := d.Roles && node.SourceRole && node.Mode == NodeAssigneeModeRoleLinked && !node.Automatic
 		d.NodeOwner = d.NodeOwner || chosen
 		if (chosen || linked) && node.State == NodeActive && !node.OtherOwner {
 			d.SoleActive = true
@@ -101,7 +101,7 @@ func (item HandoverItem) Decide(in MemberHandoverInput) HandoverDecision {
 		switch {
 		case linked && !item.CanOwnNode:
 			d.Rejection = errs.Invalid("handover_role_forbidden", "接收成员无法承担关联节点的必需角色")
-		case chosen && (node.Automatic || node.Mode == NodeAssigneeModeRoleLinked || node.Mode == ""):
+		case chosen && (node.Automatic || node.Mode == NodeAssigneeModeRoleLinked):
 			d.Rejection = errs.Forbidden("node_assignees_edit_forbidden", "当前节点不可单独设置负责人")
 		case chosen && (!item.CanOwnNode || node.IneligiblePeer):
 			d.Rejection = errs.Invalid("invalid_node_assignee", "节点负责人须为分配范围内具有项目写权限的有效成员")

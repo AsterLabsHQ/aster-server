@@ -36,8 +36,7 @@ func validateFieldFormulaRollups(raw json.RawMessage) error {
 }
 
 func validateFormulaRollupLeaves(raw json.RawMessage, depth int) error {
-	// Formula depth is checked again by the definition validator. Limit the
-	// structural scan even on older configuration endpoints before that check.
+	// Bound this scan before the definition validator enforces the formula depth limit.
 	if len(raw) == 0 || depth > 32 {
 		return nil
 	}

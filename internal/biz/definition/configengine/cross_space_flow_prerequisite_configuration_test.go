@@ -1,8 +1,6 @@
 package configengine
 
 import (
-	"bytes"
-	"encoding/json"
 	"slices"
 	"testing"
 
@@ -101,8 +99,4 @@ func TestCrossSpaceFlowPrerequisiteModeUsesExistingConsentAndIndependentCollisio
 	unsupported.Mode = "automatic"
 	_, err = crossspacemodel.NormalizeCrossSpaceFlowRules([]crossspacemodel.CrossSpaceFlowRule{unsupported}, nil)
 	requireFlowTargetErrorCode(t, err, "invalid_cross_space_flow_rules")
-	legacy, err := json.Marshal(auto)
-	if err != nil || bytes.Contains(legacy, []byte("\"mode\"")) {
-		t.Fatalf("legacy automatic rule unexpectedly acquired a new serialized mode: %s %v", legacy, err)
-	}
 }

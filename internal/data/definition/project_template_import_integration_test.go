@@ -56,7 +56,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	}}
 	automations := []configmodel.AutomationTemplate{{ID: "fill-evidence", Name: "记录待验证",
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
-		Action:  automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}},
+		Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}}},
 	}}
 	source := createDraft(sourceSpace.ID, "研发模板")
 	sourceDraft, err := repo.Definition.SaveTemplateDraft(ctx, definitionActorForTest(owner), source.ID, configmodel.SaveProjectTemplateDraftInput{
@@ -195,7 +195,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 		len(workflowRules[0].Conditions) != 1 || workflowRules[0].Conditions[0].FieldID != priority.ID ||
 		string(workflowRules[0].Conditions[0].Equals) != `"urgent"` ||
 		importedCondition == nil || *importedCondition != (configmodel.TaskTemplateCreateCondition{FieldID: priority.ID, OptionID: "urgent", Priority: 10}) ||
-		string(result.Configuration.AutomationTemplates[0].Action.Values[importedField.ID]) != `"待验证"` {
+		len(result.Configuration.AutomationTemplates[0].Actions) != 1 || string(result.Configuration.AutomationTemplates[0].Actions[0].Values[importedField.ID]) != `"待验证"` {
 		t.Fatalf("wrong rewritten field links: %+v", result.Definition)
 	}
 	input.ExpectedDraftRevision = result.DraftRevision
@@ -293,7 +293,7 @@ func TestProjectTemplateImportOnPostgres(t *testing.T) {
 	if len(config.TaskTemplates) != 1 || config.TaskTemplates[0].CreateCondition == nil || *config.TaskTemplates[0].CreateCondition != *importedCondition {
 		t.Fatalf("project did not persist the imported condition: %+v", config.TaskTemplates)
 	}
-	created, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+	created, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "导入条件选流程", TaskTemplate: &workitemmodel.CreateRecordTaskTemplateInput{Skip: true},
 	}, "imported-workflow-selection")
 	must(t, err)

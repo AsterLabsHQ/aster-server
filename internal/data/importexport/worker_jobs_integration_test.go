@@ -12,6 +12,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"github.com/AsterLabsHQ/aster-server/internal/data/importexport"
 	"github.com/AsterLabsHQ/aster-server/internal/data/jobs"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -365,8 +366,8 @@ func TestIncompleteRecordImportLimitsAreScopedAndReleasedOnPostgres(t *testing.T
 	scopes := []string{"work_items:write", "work_items:read"}
 	credential := installLinkTestApplication(t, world, owner, first, "Import capacity", "editor", scopes)
 	for _, projectID := range []string{second.ID, third.ID} {
-		_, err := world.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(owner), owner.RequestID,
-			credential.Installation.ID, projectID, "editor")
+		_, err := world.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(owner), owner.RequestID,
+			credential.Installation.ID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 		must(t, err)
 	}
 	installation := issueEventTestPrincipal(t, world, credential, scopes)

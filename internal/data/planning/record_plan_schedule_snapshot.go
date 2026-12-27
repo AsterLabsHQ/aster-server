@@ -20,8 +20,6 @@ import (
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
-const recordPlanScheduleAlgorithmVersion = 9
-
 type recordPlanScheduleSnapshot struct {
 	root                      workitemmodel.Record
 	settings                  planningbiz.RecordPlanSettings
@@ -656,7 +654,7 @@ func (snapshot recordPlanScheduleSnapshot) previewHash(access planAccess, config
 		// This counter also moves when the plan of a hidden node changes.
 		snapshot.settings.Revision = 0
 	}
-	return snapshot.fingerprint(access, configRevision, input, recordPlanScheduleAlgorithmVersion, false)
+	return snapshot.fingerprint(access, configRevision, input, false)
 }
 
 type scheduleHolidayFingerprint struct {
@@ -691,7 +689,7 @@ func scheduleHolidayContent(lookup *planningbiz.RegionalHolidayLookup) *schedule
 	return content
 }
 
-func (snapshot recordPlanScheduleSnapshot) fingerprint(access planAccess, configRevision int64, input planningbiz.RecordPlanScheduleInput, algorithmVersion int, bindStorageRevisions bool) (string, error) {
+func (snapshot recordPlanScheduleSnapshot) fingerprint(access planAccess, configRevision int64, input planningbiz.RecordPlanScheduleInput, bindStorageRevisions bool) (string, error) {
 	type scheduleRowFingerprint struct {
 		ID                      string
 		Title                   string
@@ -735,7 +733,6 @@ func (snapshot recordPlanScheduleSnapshot) fingerprint(access planAccess, config
 		installationID = actor.InstallationID()
 	}
 	data, err := json.Marshal(struct {
-		AlgorithmVersion          int
 		Tenant, Project, Root     string
 		Member, App, Installation string
 		ConfigRevision            int64
@@ -752,8 +749,8 @@ func (snapshot recordPlanScheduleSnapshot) fingerprint(access planAccess, config
 		OtherMilestones           []*recordPlanNodeContainment `json:",omitempty"`
 		VisibleOnly               bool                         `json:",omitempty"`
 	}{
-		AlgorithmVersion: algorithmVersion, VisibleOnly: snapshot.visibleOnly,
-		Tenant: access.tenantID(), Project: access.projectID, Root: snapshot.root.ID,
+		VisibleOnly: snapshot.visibleOnly,
+		Tenant:      access.tenantID(), Project: access.projectID, Root: snapshot.root.ID,
 		Member: memberID, App: appID, Installation: installationID,
 		ConfigRevision: configRevision, RecordRevision: snapshot.root.Revision, PlanRevision: snapshot.settings.Revision,
 		Calendar: snapshot.calendar, Holidays: scheduleHolidayContent(snapshot.calendar.Holidays),

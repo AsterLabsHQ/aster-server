@@ -58,13 +58,13 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	createdID, err := uuid.Parse(created.ID)
 	must(t, err)
 	if createdID.Version() != 7 || created.TenantID != admin.TenantID || created.Name != "租户目录成员" || !created.Active ||
-		created.TenantAdmin || created.CreatedAt == nil || created.UpdatedAt == nil || !created.UpdatedAt.Equal(*created.CreatedAt) || created.DisabledAt != nil {
+		created.TenantAdmin || created.CreatedAt.IsZero() || created.UpdatedAt.IsZero() || !created.UpdatedAt.Equal(created.CreatedAt) || created.DisabledAt != nil {
 		t.Fatalf("provisioning did not create a new active member with no administrator grant: %+v", created)
 	}
 	detail, err := repo.Identity.TenantMember(ctx, testSubject(admin), created.ID)
 	must(t, err)
-	if detail.TenantID != admin.TenantID || detail.CreatedAt == nil || !detail.CreatedAt.Equal(*created.CreatedAt) ||
-		detail.UpdatedAt == nil || !detail.UpdatedAt.Equal(*created.UpdatedAt) || detail.DisabledAt != nil {
+	if detail.TenantID != admin.TenantID || detail.CreatedAt.IsZero() || !detail.CreatedAt.Equal(created.CreatedAt) ||
+		detail.UpdatedAt.IsZero() || !detail.UpdatedAt.Equal(created.UpdatedAt) || detail.DisabledAt != nil {
 		t.Fatalf("member detail did not retain the provisioning timestamp: %+v", detail)
 	}
 	member := testworld.Actor{TenantID: admin.TenantID, MemberID: created.ID, RequestID: "directory-member"}
@@ -99,7 +99,7 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	}
 	afterLogin, err := repo.Identity.TenantMember(ctx, testSubject(admin), created.ID)
 	must(t, err)
-	if afterLogin.UpdatedAt == nil || !afterLogin.UpdatedAt.Equal(*created.UpdatedAt) {
+	if afterLogin.UpdatedAt.IsZero() || !afterLogin.UpdatedAt.Equal(created.UpdatedAt) {
 		t.Fatalf("sign-in changed the tenant membership timestamp: %+v", afterLogin)
 	}
 
@@ -107,7 +107,7 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	must(t, err)
 	_, err = publishProjectDefinition(ctx, repo, admin, project.ID, projectfixture.NodeFlowDefinition())
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "人类成员创建的工作项", RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
 	}, "app-test-human-record")
 	must(t, err)
@@ -157,14 +157,14 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	stopped, err := repo.Identity.SetTenantMemberActive(ctx, testSubject(admin), admin.RequestID, member.MemberID, false)
 	must(t, err)
 	if stopped.Active || stopped.ID != created.ID || stopped.TenantID != created.TenantID || stopped.Name != created.Name || !stopped.TenantAdmin ||
-		stopped.CreatedAt == nil || !stopped.CreatedAt.Equal(*created.CreatedAt) || stopped.DisabledAt == nil || stopped.DisabledAt.Before(*created.CreatedAt) ||
-		stopped.UpdatedAt == nil || !stopped.UpdatedAt.After(*created.UpdatedAt) || stopped.UpdatedAt.Before(*stopped.DisabledAt) {
+		stopped.CreatedAt.IsZero() || !stopped.CreatedAt.Equal(created.CreatedAt) || stopped.DisabledAt == nil || stopped.DisabledAt.Before(created.CreatedAt) ||
+		stopped.UpdatedAt.IsZero() || !stopped.UpdatedAt.After(created.UpdatedAt) || stopped.UpdatedAt.Before(*stopped.DisabledAt) {
 		t.Fatalf("deactivation changed historical member identity or left it active: %+v", stopped)
 	}
 	unchanged, err := repo.Identity.SetTenantMemberActive(ctx, testSubject(admin), admin.RequestID, member.MemberID, false)
 	must(t, err)
 	if unchanged.DisabledAt == nil || !unchanged.DisabledAt.Equal(*stopped.DisabledAt) ||
-		unchanged.UpdatedAt == nil || !unchanged.UpdatedAt.Equal(*stopped.UpdatedAt) {
+		unchanged.UpdatedAt.IsZero() || !unchanged.UpdatedAt.Equal(stopped.UpdatedAt) {
 		t.Fatalf("repeating deactivation changed its timestamp: %+v", unchanged)
 	}
 	_, err = repo.Identity.Me(ctx, testSubject(member))
@@ -191,11 +191,11 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	requireDomainError(t, err, http.StatusConflict, "last_project_admin")
 	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, admin.MemberID, "member")
 	requireDomainError(t, err, http.StatusConflict, "last_space_admin")
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "禁用成员不能接收新指派", AssigneeIDs: []string{member.MemberID},
 	}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_assignee")
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "禁用成员不能接收流程角色", RoleAssignments: map[string][]string{"lead": {member.MemberID}},
 	}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_role_member")
@@ -212,8 +212,8 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	must(t, err)
 	if !slices.ContainsFunc(listed, func(candidate identityfixture.TenantMember) bool {
 		return candidate.ID == member.MemberID && candidate.TenantID == admin.TenantID && !candidate.Active &&
-			candidate.CreatedAt != nil && candidate.CreatedAt.Equal(*created.CreatedAt) &&
-			candidate.UpdatedAt != nil && candidate.UpdatedAt.Equal(*stopped.UpdatedAt) &&
+			!candidate.CreatedAt.IsZero() && candidate.CreatedAt.Equal(created.CreatedAt) &&
+			!candidate.UpdatedAt.IsZero() && candidate.UpdatedAt.Equal(stopped.UpdatedAt) &&
 			candidate.DisabledAt != nil && candidate.DisabledAt.Equal(*stopped.DisabledAt)
 	}) {
 		t.Fatalf("directory lost its disabled member entry: %+v", listed)
@@ -241,8 +241,8 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	activated, err := repo.Identity.SetTenantMemberActive(ctx, testSubject(admin), admin.RequestID, member.MemberID, true)
 	must(t, err)
 	if !activated.Active || activated.ID != member.MemberID || activated.TenantID != admin.TenantID ||
-		activated.DisabledAt != nil || activated.CreatedAt == nil || !activated.CreatedAt.Equal(*created.CreatedAt) ||
-		activated.UpdatedAt == nil || !activated.UpdatedAt.After(*stopped.UpdatedAt) {
+		activated.DisabledAt != nil || activated.CreatedAt.IsZero() || !activated.CreatedAt.Equal(created.CreatedAt) ||
+		activated.UpdatedAt.IsZero() || !activated.UpdatedAt.After(stopped.UpdatedAt) {
 		t.Fatalf("explicit activation did not restore the membership: %+v", activated)
 	}
 	_, err = repo.Identity.ResolveMemberSession(ctx, admin.TenantID, localSession.Token)

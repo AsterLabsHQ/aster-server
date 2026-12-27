@@ -9,7 +9,7 @@ import (
 )
 
 func TestRecordNodeHandlingMatchesConfirmation(t *testing.T) {
-	node := configmodel.ProjectWorkflowNode{Completion: "all"}
+	node := configmodel.ProjectWorkflowNode{Completion: "all", AssigneeMode: NodeAssigneeModeRoleLinked}
 	attempt := configmodel.RecordNodeAttempt{State: NodeActive, Attempt: 1}
 	eligible := map[string]bool{"first": true, "second": true}
 	input := RecordNodeActionInput{Action: "confirm", Attempt: 1}
@@ -60,7 +60,7 @@ func TestRecordNodeHandlingMatchesConfirmation(t *testing.T) {
 }
 
 func TestRecordNodeHandlingVacantRole(t *testing.T) {
-	node := configmodel.ProjectWorkflowNode{Completion: "all", RoleIDs: []string{"qa", "lead"}}
+	node := configmodel.ProjectWorkflowNode{Completion: "all", AssigneeMode: NodeAssigneeModeRoleLinked, RoleIDs: []string{"qa", "lead"}}
 	attempt := configmodel.RecordNodeAttempt{State: NodeActive, Votes: []configmodel.RecordNodeVote{{MemberID: "first"}}}
 	roles := map[string][]string{"qa": {"first"}, "lead": {"departed"}}
 	eligible := RecordNodeAssigneesFromEditors(roles, node, nil, []string{"first"})
@@ -72,7 +72,7 @@ func TestRecordNodeHandlingVacantRole(t *testing.T) {
 func TestRecordNodeHandlingState(t *testing.T) {
 	active := configmodel.RecordNodeAttempt{State: NodeActive, Attempt: 2}
 	eligible := map[string]bool{"owner": true, "peer": true}
-	node := configmodel.ProjectWorkflowNode{Completion: "all"}
+	node := configmodel.ProjectWorkflowNode{Completion: "all", AssigneeMode: NodeAssigneeModeRoleLinked}
 	for _, test := range []struct{ state, diagnostic, want string }{
 		{"pending", "", MyWorkPendingExecution},
 		{"pending", "review_issues_open", MyWorkPendingExecution},
@@ -98,7 +98,7 @@ func TestRecordNodeHandlingState(t *testing.T) {
 	if got := RecordNodeHandlingState(active, node, "removed", eligible, nil, true, "pending", ""); got != "" {
 		t.Fatalf("former owner saw %q", got)
 	}
-	automatic := configmodel.ProjectWorkflowNode{Completion: AutomaticNodeCompletion}
+	automatic := configmodel.ProjectWorkflowNode{Completion: AutomaticNodeCompletion, AssigneeMode: NodeAssigneeModeRoleLinked}
 	if got := RecordNodeHandlingState(active, automatic, "owner", eligible, nil, false, "", ""); got != "" {
 		t.Fatalf("automatic node handling = %q", got)
 	}

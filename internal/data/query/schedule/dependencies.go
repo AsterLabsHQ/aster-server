@@ -340,7 +340,7 @@ func checkPlanNodeEndpointVisible(ctx context.Context, access readAccess, rootID
 	if err != nil {
 		return false, err
 	}
-	mode := effectiveNodeAssigneeMode(node)
+	mode := node.AssigneeMode
 	var explicit []string
 	var selected []string
 	if mode == nodeAssigneeModeLinked {

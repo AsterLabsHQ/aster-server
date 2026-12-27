@@ -56,7 +56,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	sibling := createProject("有同一个应用授权的兄弟项目")
 	scopes := []string{openplatformbiz.ApplicationScopeEventsRead, openplatformfixture.ApplicationScopeEventsManage}
 	credential := installViewFixtureApp(t, world, admin, project, "生命周期事件应用", "viewer", scopes)
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, sibling.ID, "viewer")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, sibling.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer", AutomationAssign: false})
 	must(t, err)
 	app := issueViewFixtureApp(t, world, credential, nil)
 	input := openplatformfixture.CreateEventSubscriptionInput{
@@ -175,17 +175,6 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 		must(t, err)
 		assertSnapshot(record, recoveredEvent, false)
 	}
-	legacy := create(project.ID, publicType, false)
-	must(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), project.ID, legacy.ID, lifecycleFixtureRevision(t, world, admin, project.ID, legacy.ID)))
-	_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, legacy.ID, recycleFixtureRevision(t, world, admin, project.ID, legacy.ID))
-	must(t, err)
-	changed, err := db.ExecContext(ctx, `UPDATE event_outbox SET customer_visible=true,customer_payload=NULL
-		WHERE (tenant_id,project_id)=($1,$2) AND payload #>> '{resource,id}'=$3 AND event_type=ANY($4::text[])`,
-		admin.TenantID, project.ID, legacy.ID, []string{deletedEvent, recoveredEvent})
-	must(t, err)
-	if count, err := changed.RowsAffected(); err != nil || count != 2 {
-		t.Fatalf("fixture expected two legacy lifecycle envelopes without a customer snapshot: %d, %v", count, err)
-	}
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, public.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	bin, err := world.WorkItems.RecordRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.RecordPageQuery{})
@@ -204,7 +193,7 @@ func TestWorkItemRecycleCustomerEventsOnPostgres(t *testing.T) {
 	unexpected, err := world.OpenPlatform.LeaseWebhookDelivery(ctx)
 	must(t, err)
 	if unexpected != nil {
-		t.Fatalf("webhook fell back to an internal or legacy lifecycle envelope: %+v", unexpected.Event)
+		t.Fatalf("webhook exposed an internal lifecycle envelope: %+v", unexpected.Event)
 	}
 
 	_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, public.ID, recycleFixtureRevision(t, world, admin, project.ID, public.ID))

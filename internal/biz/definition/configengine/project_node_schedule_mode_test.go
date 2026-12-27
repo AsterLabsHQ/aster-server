@@ -2,6 +2,7 @@ package configengine
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 )
 
@@ -10,7 +11,7 @@ func TestProjectNodeDefaultScheduleMode(t *testing.T) {
 		name, mode, completion, assigneeMode, draftError, publishError string
 		roles                                                          []string
 	}{
-		{name: "legacy default", roles: []string{"owner"}},
+		{name: "default node total", roles: []string{"owner"}},
 		{name: "explicit node total", mode: NodeScheduleModeNodeTotal, roles: []string{"owner"}},
 		{name: "automatic with node total", mode: NodeScheduleModeNodeTotal, completion: automaticNodeCompletion},
 		{name: "role linked", mode: NodeScheduleModePerPerson, roles: []string{"owner"}},
@@ -44,15 +45,14 @@ func TestProjectNodeDefaultScheduleMode(t *testing.T) {
 				return
 			}
 			node := flow.Nodes[0]
-			want := NodeScheduleModeNodeTotal
-			encodedMode := ""
-			if scenario.mode != "" && scenario.mode != NodeScheduleModeNodeTotal {
-				want = scenario.mode
-				encodedMode = `"` + scenario.mode + `"`
+			want := scenario.mode
+			if want == "" {
+				want = NodeScheduleModeNodeTotal
 			}
-			if got := effectiveNodeScheduleMode(node); got != want {
-				t.Fatalf("effective mode = %s, want %s", got, want)
+			if got := node.DefaultScheduleMode; got != want {
+				t.Fatalf("defaultScheduleMode = %s, want %s", got, want)
 			}
+			encodedMode := strconv.Quote(want)
 			raw, err := json.Marshal(node)
 			if err != nil {
 				t.Fatal(err)
@@ -69,7 +69,7 @@ func TestProjectNodeDefaultScheduleMode(t *testing.T) {
 }
 
 func TestProjectNodeDefaultScheduleModeSurvivesImportAndPinning(t *testing.T) {
-	for _, mode := range []string{NodeScheduleModePerPerson, NodeScheduleModeDynamic} {
+	for _, mode := range []string{NodeScheduleModeNodeTotal, NodeScheduleModePerPerson, NodeScheduleModeDynamic} {
 		t.Run(mode, func(t *testing.T) {
 			testProjectNodeDefaultScheduleModeSurvivesImportAndPinning(t, mode)
 		})
@@ -107,7 +107,7 @@ func testProjectNodeDefaultScheduleModeSurvivesImportAndPinning(t *testing.T, mo
 		t.Fatal(err)
 	}
 	node := stored.NodeFlow.Nodes[0]
-	if node.DefaultScheduleMode != mode || node.ResourceID != "" || node.Completion != "all" ||
+	if node.DefaultScheduleMode != mode || node.AssigneeMode != NodeAssigneeModeRoleLinked || node.ResourceID != "" || node.Completion != "all" ||
 		len(node.RoleIDs) != 1 || node.RoleIDs[0] != "owner" || workflow.NodeFlow.Nodes[0].ResourceID != resource.ID ||
 		workflow.NodeFlow.Nodes[0].DefaultScheduleMode != mode {
 		t.Fatalf("incorrect pinned node or overwritten import source: %+v, %+v", node, workflow.NodeFlow.Nodes[0])

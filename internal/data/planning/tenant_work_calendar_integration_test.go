@@ -30,14 +30,15 @@ func TestTenantWorkCalendarOnPostgres(t *testing.T) {
 	if !adminBaseline.CanEdit {
 		t.Fatal("tenant administrator cannot see the edit capability")
 	}
-	unchanged, err := repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{WorkingWeekdays: []int{5, 4, 3, 2, 1}})
+	unchanged, err := repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{5, 4, 3, 2, 1}})
 	must(t, err)
 	if unchanged.Revision != 0 || !unchanged.CanEdit {
 		t.Fatalf("renumbered baseline on identical save: %+v", unchanged)
 	}
 
 	input := planningfixture.TenantWorkCalendar{
-		WorkingWeekdays: []int{1, 2, 3, 4, 5},
+		StandardDailyMinutes: 480,
+		WorkingWeekdays:      []int{1, 2, 3, 4, 5},
 		Rules: []planningfixture.WorkCalendarRule{
 			{Date: "2026-12-05", Working: false},
 			{Date: "2026-12-05", Working: true, RepeatEveryDays: 14, UntilDate: "2026-12-19"},
@@ -101,7 +102,7 @@ func TestTenantWorkCalendarOnPostgres(t *testing.T) {
 	for _, days := range [][]int{{1, 2, 3, 4}, {1, 2, 3, 4, 5, 6}} {
 		go func() {
 			<-start
-			_, err := repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{Revision: reordered.Revision, WorkingWeekdays: days})
+			_, err := repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{StandardDailyMinutes: 480, Revision: reordered.Revision, WorkingWeekdays: days})
 			results <- err
 		}()
 	}
@@ -124,7 +125,8 @@ func TestTenantWorkCalendarOnPostgres(t *testing.T) {
 	_, err = repo.Planning.PreviewTenantWorkCalendar(ctx, testSubject(ordinary), planningfixture.WorkCalendarPreviewInput{StartDate: "0001-01-01", EndDate: "9999-12-31"})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_work_calendar_range")
 	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{
-		Revision: last.Revision, WorkingWeekdays: []int{1}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-07", UntilDate: "2026-12-09"}},
+		StandardDailyMinutes: 480,
+		Revision:             last.Revision, WorkingWeekdays: []int{1}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-07", UntilDate: "2026-12-09"}},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_work_calendar")
 }

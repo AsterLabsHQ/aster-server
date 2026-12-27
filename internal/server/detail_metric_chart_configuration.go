@@ -82,7 +82,7 @@ func validateDetailMetricChartSourceJSON(raw json.RawMessage) error {
 }
 
 func validateDetailMetricChartQueryJSON(raw json.RawMessage) error {
-	if err := validateObjectProperties(raw, "object", "search", "filter", "dimension", "dimensions", "measures"); err != nil {
+	if err := validateObjectProperties(raw, "object", "search", "filter", "dimensions", "measures"); err != nil {
 		return err
 	}
 	var query struct {

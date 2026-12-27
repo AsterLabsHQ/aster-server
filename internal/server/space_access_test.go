@@ -92,11 +92,11 @@ func TestSpaceAccessTransport(t *testing.T) {
 	const requestPath = spacePath + "/access-requests"
 	const detailPath = requestPath + "/request-a"
 	const decidePath = detailPath + ":decide"
-	const emptyPolicy = `{"expectedRevision":0,"approverMemberIds":[]}`
+	const emptyPolicy = `{"expectedRevision":1,"approverMemberIds":[]}`
 	const replacePolicy = `{"expectedRevision":2,"approverMemberIds":["member","another"]}`
 	const submitBody = `{"reason":"协作","replacesRequestId":"prior-a"}`
 	const decisionBody = `{"decision":"approve"}`
-	data := &spaceAccessHTTPStore{policy: definitionbiz.SpaceAccessPolicy{ApproverMemberIDs: []string{}}}
+	data := &spaceAccessHTTPStore{policy: definitionbiz.SpaceAccessPolicy{Revision: 1, ApproverMemberIDs: []string{}}}
 	server := testServer(t, data)
 	request := func(method, path, token, body string, keys ...string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -140,9 +140,10 @@ func TestSpaceAccessTransport(t *testing.T) {
 		{`{"ExpectedRevision":0,"approverMemberIds":[]}`, "invalid_json"},
 		{`{"expectedRevision":0,"expectedRevision":1,"approverMemberIds":[]}`, "invalid_json"},
 		{`{"expectedRevision":0,"approverMemberIds":[],"unknown":true}`, "invalid_json"},
+		{`{"expectedRevision":0,"approverMemberIds":[]}`, "invalid_space_access_policy"},
 		{`{"expectedRevision":-1,"approverMemberIds":[]}`, "invalid_space_access_policy"},
-		{`{"expectedRevision":0,"approverMemberIds":[null]}`, "invalid_space_access_policy"},
-		{`{"expectedRevision":0,"approverMemberIds":["member","member"]}`, "invalid_space_access_policy"},
+		{`{"expectedRevision":1,"approverMemberIds":[null]}`, "invalid_space_access_policy"},
+		{`{"expectedRevision":1,"approverMemberIds":["member","member"]}`, "invalid_space_access_policy"},
 	} {
 		assertError(request(http.MethodPut, policyPath, testToken, bad.body), http.StatusBadRequest, bad.code)
 	}
@@ -193,12 +194,12 @@ func TestSpaceAccessTransport(t *testing.T) {
 		t.Fatalf("availability: %d %s", res.Code, res.Body.String())
 	}
 	res := request(http.MethodGet, policyPath, testToken, "")
-	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"revision":0,"approverMemberIds":[]}` ||
+	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"revision":1,"approverMemberIds":[]}` ||
 		data.spaceID != "space-a" || data.actor.MemberID() != "member" || data.actor.RequestID == "" {
-		t.Fatalf("policy did not preserve zero revision, emptiness, or scope: %d %s", res.Code, res.Body)
+		t.Fatalf("policy did not preserve revision, emptiness, or scope: %d %s", res.Code, res.Body)
 	}
 	res = request(http.MethodPut, policyPath, testToken, emptyPolicy)
-	if res.Code != http.StatusOK || data.updatedPolicy.ExpectedRevision != 0 || data.updatedPolicy.ApproverMemberIDs == nil ||
+	if res.Code != http.StatusOK || data.updatedPolicy.ExpectedRevision != 1 || data.updatedPolicy.ApproverMemberIDs == nil ||
 		len(data.updatedPolicy.ApproverMemberIDs) != 0 {
 		t.Fatalf("explicit empty approver list was not propagated: %+v %d %s", data.updatedPolicy, res.Code, res.Body)
 	}

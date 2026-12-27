@@ -284,9 +284,9 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	updatedCal := configurationHTTPDecode[planningbiz.TenantWorkCalendar](h, http.MethodPut, "/open/v1/tenant/work-calendar", tenantAdminAuth,
 		map[string]any{
 			"revision":        0,
-			"workingWeekdays": []int{1, 2, 3, 4, 5},
-			"holidayRegion":   "CN",
-			"rules":           []map[string]any{{"date": "2026-10-01", "working": true}},
+			"workingWeekdays": []int{1, 2, 3, 4, 5}, "standardDailyMinutes": 480,
+			"holidayRegion": "CN",
+			"rules":         []map[string]any{{"date": "2026-10-01", "working": true}},
 		}, http.StatusOK)
 	if updatedCal.HolidayRegion != "CN" {
 		t.Fatalf("expected holidayRegion CN, got %+v", updatedCal)
@@ -349,9 +349,10 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 	admin := testworld.Actor{TenantID: tenant.TenantID, MemberID: tenant.MemberID, RequestID: "holiday-schedule"}
 
 	if _, err := planningSvc.UpdateTenantWorkCalendar(ctx, identityTestSubject(t, admin), admin.RequestID, planningbiz.TenantWorkCalendar{
-		Revision:        0,
-		WorkingWeekdays: []int{1, 2, 3, 4, 5},
-		HolidayRegion:   "CN",
+		StandardDailyMinutes: 480,
+		Revision:             0,
+		WorkingWeekdays:      []int{1, 2, 3, 4, 5},
+		HolidayRegion:        "CN",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -492,7 +493,7 @@ func TestPlanPreviewRegionalHolidaysOnPostgres(t *testing.T) {
 		configmodel.CreateProjectInput{Name: "下游排期", SpaceID: w.project.SpaceID}, def)).require(t)
 	const region = "ZZ"
 	authzWorldResult(w.planning.UpdateTenantWorkCalendar(w.ctx, identityTestSubject(t, w.admin), "holiday-preview",
-		planningbiz.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5}, HolidayRegion: region})).require(t)
+		planningbiz.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1, 2, 3, 4, 5}, HolidayRegion: region})).require(t)
 
 	// Only the platform session check is stubbed. Deletion uses the real transaction and cascade.
 	calendars := planning.NewHolidayCalendarService(platformdb.NewTxManager(w.db),

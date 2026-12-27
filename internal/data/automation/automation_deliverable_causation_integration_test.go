@@ -62,11 +62,11 @@ func TestDeliverableNodeAutomationCausationOnPostgres(t *testing.T) {
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationmodel.AutomationRuleInput{
 		Name: "完成验证后新建评审", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.node_completed", TypeID: reviewType, WorkflowID: reviewFlow, NodeID: firstNode},
-		Action:  automationmodel.AutomationAction{Kind: "create_record", TypeID: reviewType, Title: "自动化创建的评审"},
+		Actions: []automationmodel.AutomationAction{{Kind: "create_record", TypeID: reviewType, Title: "自动化创建的评审"}},
 	})
 	must(t, err)
 
-	manual, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: reviewType, Title: "成员创建的评审"}, "")
+	manual, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: reviewType, Title: "成员创建的评审"}, "")
 	must(t, err)
 	assertCompletions := func(recordID, originRunID string) string {
 		t.Helper()

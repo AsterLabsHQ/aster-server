@@ -135,7 +135,7 @@ func readScheduleViewRows(
 	if err != nil {
 		return viewsquery.TreePage{}, err
 	}
-	scope := recordQueryChecksum([]byte(strings.Join([]string{"record-schedule:v1", view.ID, startDate, endDate}, "\x00")))
+	scope := recordQueryChecksum([]byte(strings.Join([]string{"record-schedule", view.ID, startDate, endDate}, "\x00")))
 	if view.Mode == projectViewModeTree {
 		definition, err := loadProjectDefinition(ctx, access.tx, access.caller.Subject.TenantID(), access.projectID, configRevision)
 		if err != nil {

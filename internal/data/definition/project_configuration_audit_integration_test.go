@@ -2,6 +2,7 @@ package definition_test
 
 import (
 	"encoding/json"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"strings"
 	"testing"
@@ -42,7 +43,7 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
 	})
 	must(t, err)
-	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+	record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "不进入配置日志的业务事项",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "developer": {owner.MemberID}, "qa": {owner.MemberID}},
 	}, "")
@@ -51,7 +52,7 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 	must(t, err)
 	shared, err := repo.Views.CreateView(ctx, viewActor(owner), project.ID, configmodel.ViewInput{Name: "共享视图", Visibility: "shared", Mode: "list"})
 	must(t, err)
-	template, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(owner), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "从项目另存"})
+	template, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(owner), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "从项目另存"})
 	must(t, err)
 
 	read := func(actor testworld.Actor, projectID string, query definitionfixture.ProjectConfigurationAuditQuery) definitionfixture.ProjectConfigurationAuditPage {
@@ -146,11 +147,11 @@ func TestProjectConfigurationAuditOnPostgres(t *testing.T) {
 	must(t, err)
 	credential, err := repo.OpenPlatform.InstallApplication(ctx, testSubject(owner), owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(owner), owner.RequestID, credential.Installation.ID, project.ID, "editor")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(owner), owner.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	input := automationmodel.AutomationRuleInput{Name: "交付后写入", InstallationID: credential.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
-		Action:  automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"rule-private-content"`)}},
+		Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"rule-private-content"`)}}},
 	}
 	rule, err := repo.Automation.PutAutomationRule(ctx, automationActor(owner), project.ID, "project-audit-rule", input)
 	must(t, err)

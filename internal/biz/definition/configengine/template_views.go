@@ -47,7 +47,7 @@ func normalizeTemplateViewScope(input *ViewInput) error {
 	switch input.Scope {
 	case "", viewScopeCondition:
 		if input.RecordIDs == nil {
-			input.Scope = ""
+			input.Scope = viewScopeCondition
 			return nil
 		}
 	}

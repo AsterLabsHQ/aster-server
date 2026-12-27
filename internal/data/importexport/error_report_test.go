@@ -24,7 +24,7 @@ func TestUpdateReportRechecksTargetVisibilityOnPostgres(t *testing.T) {
 	project := createApplicationImportProject(t, world, admin, "历史诊断权限")
 	_, err := world.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	item, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	item, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "private-case", Title: "仅参与者可读", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)

@@ -121,7 +121,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		return viewsmodel.PanoramaMetricMeasure{ID: id, Operation: operation, ColumnID: columnID}
 	}
 	input := viewsmodel.PanoramaMetricQueryInput{
-		Search: "Release", Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "column", ColumnID: "phase"},
+		Search: "Release", Dimensions: []viewsmodel.PanoramaMetricDimension{{Kind: "column", ColumnID: "phase"}},
 		Measures: []viewsmodel.PanoramaMetricMeasure{
 			measure("count", "count", ""), measure("sum", "sum", "effort"), measure("avg", "avg", "effort"),
 			measure("min", "min", "effort"), measure("max", "max", "effort"),
@@ -139,7 +139,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	key := func(result metricsfixture.PanoramaMetricResult, name string) metricsfixture.PanoramaMetricBucket {
 		t.Helper()
 		for _, bucket := range result.Buckets {
-			if bucket.Key != nil && *bucket.Key == name {
+			if len(bucket.Keys) == 1 && bucket.Keys[0] != nil && *bucket.Keys[0] == name {
 				return bucket
 			}
 		}
@@ -163,7 +163,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		t.Fatalf("grouping lost nil mapping or merged distinct labels: %+v", result)
 	}
 	pending, done, nilBucket := key(result, "待处理"), key(result, "完成"), result.Buckets[2]
-	if pending.RowCount != 2 || done.RowCount != 2 || nilBucket.Key != nil || nilBucket.RowCount != 1 || nilBucket.Values["sum"] != nil {
+	if pending.RowCount != 2 || done.RowCount != 2 || len(nilBucket.Keys) != 1 || nilBucket.Keys[0] != nil || nilBucket.RowCount != 1 || nilBucket.Values["sum"] != nil {
 		t.Fatalf("metrics widened a source, counted unselected items or exposed private records: %+v", result)
 	}
 	value(pending, "count", "2")
@@ -174,16 +174,16 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	value(done, "avg", "-2.5")
 	value(nilBucket, "count", "1")
 	projectQuery := input
-	projectQuery.Dimension = &viewsmodel.PanoramaMetricDimension{Kind: "project"}
+	projectQuery.Dimensions = []viewsmodel.PanoramaMetricDimension{{Kind: "project"}}
 	projects := query(reader, projectQuery)
 	if len(projects.Buckets) != 2 || key(projects, first.ID).RowCount != 3 || key(projects, second.ID).RowCount != 2 {
 		t.Fatalf("project dimension altered record authorization: %+v", projects)
 	}
 	filteredQuery := input
-	filteredQuery.Dimension = nil
+	filteredQuery.Dimensions = nil
 	filteredQuery.Filter = &viewsmodel.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"完成"`)}
 	filteredResult := query(reader, filteredQuery)
-	if len(filteredResult.Buckets) != 1 || filteredResult.Buckets[0].Key != nil || filteredResult.Buckets[0].RowCount != 2 {
+	if len(filteredResult.Buckets) != 1 || filteredResult.Buckets[0].Keys == nil || len(filteredResult.Buckets[0].Keys) != 0 || filteredResult.Buckets[0].RowCount != 2 {
 		t.Fatalf("chart filter or grand total scope is incorrect: %+v", filteredResult)
 	}
 	filteredQuery.Search = "nothing matching"
@@ -316,7 +316,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 		Columns: []viewsmodel.PanoramaViewColumn{column("effort", "估算投入", "amount", first)},
 	})
 	must(t, err)
-	capacityInput := viewsmodel.PanoramaMetricQueryInput{Search: "Metric bucket fixture", Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "column", ColumnID: "effort"},
+	capacityInput := viewsmodel.PanoramaMetricQueryInput{Search: "Metric bucket fixture", Dimensions: []viewsmodel.PanoramaMetricDimension{{Kind: "column", ColumnID: "effort"}},
 		Measures: []viewsmodel.PanoramaMetricMeasure{measure("count", "count", "")}}
 	for i := range 200 {
 		makeRecord(first, "Metric bucket fixture", "pending", strconv.Itoa(i), true)
@@ -333,7 +333,7 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	capacityInput.Search = "Small exponent fixture"
 	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, owner), capacity.ID, capacityInput)
 	requireDomainError(t, err, http.StatusBadRequest, "panorama_metric_key_limit")
-	capacityInput.Dimension = nil
+	capacityInput.Dimensions = nil
 	capacityInput.Measures = []viewsmodel.PanoramaMetricMeasure{measure("sum", "sum", "effort")}
 	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, owner), capacity.ID, capacityInput)
 	requireDomainError(t, err, http.StatusBadRequest, "panorama_metric_value_limit")
@@ -432,8 +432,11 @@ func TestPanoramaMetricDateBucketsOnPostgres(t *testing.T) {
 		got := make(map[string]int64, len(result.Buckets))
 		for _, bucket := range result.Buckets {
 			label := "<nil>"
-			if bucket.Key != nil {
-				label = *bucket.Key
+			if len(bucket.Keys) != 1 {
+				t.Fatalf("date bucket must have one key: %+v", bucket)
+			}
+			if bucket.Keys[0] != nil {
+				label = *bucket.Keys[0]
 			}
 			got[label] = bucket.RowCount
 		}
@@ -462,8 +465,8 @@ func TestPanoramaMetricDateBucketsOnPostgres(t *testing.T) {
 		{"quarter", map[string]int64{"2025-10-01": 1, "2026-01-01": 2, "2026-04-01": 1}},
 	} {
 		input := viewsmodel.PanoramaMetricQueryInput{
-			Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "property", Property: "created_at", Granularity: tc.granularity},
-			Measures:  countMeasure,
+			Dimensions: []viewsmodel.PanoramaMetricDimension{{Kind: "property", Property: "created_at", Granularity: tc.granularity}},
+			Measures:   countMeasure,
 		}
 		res, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, input)
 		must(t, err)
@@ -473,15 +476,15 @@ func TestPanoramaMetricDateBucketsOnPostgres(t *testing.T) {
 	// Plain built-in date property (due_date) and custom date field (release_date) are never timezone-shifted,
 	// and unset values land in the nil bucket.
 	dueMonth, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, viewsmodel.PanoramaMetricQueryInput{
-		Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "property", Property: "due_date", Granularity: "month"},
-		Measures:  countMeasure,
+		Dimensions: []viewsmodel.PanoramaMetricDimension{{Kind: "property", Property: "due_date", Granularity: "month"}},
+		Measures:   countMeasure,
 	})
 	must(t, err)
 	assertCounts("due_date/month", bucketCounts(dueMonth), map[string]int64{"2026-01-01": 2, "2026-02-01": 1, "<nil>": 1})
 
 	releaseWeekInput := viewsmodel.PanoramaMetricQueryInput{
-		Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "column", ColumnID: "release_date", Granularity: "week"},
-		Measures:  countMeasure,
+		Dimensions: []viewsmodel.PanoramaMetricDimension{{Kind: "column", ColumnID: "release_date", Granularity: "week"}},
+		Measures:   countMeasure,
 	}
 	releaseWeek, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, releaseWeekInput)
 	must(t, err)
@@ -490,8 +493,8 @@ func TestPanoramaMetricDateBucketsOnPostgres(t *testing.T) {
 	// 2. Drill-down of a date bucket uses the bucket's full date range and rejects non-bucket-start keys.
 	strPtr := func(value string) *string { return &value }
 	createdWeekInput := viewsmodel.PanoramaMetricQueryInput{
-		Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "property", Property: "created_at", Granularity: "week"},
-		Measures:  countMeasure,
+		Dimensions: []viewsmodel.PanoramaMetricDimension{{Kind: "property", Property: "created_at", Granularity: "week"}},
+		Measures:   countMeasure,
 	}
 	createdWeek, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, createdWeekInput)
 	must(t, err)
@@ -532,14 +535,14 @@ func TestPanoramaMetricDateBucketsOnPostgres(t *testing.T) {
 
 	// 3. Hidden date field is rejected like today; granularity on a non-date select column returns invalid_panorama_metric_query.
 	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, viewsmodel.PanoramaMetricQueryInput{
-		Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "column", ColumnID: "secret_date", Granularity: "month"},
-		Measures:  countMeasure,
+		Dimensions: []viewsmodel.PanoramaMetricDimension{{Kind: "column", ColumnID: "secret_date", Granularity: "month"}},
+		Measures:   countMeasure,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_view_column")
 
 	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, viewsmodel.PanoramaMetricQueryInput{
-		Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "column", ColumnID: "phase", Granularity: "week"},
-		Measures:  countMeasure,
+		Dimensions: []viewsmodel.PanoramaMetricDimension{{Kind: "column", ColumnID: "phase", Granularity: "week"}},
+		Measures:   countMeasure,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_metric_query")
 

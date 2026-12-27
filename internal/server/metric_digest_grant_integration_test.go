@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 	ok(err)
 	installationID := installed.Installation.ID
 	for _, grant := range []struct{ projectID, role string }{{schema.DemoProjectID, "editor"}, {source.ID, "viewer"}} {
-		_, err := openPlatform.SetApplicationProjectGrant(ctx, subject, admin.RequestID, installationID, grant.projectID, grant.role)
+		_, err := openPlatform.PutApplicationProjectGrant(ctx, subject, admin.RequestID, installationID, grant.projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: grant.role, AutomationAssign: false})
 		ok(err)
 	}
 	var authorizationID int64
@@ -84,7 +85,7 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 		Trigger: automationmodel.AutomationTrigger{EventType: "automation.recurring_scheduled", Schedule: &automationmodel.AutomationSchedule{
 			Frequency: "day", Every: 1, StartDate: date.Format(time.DateOnly), LocalTime: "09:00", TimeZone: "UTC",
 		}},
-		Action: automationmodel.AutomationAction{Kind: "send_metric_digest", ChannelID: channel.Channel.ID, Charts: refs},
+		Actions: []automationmodel.AutomationAction{{Kind: "send_metric_digest", ChannelID: channel.Channel.ID, Charts: refs}},
 	})
 	ok(err)
 	queue := func(at time.Time) {

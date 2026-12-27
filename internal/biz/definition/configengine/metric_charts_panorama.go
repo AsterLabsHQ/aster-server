@@ -30,6 +30,7 @@ const (
 	MaxPanoramaMetricBuckets                     = 200
 	MaxPanoramaMetricTeams                       = 20
 	MaxPanoramaMetricAllocationDays              = 3660
+	PanoramaMetricObjectWorkItem                 = "work_item"
 	PanoramaMetricObjectNode                     = "node"
 	PanoramaMetricObjectSubtask                  = "subtask"
 	PanoramaMetricObjectNodePersonalPlan         = "node_personal_plan"
@@ -65,7 +66,7 @@ func CloneMetricChartDisplay(display MetricChartDisplay) MetricChartDisplay {
 }
 
 func NormalizeMetricChartDisplay(display MetricChartDisplay, query PanoramaMetricQueryInput) (MetricChartDisplay, error) {
-	dimensionCount := len(MetricDimensions(query))
+	dimensionCount := len(query.Dimensions)
 	display = CloneMetricChartDisplay(display)
 	if len(display.Dimensions) == 0 {
 		for index := range dimensionCount {
@@ -227,7 +228,7 @@ func NormalizeProjectDetailMetricCharts(charts []ProjectDetailMetricChart) ([]Pr
 		if err != nil {
 			return nil, err
 		}
-		if query.Object != "" {
+		if query.Object != PanoramaMetricObjectWorkItem {
 			return nil, invalid("invalid_project_detail_metric_chart", "详情图表只能统计所选范围的工作项记录")
 		}
 		display, err := NormalizeMetricChartDisplay(chart.Display, query)
@@ -451,9 +452,9 @@ func NormalizePanoramaMetricQuery(input PanoramaMetricQueryInput) (PanoramaMetri
 
 func NormalizePanoramaMetricQueryShape(input PanoramaMetricQueryInput) (PanoramaMetricQueryInput, error) {
 	switch input.Object {
-	case "", "work_item":
-		input.Object = ""
-	case PanoramaMetricObjectNode, PanoramaMetricObjectSubtask, PanoramaMetricObjectNodePersonalPlan, PanoramaMetricObjectNodePersonalWorkload, PanoramaMetricObjectNodeTeamWorkload,
+	case "":
+		input.Object = PanoramaMetricObjectWorkItem
+	case PanoramaMetricObjectWorkItem, PanoramaMetricObjectNode, PanoramaMetricObjectSubtask, PanoramaMetricObjectNodePersonalPlan, PanoramaMetricObjectNodePersonalWorkload, PanoramaMetricObjectNodeTeamWorkload,
 		PanoramaMetricObjectNodeContributor, PanoramaMetricObjectSubtaskContributor,
 		PanoramaMetricObjectWorkItemPersonalWorkload, PanoramaMetricObjectWorkItemTeamWorkload:
 	default:
@@ -481,10 +482,10 @@ func NormalizePanoramaMetricQueryShape(input PanoramaMetricQueryInput) (Panorama
 		return PanoramaMetricQueryInput{}, err
 	}
 	input.Search, input.Filter = query.Search, query.Filter
-	if input.Dimensions != nil && (input.Dimension != nil || len(input.Dimensions) < 1 || len(input.Dimensions) > MaxPanoramaMetricDimensions) {
-		return PanoramaMetricQueryInput{}, invalid("invalid_panorama_metric_query", "请使用单个分组维度，或单独选择 1 至 4 个有序分组维度")
+	if input.Dimensions != nil && (len(input.Dimensions) < 1 || len(input.Dimensions) > MaxPanoramaMetricDimensions) {
+		return PanoramaMetricQueryInput{}, invalid("invalid_panorama_metric_query", "请选择 1 至 4 个有序分组维度")
 	}
-	dimensions := MetricDimensions(input)
+	dimensions := input.Dimensions
 	seenDimensions := make(map[PanoramaMetricDimension]bool, len(dimensions))
 	for _, dimension := range dimensions {
 		if dimension.Granularity != "" && !validMetricDateGranularity(dimension.Granularity) {
@@ -492,7 +493,7 @@ func NormalizePanoramaMetricQueryShape(input PanoramaMetricQueryInput) (Panorama
 		}
 		isProject := dimension.Kind == "project" && dimension.ColumnID == "" && dimension.Property == "" && dimension.Granularity == ""
 		isMappedColumn := dimension.Kind == "column" && configIdentifier.MatchString(dimension.ColumnID) && dimension.Property == ""
-		isDateProperty := dimension.Kind == "property" && input.Object == "" && dimension.ColumnID == "" && validMetricDateProperty(dimension.Property)
+		isDateProperty := dimension.Kind == "property" && input.Object == PanoramaMetricObjectWorkItem && dimension.ColumnID == "" && validMetricDateProperty(dimension.Property)
 		if !isProject && !isMappedColumn && !isDateProperty {
 			return PanoramaMetricQueryInput{}, invalid("invalid_panorama_metric_query", "分组维度须选择项目、有效的聚合列或内置日期属性")
 		}
@@ -500,10 +501,6 @@ func NormalizePanoramaMetricQueryShape(input PanoramaMetricQueryInput) (Panorama
 			return PanoramaMetricQueryInput{}, invalid("invalid_panorama_metric_query", "分组维度不能重复")
 		}
 		seenDimensions[dimension] = true
-	}
-	if input.Dimension != nil {
-		dimension := *input.Dimension
-		input.Dimension = &dimension
 	}
 	input.Dimensions = slices.Clone(input.Dimensions)
 	if len(input.Measures) < 1 || len(input.Measures) > MaxPanoramaMetricMeasures {
@@ -602,19 +599,12 @@ func validPanoramaMetricDateSpan(dateRange PanoramaMetricDateRange) bool {
 	return valid && end-start+1 <= MaxPanoramaMetricAllocationDays
 }
 
-func MetricDimensions(input PanoramaMetricQueryInput) []PanoramaMetricDimension {
-	if input.Dimension != nil {
-		return []PanoramaMetricDimension{*input.Dimension}
-	}
-	return input.Dimensions
-}
-
 func PanoramaMetricColumnIDs(input PanoramaMetricQueryInput) []string {
 	var ids []string
 	if input.Filter != nil {
 		ids = CollectRecordFilterFields(*input.Filter, nil)
 	}
-	for _, dimension := range MetricDimensions(input) {
+	for _, dimension := range input.Dimensions {
 		if dimension.Kind == "column" && !slices.Contains(ids, dimension.ColumnID) {
 			ids = append(ids, dimension.ColumnID)
 		}
@@ -662,7 +652,7 @@ func validatePanoramaMetricColumns(input PanoramaMetricQueryInput, kinds map[str
 			return InvalidPanoramaOperationColumn()
 		}
 	}
-	for _, dimension := range MetricDimensions(input) {
+	for _, dimension := range input.Dimensions {
 		if dimension.Kind == "column" && dimension.Granularity != "" && kinds[dimension.ColumnID] != "date" {
 			return invalid("invalid_panorama_metric_query", "只有日期维度支持按时间粒度分组")
 		}

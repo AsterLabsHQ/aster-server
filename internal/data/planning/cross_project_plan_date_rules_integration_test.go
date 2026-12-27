@@ -7,6 +7,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
@@ -33,7 +34,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
 			Name: title, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 		must(t, err)
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: title}, "")
+		item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return project, item
 	}
@@ -141,7 +142,7 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	first.Revision = withFinish.ActivityRevision
 	_, err = save(app, b, first)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, second.ID, "editor")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, second.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	if visible := list(app, a, planningbiz.CrossProjectPlanDateRuleQuery{}); len(visible.Items) != 2 {
 		t.Fatalf("app with both readable projects did not find its rules: %+v", visible)
@@ -184,7 +185,8 @@ func TestCrossProjectPlanDateRulesOnPostgres(t *testing.T) {
 	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(admin), source.ID, upstream.ID, planningbiz.RecordPlanScheduleInput{AnchorDate: "2026-12-07", Direction: "forward"})
 	requireDomainError(t, err, http.StatusConflict, "record_plan_schedule_incomplete_scope")
 	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{
-		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
+		StandardDailyMinutes: 480,
+		WorkingWeekdays:      []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
 	})
 	must(t, err)
 	input := planningbiz.CrossProjectPlanScheduleInput{Plans: plans, AnchorDate: "2026-12-07", Direction: "forward",

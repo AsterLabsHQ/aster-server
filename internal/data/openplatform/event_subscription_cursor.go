@@ -15,20 +15,17 @@ import (
 )
 
 const (
-	eventCursorVersion2     = 2
-	eventCursorVersion5     = 5
-	eventCursorPositionSize = 8
-	// A v2 cursor contains the version, the GCM nonce, one position and the authentication tag.
-	eventCursorV2Size         = 1 + 12 + eventCursorPositionSize + 16
+	eventCursorPositionSize   = 8
+	webhookDeliveryCursorSize = 12 + eventCursorPositionSize + 16
 	eventCursorMaxEventIDSize = 128
 	// The feed payload contains a floor, a delivered anchor, and the reader.
 	eventCursorEventIDLengthOffset = 2 * eventCursorPositionSize
 	eventCursorEventIDOffset       = eventCursorEventIDLengthOffset + 1
 	eventCursorAudienceOffset      = eventCursorEventIDOffset + eventCursorMaxEventIDSize
 	eventFeedCursorPayloadSize     = eventCursorAudienceOffset + sha256.Size
-	eventFeedCursorSize            = 1 + 12 + eventFeedCursorPayloadSize + 16
-	eventFeedCursorDomain          = "event-cursor-v5"
-	webhookDeliveryCursorDomain    = "webhook-delivery-cursor-v2"
+	eventFeedCursorSize            = 12 + eventFeedCursorPayloadSize + 16
+	eventFeedCursorDomain          = "event-cursor"
+	webhookDeliveryCursorDomain    = "webhook-delivery-cursor"
 )
 
 type eventCursorAnchor struct {
@@ -78,7 +75,7 @@ func eventCursorScope(row eventSubscriptionRow, domain string) []byte {
 func subscriptionPositionCipher(key []byte, domain string) (cipher.AEAD, error) {
 	// Derive an independent encryption key for each cursor domain.
 	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte("event-cursor-encryption-v2\x00" + domain))
+	mac.Write([]byte("event-cursor-encryption\x00" + domain))
 	block, err := aes.NewCipher(mac.Sum(nil))
 	if err != nil {
 		return nil, err
@@ -100,35 +97,31 @@ func encodeEventCursor(row eventSubscriptionRow, cursor eventFeedCursor, audienc
 	payload[eventCursorEventIDLengthOffset] = byte(len(cursor.Delivered.EventID))
 	copy(payload[eventCursorEventIDOffset:eventCursorAudienceOffset], cursor.Delivered.EventID)
 	copy(payload[eventCursorAudienceOffset:], audience[:])
-	var envelope [eventFeedCursorSize]byte
-	envelope[0] = eventCursorVersion5
-	sealed := aead.Seal(envelope[:1], nil, payload[:], eventCursorScope(row, eventFeedCursorDomain))
+	sealed := aead.Seal(nil, nil, payload[:], eventCursorScope(row, eventFeedCursorDomain))
 	return base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
-func sealSubscriptionPosition(row eventSubscriptionRow, position int64, domain string) (string, error) {
-	aead, err := subscriptionPositionCipher(row.CursorKey, domain)
+func sealWebhookDeliveryCursor(row eventSubscriptionRow, position int64) (string, error) {
+	aead, err := subscriptionPositionCipher(row.CursorKey, webhookDeliveryCursorDomain)
 	if err != nil {
 		return "", err
 	}
 	var offset [eventCursorPositionSize]byte
 	binary.BigEndian.PutUint64(offset[:], uint64(position))
-	var envelope [eventCursorV2Size]byte
-	envelope[0] = eventCursorVersion2
-	sealed := aead.Seal(envelope[:1], nil, offset[:], eventCursorScope(row, domain))
+	sealed := aead.Seal(nil, nil, offset[:], eventCursorScope(row, webhookDeliveryCursorDomain))
 	return base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
-func openSubscriptionPosition(row eventSubscriptionRow, encoded []byte, domain string) (int64, error) {
+func openWebhookDeliveryCursor(row eventSubscriptionRow, encoded []byte) (int64, error) {
 	badCursor := errs.Invalid("invalid_cursor", "事件分页标识无效或不属于此订阅")
-	if len(encoded) != eventCursorV2Size || encoded[0] != eventCursorVersion2 {
+	if len(encoded) != webhookDeliveryCursorSize {
 		return 0, badCursor
 	}
-	aead, err := subscriptionPositionCipher(row.CursorKey, domain)
+	aead, err := subscriptionPositionCipher(row.CursorKey, webhookDeliveryCursorDomain)
 	if err != nil {
 		return 0, err
 	}
-	offset, err := aead.Open(nil, nil, encoded[1:], eventCursorScope(row, domain))
+	offset, err := aead.Open(nil, nil, encoded, eventCursorScope(row, webhookDeliveryCursorDomain))
 	if err != nil || len(offset) != eventCursorPositionSize {
 		return 0, badCursor
 	}
@@ -144,7 +137,7 @@ func decodeEventCursor(row eventSubscriptionRow, cursor string, audience eventFe
 		return eventFeedCursor{}, badCursor
 	}
 	encoded, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
-	if err != nil || len(encoded) != eventFeedCursorSize || encoded[0] != eventCursorVersion5 ||
+	if err != nil || len(encoded) != eventFeedCursorSize ||
 		base64.RawURLEncoding.EncodeToString(encoded) != cursor {
 		return eventFeedCursor{}, badCursor
 	}
@@ -152,7 +145,7 @@ func decodeEventCursor(row eventSubscriptionRow, cursor string, audience eventFe
 	if err != nil {
 		return eventFeedCursor{}, err
 	}
-	payload, err := aead.Open(nil, nil, encoded[1:], eventCursorScope(row, eventFeedCursorDomain))
+	payload, err := aead.Open(nil, nil, encoded, eventCursorScope(row, eventFeedCursorDomain))
 	if err != nil || len(payload) != eventFeedCursorPayloadSize {
 		return eventFeedCursor{}, badCursor
 	}

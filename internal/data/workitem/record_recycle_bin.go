@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
@@ -68,13 +69,9 @@ func recycleBinPagination(input workitembiz.RecordPageQuery, actor workitembiz.A
 		return limit, recycleBinPosition{Scope: scope}, nil
 	}
 	invalidCursor := invalid("invalid_cursor", "回收站分页标识无效")
-	if len(input.Cursor) > 512 {
-		return 0, recycleBinPosition{}, invalidCursor
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(input.Cursor)
 	var position recycleBinPosition
-	if err != nil || json.Unmarshal(raw, &position) != nil || position.Scope != scope || position.DeletedAt == nil ||
-		position.DeletedAt.IsZero() || !workitembiz.ConfigIdentifier.MatchString(position.ID) {
+	if !validate.DecodeCursor(input.Cursor, 512, &position) || position.Scope != scope || position.DeletedAt == nil ||
+		position.DeletedAt.IsZero() || !workitembiz.ValidWorkItemID(position.ID) {
 		return 0, recycleBinPosition{}, invalidCursor
 	}
 	return limit, position, nil
@@ -96,9 +93,6 @@ func (s *Service) RecordRecycleBin(ctx context.Context, actor workitembiz.Actor,
 	limit, position, err := recycleBinPagination(input, actor, "work_item", projectID)
 	if err != nil {
 		return workitembiz.RecordRecycleBinPage{}, err
-	}
-	if position.ID != "" && !workitembiz.ValidWorkItemID(position.ID) {
-		return workitembiz.RecordRecycleBinPage{}, invalid("invalid_cursor", "回收站分页标识无效")
 	}
 	var page workitembiz.RecordRecycleBinPage
 	err = s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {

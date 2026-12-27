@@ -47,8 +47,8 @@ func (h *Handler) SaveTemplateDraft(ctx kratoshttp.Context, actor definitionbiz.
 	if input.DraftRevision < 1 {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current template draft revision")
 	}
-	if input.ProjectID != "" && !h.hooks.ValidIdentifier(input.ProjectID) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid source project identifier")
+	if err := h.validateTemplateCaptureSource(input.ProjectID, input.CapturePreviewHash); err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	draft, err := h.service.SaveTemplateDraft(ctx, actor, ctx.Vars().Get("templateId"), input)
 	if err != nil {
@@ -62,6 +62,9 @@ func (h *Handler) ValidateTemplateDraftJSON(raw []byte) error {
 		return err
 	}
 	return h.hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		if name == "projectId" {
+			return validateTemplateCaptureProjectIDJSON(value)
+		}
 		if name == "capturePreviewHash" {
 			return h.validateTemplateCapturePreviewHashJSON(value)
 		}
@@ -92,6 +95,14 @@ func (h *Handler) ValidateTemplateDraftJSON(raw []byte) error {
 		}
 		return h.hooks.ValidateAutomationTemplates(value)
 	})
+}
+
+func validateTemplateCaptureProjectIDJSON(raw json.RawMessage) error {
+	var id string
+	if json.Unmarshal(raw, &id) != nil || id == "" {
+		return errors.New("projectId must be a nonempty string")
+	}
+	return nil
 }
 
 func (h *Handler) validateTemplateCapturePreviewHashJSON(raw json.RawMessage) error {

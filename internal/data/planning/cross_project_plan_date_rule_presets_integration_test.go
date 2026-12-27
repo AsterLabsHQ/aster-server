@@ -79,7 +79,7 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	}
 	createRecord := func(project definitionmodel.Project, kind, title string) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: title}, "")
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return record
 	}
@@ -208,7 +208,7 @@ func TestCrossProjectPlanDateRulePresetsOnPostgres(t *testing.T) {
 	// Direct access to a nested task is insufficient to learn that a rule exists
 	// when the actor cannot read the ancestors of its pinned node plan.
 	secret := createRecord(main, "private-owner", "隐私上级")
-	nested, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), main.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "可单独读的子计划", OwnerID: secret.ID}, "")
+	nested, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), main.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "可单独读的子计划", OwnerID: secret.ID}, "")
 	must(t, err)
 	seed := planning.CrossProjectPlanReference{ProjectID: main.ID, RecordID: nested.ID}
 	peerA := createRecord(projectA, "peer-task", "独立上游")

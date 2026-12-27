@@ -257,7 +257,7 @@ func TestProjectScheduleViewTemplateRoundTripOnPostgres(t *testing.T) {
 	if len(preview.SharedViews) != 1 || preview.SharedViews[0].Name != "Release window" {
 		t.Fatalf("template exported a nonportable assignee filter or lost the scheduled view: %+v", preview.SharedViews)
 	}
-	template, err := repo.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, admin), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "Scheduled template"})
+	template, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForAPITest(t, admin), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "Scheduled template"})
 	must(t, err)
 	derived, err := repo.Definition.CreateProject(ctx, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "Scheduled project", SpaceID: project.SpaceID, TemplateID: template.ID})
 	must(t, err)

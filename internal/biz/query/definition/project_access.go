@@ -68,12 +68,8 @@ func (q *ProjectAccessRequestQuery) Position(actor configmodel.Actor, projectID 
 		return ProjectAccessPosition{Scope: scope}, nil
 	}
 	invalid := errs.Invalid("invalid_cursor", "项目访问申请的分页标识无效")
-	if len(q.Cursor) > 512 {
-		return ProjectAccessPosition{}, invalid
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(q.Cursor)
 	var position ProjectAccessPosition
-	if err != nil || json.Unmarshal(raw, &position) != nil || position.Scope != scope ||
+	if !validate.DecodeCursor(q.Cursor, 512, &position) || position.Scope != scope ||
 		position.At == nil || position.At.IsZero() || !validate.ConfigIdentifierPattern.MatchString(position.ID) {
 		return ProjectAccessPosition{}, invalid
 	}

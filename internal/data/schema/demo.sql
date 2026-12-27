@@ -16,6 +16,7 @@ INSERT INTO managed_logins (tenant_id, login, user_id)
 INSERT INTO account_passwords (user_id)
     SELECT user_id FROM tenant_members WHERE tenant_id = 'demo';
 INSERT INTO spaces (tenant_id, id, name) VALUES ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '动画试点项目');
+INSERT INTO space_access_policies (tenant_id, space_id, revision) VALUES ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', 1);
 INSERT INTO projects (tenant_id, id, name, space_id) VALUES ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', '动画试点项目', '019b76da-a800-7afb-8cc7-19e3a0ae7724');
 INSERT INTO project_config_revisions (tenant_id, project_id, revision, snapshot, definition)
 VALUES ('demo', '019b76da-a800-7afb-8cc7-19e3a0ae7724', 1, '{"types":["shot","asset","task"],"relations":["cast","props","shot_reference"]}',

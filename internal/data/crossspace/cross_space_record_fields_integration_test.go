@@ -51,9 +51,9 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 		form.CrossSpaceFields[0].RelationID != "" || form.CrossSpaceFieldBindingsRevision == nil || *form.CrossSpaceFieldBindingsRevision != 0 {
 		t.Fatalf("unbound field leaked remote metadata or lost its requirement: %+v", form)
 	}
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "不可创建"}, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "不可创建"}, "")
 	requireDomainError(t, err, http.StatusConflict, "cross_space_field_unbound")
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "另一工作流", WorkflowID: "hotfix"}, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "另一工作流", WorkflowID: "hotfix"}, "")
 	must(t, err)
 
 	max := 1
@@ -66,19 +66,19 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(admin), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
 	binding, err := crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), source.ID, crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{
-		Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "delivery", RelationID: relation.ID}},
+		Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "delivery", RelationID: relation.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}}},
 	})
 	must(t, err)
 	makeTarget := func(title, workflow string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, WorkflowID: workflow}, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, WorkflowID: workflow}, "")
 		must(t, err)
 		return record
 	}
 	peer := makeTarget("对端 常规", "regular")
 	other := makeTarget("对端 另一", "regular")
 	wrongFlow := makeTarget("对端 紧急", "hotfix")
-	local, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), source.ID, workitemmodel.CreateWorkItemInput{
+	local, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), source.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "requirement", Title: "同项目需求", Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)},
 	}, "")
 	must(t, err)
@@ -90,7 +90,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	query := crossspacemodel.CrossSpaceFieldCandidateQueryInput{Search: "对端", Limit: 1}
 	_, err = crossSpace.CrossSpaceFieldCandidates(ctx, crossSpaceActor(editor), source.ID, "bug", "delivery", query)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, input, "cross-space-creation")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, input, "cross-space-creation")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 
 	_, err = world.Definition.SetProjectMember(ctx, definitionActor(admin), target.ID, editor.MemberID, "editor")
@@ -114,12 +114,12 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	}
 	_, err = crossSpace.CrossSpaceFieldCandidates(ctx, crossSpaceActor(editor), source.ID, "bug", "delivery", crossspacemodel.CrossSpaceFieldCandidateQueryInput{WorkflowID: "hotfix"})
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "已绑定但缺失字段"}, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "已绑定但缺失字段"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "cross_space_field_required")
 	configZero := int64(0)
 	stale := input
 	stale.ExpectedCrossSpaceFieldBindingsRevision = &configZero
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, stale, "cross-space-creation")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, stale, "cross-space-creation")
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_field_bindings_revision")
 
 	// The first edge and all creation events are rolled back if a later edge
@@ -131,7 +131,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	}
 	var before, after int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox`).Scan(&before))
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, both, "cross-space-creation")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, both, "cross-space-creation")
 	requireDomainError(t, err, http.StatusConflict, "relation_limit")
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox`).Scan(&after))
 	if after != before {
@@ -144,15 +144,15 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	badTask := input
 	badTask.Title = "无法套用工序的事务"
 	badTask.TaskTemplate = &workitemmodel.CreateRecordTaskTemplateInput{ID: "not-available"}
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, badTask, "cross-space-creation")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, badTask, "cross-space-creation")
 	requireStatus(t, err, http.StatusNotFound)
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox`).Scan(&after))
 	if after != before {
 		t.Fatalf("late task-selection failure leaked record or link events: %d -> %d", before, after)
 	}
-	created, err := world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, input, "cross-space-creation")
+	created, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, input, "cross-space-creation")
 	must(t, err)
-	replay, err := world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, stale, "cross-space-creation")
+	replay, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, stale, "cross-space-creation")
 	must(t, err)
 	if replay.ID != created.ID {
 		t.Fatalf("same-key retry did not return initial record: %+v", replay)
@@ -188,7 +188,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 		t.Helper()
 		binding, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), source.ID, crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{
 			ExpectedRevision: binding.Revision,
-			Bindings:         []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "delivery", RelationID: wanted}},
+			Bindings:         []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "bug", FieldID: "delivery", RelationID: wanted, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}}},
 		})
 		must(t, err)
 	}
@@ -214,19 +214,19 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	credential := installLinkTestApplication(t, world, admin, source, "跨空间字段应用", "editor",
 		[]string{openplatformbiz.ApplicationScopeWorkItemsRead, openplatformbiz.ApplicationScopeWorkItemsWrite})
 	app := issueEventTestPrincipal(t, world, credential, nil)
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(app), source.ID, input, "cross-space-app")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(app), source.ID, input, "cross-space-app")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: false})
 	must(t, err)
 	writeOnly := issueEventTestPrincipal(t, world, credential, []string{openplatformbiz.ApplicationScopeWorkItemsWrite})
 	_, err = crossSpace.CrossSpaceFieldCandidates(ctx, crossSpaceActor(writeOnly), source.ID, "bug", "delivery", crossspacemodel.CrossSpaceFieldCandidateQueryInput{})
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	_, err = crossSpace.CrossSpaceFieldCandidates(ctx, crossSpaceActor(app), source.ID, "bug", "delivery", crossspacemodel.CrossSpaceFieldCandidateQueryInput{})
 	must(t, err)
-	appCreated, err := world.WorkItems.CreateRecord(ctx, workItemActor(app), source.ID, input, "cross-space-app")
+	appCreated, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(app), source.ID, input, "cross-space-app")
 	must(t, err)
 	must(t, world.OpenPlatform.RemoveApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, credential.Installation.ID, target.ID))
-	appReplay, err := world.WorkItems.CreateRecord(ctx, workItemActor(app), source.ID, input, "cross-space-app")
+	appReplay, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(app), source.ID, input, "cross-space-app")
 	must(t, err)
 	if appReplay.ID != appCreated.ID {
 		t.Fatalf("peer grant change broke anchor-only replay: %+v", appReplay)
@@ -238,7 +238,7 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	}
 	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, crossSpaceActor(admin), target.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, input, "cross-space-after-revocation")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, input, "cross-space-after-revocation")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 
 	createOnly, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), source.SpaceID, crossspacemodel.CreateCrossSpaceRelationInput{
@@ -251,10 +251,10 @@ func TestCrossSpaceRecordFieldsOnPostgres(t *testing.T) {
 	must(t, err)
 	binding, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), source.ID, crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{
 		ExpectedRevision: binding.Revision,
-		Bindings:         []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "create-only", FieldID: "delivery", RelationID: createOnly.ID}},
+		Bindings:         []crossspacemodel.ProjectCrossSpaceFieldBinding{{TypeID: "create-only", FieldID: "delivery", RelationID: createOnly.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}}},
 	})
 	must(t, err)
-	fresh, err := world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, workitemmodel.CreateWorkItemInput{
+	fresh, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "create-only", Title: "创建权限允许初始必填关联",
 		ExpectedCrossSpaceFieldBindingsRevision: &binding.Revision,
 		CrossSpaceFieldValues: map[string][]crossspacemodel.CrossSpaceFieldValue{

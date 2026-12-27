@@ -48,16 +48,17 @@ func TestNormalizeRecordCommentBodyAndMentions(t *testing.T) {
 }
 
 func TestCommentParentFilesAndReactions(t *testing.T) {
-	const legacy = "59ab53bd-c262-4beb-84c1-029115a1a74f"
-	if err := ValidateCommentParent(legacy, false); err != nil {
+	const parent = "01961409-0ed9-720a-a02a-100000000001"
+	const uuidV4 = "59ab53bd-c262-4beb-84c1-029115a1a74f"
+	if err := ValidateCommentParent(parent, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"", "invalid", strings.ToUpper(legacy), "00000000-0000-0000-0000-000000000000"} {
+	for _, id := range []string{"", "invalid", uuidV4, strings.ToUpper(parent), "00000000-0000-0000-0000-000000000000"} {
 		if err := ValidateCommentParent(id, false); !errs.HasCode(err, "invalid_comment_parent") {
 			t.Fatalf("invalid parent %q returned %v", id, err)
 		}
 	}
-	if err := ValidateCommentParent(legacy, true); !errs.HasCode(err, "invalid_comment_parent") {
+	if err := ValidateCommentParent(parent, true); !errs.HasCode(err, "invalid_comment_parent") {
 		t.Fatalf("top-level and parent filter returned %v", err)
 	}
 	files := make([]string, 11)
@@ -67,7 +68,7 @@ func TestCommentParentFilesAndReactions(t *testing.T) {
 	if err := ValidateRecordCommentFileIDs(files[:10]); err != nil {
 		t.Fatal(err)
 	}
-	for _, invalid := range [][]string{files, {legacy}, {strings.ToUpper(files[0])}, {files[0], files[0]}} {
+	for _, invalid := range [][]string{files, {uuidV4}, {strings.ToUpper(files[0])}, {files[0], files[0]}} {
 		_, _, err := NormalizeCommentContent("author", "text", nil, invalid)
 		if !errs.HasCode(err, "invalid_record_comment_files") {
 			t.Fatalf("invalid files %v returned %v", invalid, err)
@@ -89,12 +90,12 @@ func TestCommentRequestDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := CreateRecordCommentInput{Body: body, MentionMemberIDs: mentions}
-	old := sha256.Sum256([]byte("item\x00text\x00amy\x00zoe"))
-	if input.RequestDigest("item") != old {
-		t.Fatal("flat comment receipts must survive deployment")
+	root := sha256.Sum256([]byte("item\x00text\x00amy\x00zoe\x00\x00\x00"))
+	if input.RequestDigest("item") != root {
+		t.Fatal("root comment digest must include normalized mentions and empty parent and files")
 	}
 	input.FileIDs = []string{}
-	if input.RequestDigest("item") != old {
+	if input.RequestDigest("item") != root {
 		t.Fatal("omitted and empty files must match on creation")
 	}
 	input.ParentCommentID = "root"
@@ -102,7 +103,7 @@ func TestCommentRequestDigest(t *testing.T) {
 	input.FileIDs = []string{"first", "second"}
 	files := input.RequestDigest("item")
 	slices.Reverse(input.FileIDs)
-	if parent == old || files == parent || files == input.RequestDigest("item") || input.RequestDigest("other") == input.RequestDigest("item") {
+	if parent == root || files == parent || files == input.RequestDigest("item") || input.RequestDigest("other") == input.RequestDigest("item") {
 		t.Fatal("receipt must distinguish parent, ordered uploads and item")
 	}
 }

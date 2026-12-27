@@ -103,9 +103,6 @@ func (s *Service) UpdatePanoramaViewAccess(ctx context.Context, actor Actor, vie
 		if current.Revision != input.Revision {
 			return PanoramaViewAccessInput{}, stalePanoramaViewRevision()
 		}
-		if settings.GroupGrants == nil {
-			settings.GroupGrants = current.GroupGrants
-		}
 		if err := validateViewAccessLimit(settings); err != nil {
 			return PanoramaViewAccessInput{}, err
 		}
@@ -288,7 +285,7 @@ func validatePanoramaViewGroups(ctx context.Context, tx *sql.Tx, tenantID, space
 func normalizePanoramaViewScope(input *PanoramaViewInput) error {
 	switch input.Scope {
 	case "", viewScopeCondition:
-		input.Scope = ""
+		input.Scope = viewScopeCondition
 	case viewScopeFixed:
 	default:
 		return invalid("invalid_panorama_view_scope", "请选择条件范围或固定范围全景视图")

@@ -78,7 +78,7 @@ func TestProjectProjectConfigurationAuditDetails(t *testing.T) {
 		},
 		{
 			kind: "automation.rule_created",
-			raw:  `{"revision":1,"previousRevision":0,"enabled":true,"projectConfigRevision":2,"installationId":"private","trigger":{"eventType":"private"},"conditions":[{"value":"private"}],"action":{"values":{"title":"private"}}}`,
+			raw:  `{"revision":1,"previousRevision":0,"enabled":true,"projectConfigRevision":2,"installationId":"private","trigger":{"eventType":"private"},"conditionMatch":"all","conditions":[{"fieldId":"title","operator":"eq","value":"private"}],"actions":[{"kind":"set_fields","values":{"title":"private"}}]}`,
 			want: map[string]any{"revision": int64(1), "enabled": true, "projectConfigRevision": int64(2)},
 		},
 		{

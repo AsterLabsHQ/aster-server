@@ -52,7 +52,7 @@ func TestProjectAccessRequestsOnPostgres(t *testing.T) {
 	settings, err := repo.UpdateProjectSettings(ctx, owner, pid, definitionbiz.UpdateProjectSettingsInput{ExpectedName: project.Name, Name: "新名称"})
 	must(t, err)
 	if !settings.AccessRequestsEnabled {
-		t.Fatal("legacy save disabled intake")
+		t.Fatal("renaming with intake enabled disabled it")
 	}
 	project.Name = settings.Name
 	_, err = repo.SetSpaceMember(ctx, owner, space.ID, reviewer.MemberID(), "admin")
@@ -143,7 +143,14 @@ func TestProjectAccessRequestsOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = repo.DecideProjectAccessRequest(ctx, reviewer, pid, first.ID, reject)
 	requireStatus(t, err, http.StatusNotFound)
+	rename := definitionbiz.UpdateProjectSettingsInput{ExpectedName: project.Name, Name: "更名项目"}
 	setEnabled(false)
+	settings, err = repo.UpdateProjectSettings(ctx, owner, pid, rename)
+	must(t, err)
+	if settings.AccessRequestsEnabled || settings.Name != rename.Name {
+		t.Fatalf("rename after disabling requests: %+v", settings)
+	}
+	project.Name = settings.Name
 	rejected, err := repo.DecideProjectAccessRequest(ctx, owner, pid, first.ID, reject)
 	must(t, err)
 	if rejected.Status != "rejected" || rejected.Revision != 2 || rejected.DecidedByMemberID != admin.MemberID {
@@ -330,22 +337,6 @@ func TestProjectAccessDecisionConcurrencyOnPostgres(t *testing.T) {
 		t.Fatal("invitation grant was not processed")
 	}
 	assertClosed(project.ID, request.ID)
-
-	// An older writer can grant membership without closing the request during rollout.
-	for _, role := range []string{"viewer", "admin"} {
-		project, request = create("已有角色-" + role)
-		_, err = db.ExecContext(ctx, `INSERT INTO project_members (tenant_id,project_id,member_id,role)
-			VALUES ($1,$2,$3,$4)`, owner.TenantID(), project.ID, applicant.MemberID(), role)
-		must(t, err)
-		_, err = repo.DecideProjectAccessRequest(ctx, owner, project.ID, request.ID, approve)
-		must(t, err)
-		var got string
-		must(t, db.QueryRowContext(ctx, `SELECT role FROM project_members WHERE (tenant_id,project_id,member_id)=($1,$2,$3)`,
-			owner.TenantID(), project.ID, applicant.MemberID()).Scan(&got))
-		if role == "viewer" && got != "editor" || role == "admin" && got != "admin" {
-			t.Fatalf("approval changed %s to %s", role, got)
-		}
-	}
 
 	project, request = create("项目回收")
 	err = repo.RemoveSpaceMember(ctx, owner, space.ID, applicant.MemberID())

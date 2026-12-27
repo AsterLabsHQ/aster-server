@@ -94,7 +94,7 @@ JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.type_id,f
 	=(r.tenant_id,r.project_id,r.type_id,r.flow_config_revision,r.flow_key)
 LEFT JOIN LATERAL (
 	SELECT json_agg(json_build_object(
-		'id',n.def->>'id','mode',COALESCE(n.def->>'assigneeMode',''),'automatic',COALESCE(n.def->>'completion'='automatic',false),
+		'id',n.def->>'id','mode',n.def->>'assigneeMode','automatic',n.def->>'completion'='automatic',
 		'state',COALESCE(attempt.snapshot->>'state',''),'attempt',COALESCE(attempt.attempt,0),'chosen',choice.chosen,
 		'sourceRole',choice.source_role,'successorRole',EXISTS (
 			SELECT 1 FROM record_role_assignments dest
@@ -115,7 +115,7 @@ LEFT JOIN LATERAL (
 	LEFT JOIN LATERAL (
 		SELECT bool_or(peer.eligible AND peer.in_scope) AS eligible,
 			bool_or(NOT peer.eligible OR NOT (peer.in_scope OR peer.gains_role)) AS ineligible FROM (
-			SELECT (COALESCE(NULLIF(n.def->>'assigneeMode',''),'role_linked')<>'role_scope' OR EXISTS (
+			SELECT (n.def->>'assigneeMode'<>'role_scope' OR EXISTS (
 					SELECT 1 FROM record_role_assignments roster
 					WHERE (roster.tenant_id,roster.project_id,roster.record_id,roster.member_id)=($1,$2,r.id,pm.member_id)
 					AND (n.def->'roleIds') ? roster.role_id)) AS in_scope,
@@ -131,7 +131,7 @@ const handoverPeersSQL = `) AS eligible
 					=($1,$2,r.id,r.type_id,r.flow_config_revision,r.flow_key,n.def->>'id')
 				UNION ALL
 				SELECT a.member_id FROM record_role_assignments a
-				WHERE $10 AND choice.source_role AND COALESCE(NULLIF(n.def->>'assigneeMode',''),'role_linked')='role_linked'
+				WHERE $10 AND choice.source_role AND n.def->>'assigneeMode'='role_linked'
 					AND (a.tenant_id,a.project_id,a.record_id)=($1,$2,r.id) AND (n.def->'roleIds') ? a.role_id
 					AND NOT COALESCE(r.inactive_role_ids ? a.role_id,false)
 			) edge
@@ -142,8 +142,9 @@ const handoverPeersSQL = `) AS eligible
 		) peer
 	) peers ON true
 	WHERE (c.nodes IS NOT NULL OR c.roles IS NOT NULL)
+		AND n.def->>'completion' IN ('any', 'all', 'automatic')
 		AND r.status IS DISTINCT FROM flow.snapshot#>>'{nodeFlow,completedStatusId}'
-		AND (choice.chosen OR ($10 AND choice.source_role AND COALESCE(NULLIF(n.def->>'assigneeMode',''),'role_linked')='role_linked'))
+		AND (choice.chosen OR ($10 AND choice.source_role AND n.def->>'assigneeMode'='role_linked'))
 		AND attempt.snapshot->>'archivedByWorkflowMigration' IS DISTINCT FROM 'true'
 		AND COALESCE(attempt.snapshot->>'state','') NOT IN ('completed','skipped')
 ) owners ON true

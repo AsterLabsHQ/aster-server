@@ -66,7 +66,7 @@ func TestCrossProjectNodeStartsOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(project definitionmodel.Project, input workitemmodel.CreateWorkItemInput) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, "")
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, input, "")
 		must(t, err)
 		return record
 	}
