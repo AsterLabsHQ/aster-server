@@ -78,11 +78,22 @@ func (access recordAccess) forBatchRead(ctx context.Context, recordIDs []string,
 	if err != nil {
 		return recordAccess{}, err
 	}
+	return access.loadBatchRows(ctx, ids, lifecycle, revisions)
+}
+
+func (access recordAccess) loadBatchRows(ctx context.Context, ids []string, lifecycle authzsql.Lifecycle, revisions map[string]workitembiz.WorkItemRevision) (recordAccess, error) {
 	state := &recordBatchState{revisions: revisions, records: make(map[string]workitembiz.Record, len(ids)),
 		actions: make(map[string]recordActionAccess, len(ids))}
+	var flows map[string]recordFlowSnapshot
+	if access.actionRead != nil {
+		flows = access.actionRead.flows
+		ids = slices.Collect(maps.Keys(revisions))
+	}
 	rows, err := access.tx.QueryContext(ctx, recordQuery+` WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = ANY($3::uuid[]) AND `+
 		authzsql.RecordLifecycle(authzsql.Table("r"), lifecycle), access.actor.TenantID(), access.projectID, ids)
-	records, err := scanRows(rows, err, scanFullRecord)
+	records, err := scanRows(rows, err, func(row scanner) (workitembiz.Record, error) {
+		return scanRecordFlow(row, flows)
+	})
 	if err != nil {
 		return recordAccess{}, err
 	}

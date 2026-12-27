@@ -13,6 +13,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
@@ -122,15 +123,17 @@ func (s *Service) RecordTransitionTargets(ctx context.Context, actor workitembiz
 		if err != nil {
 			return err
 		}
-		access.projectDefinitions = make(recordProjectDefinitions)
-		access, err = access.forBatchCheck(ctx, recordIDs)
+		access, err = access.forActionRead(ctx, recordIDs, authzsql.Active, nil)
+		if err != nil {
+			return err
+		}
+		checker, err := access.targetReader(ctx, s.planningHooks.ReadTransitionGates)
 		if err != nil {
 			return err
 		}
 		result.ConfigRevision = revision
 		for _, id := range recordIDs {
-			item := workitembiz.RecordTransitionTargetItem{ID: id, Targets: []workitembiz.RecordTransitionTarget{}}
-			item.Code, item.Message, err = rejectionReason(s.checkRecordTransitionTargets(ctx, access, revision, &item))
+			item, err := checker.transitionItem(ctx, access, revision, id)
 			if err != nil {
 				return err
 			}
@@ -144,6 +147,13 @@ func (s *Service) RecordTransitionTargets(ctx context.Context, actor workitembiz
 	return result, nil
 }
 
+func (s *Service) transitionItem(ctx context.Context, access recordAccess, revision int64, id string) (workitembiz.RecordTransitionTargetItem, error) {
+	item := workitembiz.RecordTransitionTargetItem{ID: id, Targets: []workitembiz.RecordTransitionTarget{}}
+	var err error
+	item.Code, item.Message, err = rejectionReason(s.checkRecordTransitionTargets(ctx, access, revision, &item))
+	return item, err
+}
+
 func (s *Service) checkRecordTransitionTargets(ctx context.Context, access recordAccess, configRevision int64, item *workitembiz.RecordTransitionTargetItem) error {
 	if err := access.requireVisible(ctx, item.ID); err != nil {
 		return err
@@ -153,6 +163,9 @@ func (s *Service) checkRecordTransitionTargets(ctx context.Context, access recor
 		return err
 	}
 	item.Status = record.Status
+	if !access.admin && !access.projectEditor {
+		return forbidden("project_read_only", "当前成员没有项目写权限")
+	}
 	action, err := access.loadRecordActionAccess(ctx, record.ID)
 	if err != nil {
 		return err
@@ -227,7 +240,7 @@ func (access recordAccess) visibleTransitionForm(ctx context.Context, revision i
 	if !hasDetailFieldConditions(definition, kind.ID) {
 		return form, nil
 	}
-	formID, err := readFullRecordDetailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), record)
+	formID, err := access.actionRead.detailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), record)
 	if err != nil {
 		return nil, err
 	}

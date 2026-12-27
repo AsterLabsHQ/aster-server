@@ -381,6 +381,8 @@ type recordAccess struct {
 	projectDefinitions recordProjectDefinitions
 	// Imports also reuse distinct targets under the exclusive project lock.
 	checking *recordBatchState
+	// Only read-only capability and target projections share these facts.
+	actionRead *actionRead
 }
 
 func newRecordAccess(tx *sql.Tx, actor workitembiz.Actor, projectID string) recordAccess {
@@ -857,6 +859,9 @@ func (access recordAccess) allowsCreateAction(ctx context.Context, rule *configm
 	}
 	if !access.projectEditor {
 		return false, nil
+	}
+	if access.actionRead != nil && !lockGroups {
+		return access.matchesGroups(ctx, rule.GroupIDs, false)
 	}
 	return matchesPermissionGroup(ctx, access.tx, access.actor, access.projectID, "", rule.GroupIDs, lockGroups)
 }

@@ -1557,7 +1557,7 @@ func (access recordAccess) canChangeRecordType(ctx context.Context, configRevisi
 		record.ArchivedAt != nil || record.Termination != nil || record.Freeze != nil || (!access.admin && !access.projectEditor) {
 		return false, nil
 	}
-	human, err := authzread.IsHumanMemberTx(ctx, access.tx, access.actor.Subject)
+	human, err := access.humanMember(ctx)
 	if err != nil {
 		return false, err
 	}

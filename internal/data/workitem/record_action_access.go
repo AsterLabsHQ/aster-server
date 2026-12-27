@@ -10,7 +10,6 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
 
@@ -339,7 +338,7 @@ func (action recordActionAccess) lifecycleActions(ctx context.Context, access re
 		actions = append(actions, name)
 	}
 	if record.ArchivedAt == nil {
-		human, err := authzread.IsHumanMemberTx(ctx, access.tx, access.actor.Subject)
+		human, err := access.humanMember(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -355,7 +354,7 @@ func (action recordActionAccess) lifecycleActions(ctx context.Context, access re
 					}
 				}
 			} else {
-				moved, err := isRecordMovedSourceTx(ctx, access.tx, access.actor.TenantID(), access.projectID, record.ID)
+				moved, err := access.movedSource(ctx, record.ID)
 				if err != nil {
 					return nil, err
 				}
@@ -395,7 +394,7 @@ func (action recordActionAccess) allows(ctx context.Context, access recordAccess
 
 func (action recordActionAccess) allowsAction(ctx context.Context, access recordAccess, record workitembiz.Record, rule *configmodel.WorkItemActionRule, lockGroups, viewerGroups bool) (bool, error) {
 	return action.allowsActionWithGroups(access, record, rule, viewerGroups, func(groups []string) (bool, error) {
-		if access.checking != nil && access.checking.importMembers != nil && !access.writing && !lockGroups {
+		if !access.writing && !lockGroups && (access.actionRead != nil || access.checking != nil && access.checking.importMembers != nil) {
 			return access.matchesGroups(ctx, groups, false)
 		}
 		return matchesPermissionGroup(ctx, access.tx, access.actor, access.projectID, "", groups, lockGroups)

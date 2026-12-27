@@ -161,6 +161,7 @@ func (s *Service) WorkItemPlanningHooks() workitemtx.PlanningHooks {
 		return planningtx.WithWriter(ctx, s.Writer())
 	}
 	return workitemtx.PlanningHooks{
+		ReadTransitionGates: ReadTransitionGatesTx,
 		InsertTaskOnCreate: workitemtx.TaskOnCreateHooks{
 			ValidateTaskOwnerNode: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, parent workitemmodel.Record, ownerNodeID string, requireExistingParent bool) error {
 				ctx = bindCtx(ctx)

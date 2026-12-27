@@ -358,8 +358,29 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 		"unassigned":         {editor, workitemquery.RecordQueryInput{Unassigned: true}, "edc"},
 		"no match":           {editor, workitemquery.RecordQueryInput{Search: "zzz"}, ""},
 	} {
-		if got, _ := query(test.actor, test.input); got != test.want {
+		got, all := query(test.actor, test.input)
+		if got != test.want {
 			t.Errorf("%s: the cursor page is %q, want %q", name, got, test.want)
+		}
+		board, err := world.WorkItemQuery.GroupRecords(ctx, viewFixtureWorkItemCaller(t, test.actor), project.ID, workitemquery.RecordGroupInput{
+			Query: &test.input, GroupBy: workitemquery.RecordGroupBy{Property: "status"},
+			Windows: []workitemquery.RecordGroupWindow{{StatusID: "closed", Limit: 10}, {StatusID: "open", Limit: 10}, {StatusID: "unknown", Limit: 1}},
+		})
+		must(t, err)
+		if len(board.Windows) != 3 || board.Total != int64(len(all.Items)) {
+			t.Fatalf("%s: group count or window count disagrees with query", name)
+		}
+		for i, status := range []string{"closed", "open", "unknown"} {
+			window := board.Windows[i]
+			want := slices.DeleteFunc(slices.Clone(all.Items), func(item workitemquery.RecordQueryItem) bool { return item.Status != status })
+			if window.StatusID != status || window.Count != int64(len(want)) || window.Items == nil || len(window.Items) != len(want) {
+				t.Fatalf("%s: %s returned %d of %d, want %d", name, status, len(window.Items), window.Count, len(want))
+			}
+			for j, item := range want {
+				if !reflect.DeepEqual(window.Items[j].Record, item) {
+					t.Errorf("%s: %s card %d disagrees with query record %s", name, status, j, item.ID)
+				}
+			}
 		}
 		for offset := 0; offset <= len(test.want)+1; offset++ {
 			input := test.input
@@ -535,7 +556,8 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 	t.Run("board", func(t *testing.T) {
 		board, err := world.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewsmodel.ViewInput{
 			Name: "已估分的缺陷", Mode: "board", Visibility: "shared", TypeID: "bug",
-			Filter: &viewsmodel.RecordQueryFilter{FieldID: "score", Operator: "is_set"},
+			Columns: &[]string{"score"},
+			Filter:  &viewsmodel.RecordQueryFilter{FieldID: "score", Operator: "is_set"},
 			QuickFilters: []viewsmodel.ViewQuickFilter{{ID: "urgent", Name: "紧急",
 				Filter: &viewsmodel.RecordQueryFilter{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"urgent"`)}}},
 			Board: &viewsmodel.ProjectBoardViewSettings{
@@ -569,7 +591,20 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 		// The last item of each cell must be reachable with the ordinary query filters.
 		checkCells := func(actor testworld.Actor, result workitemquery.RecordGroupResult) {
 			t.Helper()
+			requested := input
+			requested.Limit = 1
 			for _, cell := range result.Cells {
+				requested.Windows = append(requested.Windows, workitemquery.RecordGroupWindow{
+					StatusID: cell.StatusID, LaneKey: cell.LaneKey, Offset: int(cell.Count) - 1, Limit: 1,
+				})
+			}
+			board, err := world.WorkItemQuery.GroupRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, requested)
+			must(t, err)
+			if len(board.Windows) != len(result.Cells) || board.Total != result.Total || board.ViewRevision != result.ViewRevision ||
+				!slices.Equal(board.ColumnLimits, result.ColumnLimits) {
+				t.Fatalf("trimming summaries changed board windows or WIP counts")
+			}
+			for i, cell := range result.Cells {
 				q := *input.Query
 				offset := int(cell.Count) - 1
 				q.StatusIDs, q.Offset, q.Limit, q.IncludeTotal = []string{cell.StatusID}, &offset, 1, true
@@ -587,7 +622,11 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 				}
 				page, err := world.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, q)
 				must(t, err)
-				if page.Total == nil || *page.Total != cell.Count || len(page.Items) != 1 || page.ViewRevision != result.ViewRevision {
+				window := board.Windows[i]
+				if page.Total == nil || *page.Total != cell.Count || len(page.Items) != 1 || page.ViewRevision != result.ViewRevision ||
+					window.Count != cell.Count || window.Offset != offset || len(window.Items) != 1 ||
+					len(window.Items[0].Record.Values) != 1 || window.Items[0].Record.Values["score"] == nil ||
+					!reflect.DeepEqual(window.Items[0].Record, page.Items[0]) || !reflect.DeepEqual(window.LaneKey, cell.LaneKey) {
 					t.Errorf("cell %+v disagrees with page %+v", cell, page)
 				}
 			}
@@ -617,10 +656,15 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 			requireDomainError(t, err, http.StatusBadRequest, "invalid_record_group")
 		}
 		input.SwimlaneBy = &workitemquery.RecordGroupBy{FieldID: "level"}
+		web := "web"
+		input.Windows = []workitemquery.RecordGroupWindow{{StatusID: "closed", LaneKey: &web, Limit: 1}, {StatusID: "closed", Limit: 1}}
 		if hidden := count(editor); hidden.Total != 4 || hidden.Unreadable != 4 || len(hidden.Cells)+len(hidden.Swimlanes) != 0 ||
+			len(hidden.Windows) != 2 || hidden.Windows[0].Count+hidden.Windows[1].Count != 0 ||
+			len(hidden.Windows[0].Items)+len(hidden.Windows[1].Items) != 0 ||
 			!slices.Equal(hidden.ColumnLimits, got.ColumnLimits) {
 			t.Fatalf("hidden field became a lane or changed the warnings: %+v", hidden)
 		}
+		input.Windows = nil
 		readable := count(admin)
 		if readable.Unreadable != 0 || len(readable.Cells) != 3 || len(readable.Swimlanes) != 2 ||
 			readable.Swimlanes[1].Key != nil || readable.Swimlanes[1].Count != 3 {
@@ -689,6 +733,7 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 			t.Fatalf("unexpected collaborator projection: %+v", visible)
 		}
 		input := property("status", &workitemquery.RecordQueryInput{ViewID: saved.ID})
+		input.Windows = []workitemquery.RecordGroupWindow{{StatusID: "open", Limit: 1}}
 		_, err = world.WorkItemQuery.GroupRecords(ctx, viewFixtureWorkItemCaller(t, editor), project.ID, input)
 		requireDomainError(t, err, http.StatusForbidden, "project_view_query_forbidden")
 		edit := viewsmodel.ProjectViewEditInput{ViewInput: visible.ViewInput, Revision: visible.SettingsRevision}
@@ -737,8 +782,44 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 	}
 
 	handler := memberTestHandler(t, world, editor, api.Config{WorkItemQuery: world.WorkItemQuery})
+	t.Run("member lanes over HTTP", func(t *testing.T) {
+		input := workitemquery.RecordGroupInput{
+			GroupBy: workitemquery.RecordGroupBy{Property: "status"}, SwimlaneBy: &workitemquery.RecordGroupBy{Property: "assignee"},
+			FieldIDs: &[]string{"score", "level"},
+			Windows: []workitemquery.RecordGroupWindow{
+				{StatusID: "closed", LaneKey: &editor.MemberID, Limit: 1},
+				{StatusID: "closed", LaneKey: &admin.MemberID, Limit: 2},
+				{StatusID: "open", Offset: 10, Limit: 1},
+				{StatusID: "closed", Limit: 1},
+			},
+		}
+		body, err := json.Marshal(input)
+		must(t, err)
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project.ID+"/records:group", bytes.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("group returned %d %s", response.Code, response.Body)
+		}
+		var board workitemquery.RecordGroupResult
+		must(t, json.Unmarshal(response.Body.Bytes(), &board))
+		pages := board.Windows
+		if board.Total != 5 || len(pages) != 4 || len(pages[0].Items) != 1 || len(pages[1].Items) != 2 ||
+			pages[2].Count != 3 || pages[2].Offset != 10 || pages[2].Items == nil || len(pages[2].Items) != 0 ||
+			pages[3].Count != 0 || pages[3].Items == nil || len(pages[3].Items) != 0 {
+			t.Fatalf("unexpected lane sizes or offsets, total %d", board.Total)
+		}
+		card := pages[0].Items[0]
+		if card.Record.ID != ids["a"] || !reflect.DeepEqual(card, pages[1].Items[1]) ||
+			len(card.Record.Values) != 1 || string(card.Record.Values["score"]) != "1" ||
+			slices.Contains(card.Capabilities.WritableFieldIDs, "level") {
+			t.Fatal("shared card or field projection differs between lanes")
+		}
+	})
 	for _, test := range []struct{ path, body, want string }{
 		{"group", `{"query":{"typeIds":["bug"]},"groupBy":{"property":"status"}}`, `"total":5,"unreadable":0,"groups":[{"key":"open","count":3,"statusName":"待处理","statusCategory":"todo"},{"key":"closed","count":2,"statusName":"已关闭","statusCategory":"done"}]`},
+		{"group", `{"groupBy":{"property":"status"},"windows":[{"statusId":"closed","limit":1}],"fieldIds":[]}`, `"values":{}`},
 		{"group", `{"query":{"typeIds":["bug"]},"groupBy":{"fieldId":"labels"},"search":"网关","limit":10}`, `"groups":[{"key":"api 网关","count":1}]}`},
 		{"group", `{"query":{"typeIds":["bug"]},"groupBy":{"property":"status"},"swimlaneBy":{"fieldId":"priority"}}`, `"cells":[{"statusId":"open","laneKey":"urgent","count":1}`},
 		{"query", `{"offset":4,"positionOf":"` + ids["b"] + `","includeTotal":true}`, `"total":5,"position":3`},

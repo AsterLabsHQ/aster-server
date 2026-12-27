@@ -666,6 +666,7 @@ func (s *Service) finishRecordCreation(ctx context.Context, access recordAccess,
 
 type recordUpdate struct {
 	workitemtx.UpdateRecordTxInput
+	actionRead                      *actionRead
 	workItemRevision                workitembiz.WorkItemRevision
 	scheduleProvided                bool
 	batch                           bool
@@ -1107,6 +1108,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		archivedAt := recordArchiveTime()
 		result.ArchivedAt = &archivedAt
 	}
+	input.actionRead = access.actionRead
 	values, historicalSubmission, err := prepareRecordValues(ctx, tx, actor.TenantID(), projectID, configRevision,
 		access.memberID(), before, input, form, input.removedDeliverableLinks, access.projectDefinitions)
 	if err != nil {
@@ -1159,7 +1161,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		if err := access.checkAutomationRecordAudience(ctx, result); err != nil {
 			return workitembiz.Record{}, err
 		}
-	} else if dryRun {
+	} else if dryRun && access.actionRead == nil {
 		if err := access.checkProspectiveRecordAudience(ctx, result); err != nil {
 			return workitembiz.Record{}, err
 		}
@@ -1188,6 +1190,11 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		}
 	}
 	if dryRun {
+		// Target discovery supplies only the status. Visibility inputs are unchanged
+		// and the caller needs the verdict, not a second projection of the item.
+		if access.actionRead != nil {
+			return result, nil
+		}
 		if input.batch {
 			if input.Status != nil {
 				if err := updateRecordAttachmentClaims(ctx, tx, actor, projectID, result, changedIDs, true, input.batchTransitionAttachmentClaims); err != nil {

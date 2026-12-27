@@ -354,24 +354,57 @@ func recordNodeFlow(ctx context.Context, tx *sql.Tx, tenantID, projectID, record
 }
 
 func loadRecordNodeState(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, nodes []configmodel.ProjectWorkflowNode) (recordNodeState, error) {
-	nodeIDs := make([]string, 0, len(nodes))
-	for _, node := range nodes {
-		nodeIDs = append(nodeIDs, node.ID)
+	states, err := loadNodeStates(ctx, tx, tenantID, projectID, map[string][]configmodel.ProjectWorkflowNode{recordID: nodes})
+	return states[recordID], err
+}
+
+func loadNodeStates(ctx context.Context, tx *sql.Tx, tenantID, projectID string, records map[string][]configmodel.ProjectWorkflowNode) (map[string]recordNodeState, error) {
+	wanted := make(map[string][]string, len(records))
+	for id, nodes := range records {
+		ids := make([]string, 0, len(nodes))
+		for _, node := range nodes {
+			ids = append(ids, node.ID)
+		}
+		wanted[id] = ids
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT ON (position) snapshot FROM (
-		SELECT latest.position, latest.snapshot
-		FROM unnest($4::text[]) AS node(id)
-		CROSS JOIN LATERAL (
-			SELECT position, snapshot FROM record_node_attempts
-			WHERE tenant_id = $1 AND project_id = $2 AND record_id = $3 AND node_id = node.id
-			ORDER BY attempt DESC LIMIT 1
-		) latest
-		UNION ALL
-		(SELECT position, snapshot FROM record_node_attempts
-		 WHERE tenant_id = $1 AND project_id = $2 AND record_id = $3
-		 ORDER BY position DESC LIMIT $5)
-	) attempts ORDER BY position`, tenantID, projectID, recordID, nodeIDs, recordNodeAttemptPage+1)
-	return scanRecordNodeAttempts(rows, err)
+	raw, err := json.Marshal(wanted)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT target.id, item.snapshot
+	FROM jsonb_each($3::jsonb) AS target(id, nodes)
+	CROSS JOIN LATERAL (
+		SELECT DISTINCT ON (position) position, snapshot FROM (
+			SELECT latest.position, latest.snapshot
+			FROM jsonb_array_elements_text(target.nodes) AS node(id)
+			CROSS JOIN LATERAL (
+				SELECT position, snapshot FROM record_node_attempts
+				WHERE tenant_id=$1 AND project_id=$2 AND record_id=target.id::uuid AND node_id=node.id
+				ORDER BY attempt DESC LIMIT 1
+			) latest
+			UNION ALL
+			(SELECT position, snapshot FROM record_node_attempts
+			 WHERE tenant_id=$1 AND project_id=$2 AND record_id=target.id::uuid
+			 ORDER BY position DESC LIMIT $4)
+		) attempts ORDER BY position
+	) item ORDER BY target.id, item.position`, tenantID, projectID, string(raw), recordNodeAttemptPage+1)
+	states := make(map[string]recordNodeState, len(records))
+	_, err = scanRows(rows, err, func(row scanner) (struct{}, error) {
+		var id string
+		var raw []byte
+		if err := row.Scan(&id, &raw); err != nil {
+			return struct{}{}, err
+		}
+		var attempt configmodel.RecordNodeAttempt
+		if err := json.Unmarshal(raw, &attempt); err != nil {
+			return struct{}{}, err
+		}
+		state := states[id]
+		state.Attempts = append(state.Attempts, attempt)
+		states[id] = state
+		return struct{}{}, nil
+	})
+	return states, err
 }
 
 func loadActiveRecordNodeAttempts(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (recordNodeState, error) {

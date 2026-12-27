@@ -96,7 +96,7 @@ func NewWithIdentityKey(conn *sql.DB, key []byte, workItemOptions ...workitem.Op
 		Search:        querysearch.NewService(tx),
 		SearchWrite:   searchdata.NewService(tx),
 
-		WorkItemQuery:    queryworkitem.NewService(tx),
+		WorkItemQuery:    workitemproviders.NewQueryService(tx),
 		WorkItemProjects: workitemproviders.NewProjectReader(tx),
 	}
 }

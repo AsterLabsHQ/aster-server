@@ -21,10 +21,9 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
-	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
-	queryworkitem "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
 	platformschema "github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/internal/service/httperr"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/workitemqueryfixture"
 )
 
 func openWorkItemTestDB(t *testing.T, ctx context.Context) *sql.DB {
@@ -301,7 +300,7 @@ func TestWorkItemQuerySingleCrossExportAndTwoWorldNonInterferenceOnPostgres(t *t
 	defer cancel()
 	db := openWorkItemTestDB(t, ctx)
 	db.SetMaxOpenConns(4)
-	svc := queryworkitem.NewService(platformdb.NewTxManager(db))
+	svc := workitemqueryfixture.New(db)
 
 	wA := seedWorld(t, ctx, db, "worlda", false)
 	wB := seedWorld(t, ctx, db, "worldb", true)

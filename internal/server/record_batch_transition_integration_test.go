@@ -13,6 +13,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	identitymodel "github.com/AsterLabsHQ/aster-server/internal/biz/identity/model"
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -230,6 +231,53 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 	const unknown = "019232bc-0080-7000-8003-000000000001"
 	sealed := workitembiz.RecordTransitionTarget{Status: "sealed", HasForm: true, RequiresForm: true, Code: "field_write_forbidden"}
 	reachable := targets(editorServer, http.StatusOK, missingValue.ID, batchDenied.ID, transitionDenied.ID, roleDenied.ID, node.ID, old.ID, unknown)
+	t.Run("board actions", func(t *testing.T) {
+		for _, actor := range []testworld.Actor{editor, viewer} {
+			before := counts()
+			handler := memberTestHandler(t, world, actor, api.Config{WorkItemQuery: world.WorkItemQuery})
+			request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project.ID+"/records:group",
+				strings.NewReader(`{"groupBy":{"property":"status"},"windows":[{"statusId":"queued","limit":10},{"statusId":"open","limit":10}]}`))
+			request.Header.Set("Content-Type", "application/json")
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusOK || strings.Contains(response.Body.String(), privateOld) || strings.Contains(response.Body.String(), privateNew) {
+				t.Fatalf("board returned %d or exposed a private form value", response.Code)
+			}
+			var board workitemquery.RecordGroupResult
+			must(t, json.Unmarshal(response.Body.Bytes(), &board))
+			ids := []string{missingValue.ID, batchDenied.ID, transitionDenied.ID, roleDenied.ID, node.ID, old.ID}
+			capabilities, err := world.WorkItems.RecordCapabilities(ctx, workItemActorForAPITest(t, actor), project.ID, ids)
+			must(t, err)
+			if board.ConfigRevision != capabilities.ConfigRevision || len(board.Windows) != 2 || before != counts() {
+				t.Fatal("board changed history or used a different configuration")
+			}
+			checked := 0
+			for _, page := range board.Windows {
+				for _, card := range page.Items {
+					i := slices.Index(ids, card.Record.ID)
+					if i < 0 {
+						continue
+					}
+					checked++
+					targets := card.TransitionTargets
+					if card.Record.Values[privateField] != nil || !reflect.DeepEqual(card.Capabilities, capabilities.Items[i]) {
+						t.Errorf("incorrect field projection or permissions for %s", card.Record.ID)
+					}
+					if actor.MemberID == editor.MemberID {
+						if !reflect.DeepEqual(targets, reachable[card.Record.ID]) {
+							t.Errorf("board actions disagree with transition targets for %s", card.Record.ID)
+						}
+					} else if targets.Code != "project_read_only" || targets.BatchAllowed || targets.Targets == nil ||
+						len(targets.Targets)+len(targets.NodeTargets) != 0 || targets.Status != card.Record.Status {
+						t.Errorf("viewer got unexpected transition targets for %s", card.Record.ID)
+					}
+				}
+			}
+			if checked != len(ids) {
+				t.Fatalf("checked %d of %d cards for %s", checked, len(ids), actor.MemberID)
+			}
+		}
+	})
 	for id, want := range map[string]workitembiz.RecordTransitionTargetItem{
 		missingValue.ID:     {Status: "open", BatchAllowed: true, Targets: []workitembiz.RecordTransitionTarget{{Status: target, Allowed: true, HasForm: true, RequiresForm: true}, sealed}},
 		batchDenied.ID:      {Status: "open", Targets: []workitembiz.RecordTransitionTarget{{Status: target, Allowed: true, HasForm: true, RequiresForm: true}, sealed}},

@@ -116,7 +116,17 @@ func (s *Service) checkLifecycleChange(ctx context.Context, access recordAccess,
 }
 
 func (access recordAccess) checkArchive(ctx context.Context, record workitembiz.Record, earlier []string) error {
-	err := checkRecordArchiveReferences(ctx, access.tx, access.actor.TenantID(), access.projectID, record, earlier)
+	var references map[string]archiveReferences
+	if access.actionRead != nil {
+		references = access.actionRead.archive
+	} else {
+		var err error
+		references, err = loadArchiveReferences(ctx, access.tx, access.actor.TenantID(), access.projectID, []string{record.ID}, earlier)
+		if err != nil {
+			return err
+		}
+	}
+	err := references[record.ID].check(record)
 	return access.recycleDependencyError(err, "record_archive_blocked", "此工作项仍有依赖，暂时无法归档")
 }
 
@@ -163,48 +173,50 @@ func recordArchiveTime() time.Time {
 	return time.Now().UTC().Truncate(time.Microsecond)
 }
 
-func checkRecordArchiveReferences(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitembiz.Record, earlier []string) error {
-	var activeChildren bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+type archiveReferences struct {
+	activeChildren, linked, activeDependents bool
+}
+
+func loadArchiveReferences(ctx context.Context, tx *sql.Tx, tenantID, projectID string, ids, earlier []string) (map[string]archiveReferences, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT target.id, EXISTS (
 		SELECT 1 FROM tasks t JOIN records child USING (tenant_id, project_id, id)
-		WHERE t.tenant_id = $1 AND t.project_id = $2 AND t.owner_id = $3 AND child.archived_at IS NULL
+		WHERE t.tenant_id = $1 AND t.project_id = $2 AND t.owner_id = target.id AND child.archived_at IS NULL
 		AND child.deleted_at IS NULL
 		AND child.id <> ALL(COALESCE($4::uuid[], ARRAY[]::uuid[]))
-	)`, tenantID, projectID, record.ID, earlier).Scan(&activeChildren); err != nil {
-		return err
-	}
-	if activeChildren {
-		return conflict("record_has_active_children", "请先归档此工作项下尚未归档的子任务")
-	}
-	var linked bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM record_plan_activity_dependencies d
-		WHERE (d.tenant_id,d.project_id,d.target_record_id)=($1,$2,$3) AND d.predecessor_record_id<>$3
+	), EXISTS (SELECT 1 FROM record_plan_activity_dependencies d
+		WHERE (d.tenant_id,d.project_id,d.target_record_id)=($1,$2,target.id) AND d.predecessor_record_id<>target.id
 		UNION ALL SELECT 1 FROM record_plan_activity_dependencies d
-		WHERE (d.tenant_id,d.project_id,d.predecessor_record_id)=($1,$2,$3) AND d.target_record_id<>$3
+		WHERE (d.tenant_id,d.project_id,d.predecessor_record_id)=($1,$2,target.id) AND d.target_record_id<>target.id
 		UNION ALL SELECT 1 FROM cross_project_plan_dependencies d
-		WHERE (d.tenant_id,d.target_project_id)=($1,$2) AND (d.target_record_id=$3 OR d.target_root_record_id=$3)
+		WHERE (d.tenant_id,d.target_project_id)=($1,$2) AND (d.target_record_id=target.id OR d.target_root_record_id=target.id)
 		UNION ALL SELECT 1 FROM cross_project_plan_dependencies d
-		WHERE (d.tenant_id,d.predecessor_project_id)=($1,$2) AND (d.predecessor_record_id=$3 OR d.predecessor_root_record_id=$3))`,
-		tenantID, projectID, record.ID).Scan(&linked); err != nil {
-		return err
-	}
-	if linked {
-		return conflict("record_has_plan_activity_dependencies", "归档前请先解除涉及此工作项的计划活动依赖")
-	}
-	if statusCategory(record.Workflow, record.Status) == "done" {
-		return nil
-	}
-	var activeDependents bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		WHERE (d.tenant_id,d.predecessor_project_id)=($1,$2) AND (d.predecessor_record_id=target.id OR d.predecessor_root_record_id=target.id)), EXISTS (
 		SELECT 1 FROM task_dependencies d JOIN records successor
 		  ON (successor.tenant_id, successor.project_id, successor.id) = (d.tenant_id, d.project_id, d.task_id)
-		WHERE d.tenant_id = $1 AND d.project_id = $2 AND d.predecessor_id = $3 AND successor.archived_at IS NULL
+		WHERE d.tenant_id = $1 AND d.project_id = $2 AND d.predecessor_id = target.id AND successor.archived_at IS NULL
 		AND successor.deleted_at IS NULL
 		AND successor.id <> ALL(COALESCE($4::uuid[], ARRAY[]::uuid[]))
-	)`, tenantID, projectID, record.ID, earlier).Scan(&activeDependents); err != nil {
-		return err
+	)
+	FROM unnest($3::uuid[]) AS target(id)`, tenantID, projectID, ids, earlier)
+	result := make(map[string]archiveReferences, len(ids))
+	_, err = scanRows(rows, err, func(row scanner) (struct{}, error) {
+		var id string
+		var refs archiveReferences
+		err := row.Scan(&id, &refs.activeChildren, &refs.linked, &refs.activeDependents)
+		result[id] = refs
+		return struct{}{}, err
+	})
+	return result, err
+}
+
+func (refs archiveReferences) check(record workitembiz.Record) error {
+	if refs.activeChildren {
+		return conflict("record_has_active_children", "请先归档此工作项下尚未归档的子任务")
 	}
-	if activeDependents {
+	if refs.linked {
+		return conflict("record_has_plan_activity_dependencies", "归档前请先解除涉及此工作项的计划活动依赖")
+	}
+	if statusCategory(record.Workflow, record.Status) != "done" && refs.activeDependents {
 		return conflict("record_has_active_dependents", "此工作项仍有未归档的后续任务，请先完成此工作项或归档后续任务")
 	}
 	return nil

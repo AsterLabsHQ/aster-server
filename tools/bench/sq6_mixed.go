@@ -15,6 +15,7 @@ import (
 	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	queryworkitem "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
@@ -167,7 +168,7 @@ func executeSQ6Mixed(ctx context.Context, db, observer *sql.DB, manifest Manifes
 	tx := platformdb.NewTxManager(db)
 	load := sq6Load{
 		workItems: benchmarkWorkItems(tx, benchmarkCrossSpace(db).Hooks()),
-		query:     queryworkitem.NewService(tx), manifest: manifest, topics: topics, scopes: projectIDs,
+		query:     workitemproviders.NewQueryService(tx), manifest: manifest, topics: topics, scopes: projectIDs,
 		operations: make(map[string]*opBucket, len(sq6OperationNames)), read: &opBucket{}, write: &opBucket{},
 	}
 	for _, name := range sq6OperationNames {

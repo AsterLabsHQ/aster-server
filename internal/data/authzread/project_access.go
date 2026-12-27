@@ -361,30 +361,93 @@ func AllEffectiveFieldPolicies(ctx context.Context, tx *sql.Tx, tenantID, projec
 	return scanFieldPolicies(rows)
 }
 
-func scanFieldPolicies(rows *sql.Rows) (map[string]FieldPolicy, error) {
-	type fieldPolicyRow struct {
-		id     string
-		policy FieldPolicy
+// Preload resolves all types in a single page, including the pinned fields that
+// are missing from the current definitions.
+func (cache *FieldPolicyCache) Preload(ctx context.Context, tx *sql.Tx, tenantID, projectID string, fields map[string]map[string]bool) error {
+	types := make([]string, 0, len(fields))
+	for typeID := range fields {
+		types = append(types, typeID)
+		cache.active[typeID] = make(map[string]FieldPolicy)
+		cache.retired[typeID] = make(map[string]*FieldPolicy)
 	}
+	rows, err := tx.QueryContext(ctx, authzsql.BatchFieldPoliciesSQL, tenantID, projectID, types)
+	if err != nil {
+		return err
+	}
+	items, err := platformdb.ScanRows(rows, scanBatchFieldPolicy)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		cache.active[item.typeID][item.id] = item.policy
+	}
+	missing := make(map[string][]string)
+	for typeID, ids := range fields {
+		for id := range ids {
+			if _, found := cache.active[typeID][id]; !found {
+				missing[typeID] = append(missing[typeID], id)
+				cache.retired[typeID][id] = nil
+			}
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(missing)
+	if err != nil {
+		return err
+	}
+	rows, err = tx.QueryContext(ctx, authzsql.BatchRetiredFieldPoliciesSQL, tenantID, projectID, string(raw))
+	if err != nil {
+		return err
+	}
+	items, err = platformdb.ScanRows(rows, scanBatchFieldPolicy)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		cache.retired[item.typeID][item.id] = &item.policy
+	}
+	return nil
+}
+
+type fieldPolicyRow struct {
+	id, typeID string
+	policy     FieldPolicy
+}
+
+func scanBatchFieldPolicy(row platformdb.RowScanner) (fieldPolicyRow, error) {
+	return scanFieldPolicy(row, true)
+}
+
+func scanFieldPolicy(row platformdb.RowScanner, withType bool) (fieldPolicyRow, error) {
+	var item fieldPolicyRow
+	var readRoles, writeRoles, readGroups, writeGroups []byte
+	targets := []any{&item.id, &readRoles, &writeRoles, &readGroups, &writeGroups}
+	if withType {
+		targets = append(targets, &item.typeID)
+	}
+	if err := row.Scan(targets...); err != nil {
+		return fieldPolicyRow{}, err
+	}
+	if err := json.Unmarshal(readRoles, &item.policy.ReadRoles); err != nil {
+		return fieldPolicyRow{}, err
+	}
+	if err := json.Unmarshal(writeRoles, &item.policy.WriteRoles); err != nil {
+		return fieldPolicyRow{}, err
+	}
+	if err := json.Unmarshal(readGroups, &item.policy.ReadGroups); err != nil {
+		return fieldPolicyRow{}, err
+	}
+	if err := json.Unmarshal(writeGroups, &item.policy.WriteGroups); err != nil {
+		return fieldPolicyRow{}, err
+	}
+	return item, nil
+}
+
+func scanFieldPolicies(rows *sql.Rows) (map[string]FieldPolicy, error) {
 	items, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (fieldPolicyRow, error) {
-		var item fieldPolicyRow
-		var readRoles, writeRoles, readGroups, writeGroups []byte
-		if err := row.Scan(&item.id, &readRoles, &writeRoles, &readGroups, &writeGroups); err != nil {
-			return fieldPolicyRow{}, err
-		}
-		if err := json.Unmarshal(readRoles, &item.policy.ReadRoles); err != nil {
-			return fieldPolicyRow{}, err
-		}
-		if err := json.Unmarshal(writeRoles, &item.policy.WriteRoles); err != nil {
-			return fieldPolicyRow{}, err
-		}
-		if err := json.Unmarshal(readGroups, &item.policy.ReadGroups); err != nil {
-			return fieldPolicyRow{}, err
-		}
-		if err := json.Unmarshal(writeGroups, &item.policy.WriteGroups); err != nil {
-			return fieldPolicyRow{}, err
-		}
-		return item, nil
+		return scanFieldPolicy(row, false)
 	})
 	if err != nil {
 		return nil, err

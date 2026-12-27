@@ -1063,32 +1063,49 @@ func resolveBusinessLineNodeGrant(ctx context.Context, access recordAccess, reco
 			return "", err
 		}
 	}
-	var role string
-	err := access.tx.QueryRowContext(ctx, `WITH RECURSIVE ancestors(space_id, id, parent_id, active, depth) AS (
+	if access.actionRead != nil {
+		return access.actionRead.nodes[record.ID].delegation, nil
+	}
+	roles, err := access.businessLineNodeGrants(ctx, []string{record.ID}, []string{record.BusinessLineID})
+	return roles[record.ID], err
+}
+
+func (access recordAccess) businessLineNodeGrants(ctx context.Context, ids, lines []string) (map[string]string, error) {
+	rows, err := access.tx.QueryContext(ctx, `SELECT wanted.id, grant_role.name
+	FROM unnest($3::uuid[], $6::text[]) AS wanted(id, line)
+	CROSS JOIN LATERAL (WITH RECURSIVE ancestors(space_id, id, parent_id, active, depth) AS (
 		SELECT line.space_id, line.id, line.parent_id, line.active, 1
 		FROM records record
 		JOIN projects project ON (project.tenant_id, project.id, project.space_id)
 			= (record.tenant_id, record.project_id, record.business_line_space_id)
 		JOIN space_business_lines line ON (line.tenant_id, line.space_id, line.id)
 			= (record.tenant_id, project.space_id, record.business_line_id)
-		WHERE (record.tenant_id, record.project_id, record.id, record.business_line_id) = ($1, $2, $3, $4)
+		WHERE (record.tenant_id, record.project_id, record.id, record.business_line_id) = ($1, $2, wanted.id, wanted.line)
 			AND record.archived_at IS NULL
 		UNION ALL
 		SELECT parent.space_id, parent.id, parent.parent_id, parent.active, child.depth + 1
 		FROM ancestors child
 		JOIN space_business_lines parent ON (parent.tenant_id, parent.space_id, parent.id) = ($1, child.space_id, child.parent_id)
-		WHERE child.depth < $6
+		WHERE child.depth < $5
 	)
 	SELECT COALESCE((
 		SELECT grant_entry.role FROM ancestors line
 		JOIN space_business_line_node_grants grant_entry ON (grant_entry.tenant_id, grant_entry.space_id, grant_entry.business_line_id, grant_entry.member_id)
-			= ($1, line.space_id, line.id, $5)
+			= ($1, line.space_id, line.id, $4)
 		JOIN tenant_members member ON (member.tenant_id, member.id) = (grant_entry.tenant_id, grant_entry.member_id)
 		WHERE (line.depth = 1 OR grant_entry.include_descendants) AND member.disabled_at IS NULL
 			AND (SELECT bool_and(active) AND bool_or(parent_id IS NULL) FROM ancestors)
 		ORDER BY (grant_entry.role = 'super_admin') DESC LIMIT 1
-	), '')`, access.actor.TenantID(), access.projectID, record.ID, record.BusinessLineID, access.memberID(), definitionmodel.MaxBusinessLineDepth).Scan(&role)
-	return role, err
+	), '')) AS grant_role(name)`,
+		access.actor.TenantID(), access.projectID, ids, access.memberID(), definitionmodel.MaxBusinessLineDepth, lines)
+	result := make(map[string]string, len(ids))
+	_, err = scanRows(rows, err, func(row scanner) (struct{}, error) {
+		var id, role string
+		err := row.Scan(&id, &role)
+		result[id] = role
+		return struct{}{}, err
+	})
+	return result, err
 }
 
 const activeRecordNodeEditorSQL = `pm.role IN ('admin','editor') AND m.disabled_at IS NULL`

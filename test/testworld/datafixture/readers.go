@@ -10,13 +10,13 @@ import (
 	viewsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/views"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	searchbiz "github.com/AsterLabsHQ/aster-server/internal/biz/search"
+	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	querymetrics "github.com/AsterLabsHQ/aster-server/internal/data/query/metrics"
 	querypanorama "github.com/AsterLabsHQ/aster-server/internal/data/query/panorama"
 	queryschedule "github.com/AsterLabsHQ/aster-server/internal/data/query/schedule"
 	querysearch "github.com/AsterLabsHQ/aster-server/internal/data/query/search"
 	queryviews "github.com/AsterLabsHQ/aster-server/internal/data/query/views"
-	queryworkitem "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
 	searchdata "github.com/AsterLabsHQ/aster-server/internal/data/search"
 )
 
@@ -52,5 +52,5 @@ func NewMetricsReader(db *sql.DB) metricsquery.Reader {
 
 // NewWorkItemQueryReader constructs the read-only work-item query/export service backed by db.
 func NewWorkItemQueryReader(db *sql.DB) workitemquery.Reader {
-	return queryworkitem.NewService(platformdb.NewTxManager(db))
+	return workitemproviders.NewQueryService(platformdb.NewTxManager(db))
 }

@@ -14,17 +14,19 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
 // Service provides read-only single-project work-item queries, cross-project
 // work-item queries, and CSV/XLSX record exports.
 type Service struct {
-	tx *platformdb.TxManager
+	tx    *platformdb.TxManager
+	cards workitemtx.CardReader
 }
 
 // NewService constructs a read-only work-item query service backed by tx.
-func NewService(tx *platformdb.TxManager) *Service {
-	return &Service{tx: tx}
+func NewService(tx *platformdb.TxManager, cards workitemtx.CardReader) *Service {
+	return &Service{tx: tx, cards: cards}
 }
 
 const tenantMemberActiveSQL = authzsql.TenantMemberActiveSQL

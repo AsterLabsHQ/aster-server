@@ -62,43 +62,49 @@ func (s *Service) QueryRecords(ctx context.Context, caller workitemquery.Caller,
 			}
 			page.Total = &total
 		}
-		if len(page.Items) == 0 {
-			return nil
-		}
-		scopes := make([]recordHierarchyScope, len(page.Items))
-		ids := make([]string, len(page.Items))
-		for i, item := range page.Items {
-			scopes[i] = recordHierarchyScope{projectID: access.projectID, recordID: item.ID, admin: access.admin}
-			ids[i] = item.ID
-		}
-		revisions, err := access.loadWorkItemRevisions(ctx, ids)
-		if err != nil {
-			return err
-		}
-		hierarchy, err := loadRecordHierarchySummaries(ctx, tx, caller.Subject, scopes)
-		if err != nil {
-			return err
-		}
-		for i, summary := range hierarchy {
-			item := &page.Items[i]
-			item.Parent, item.ChildCount = summary.parent, &summary.childCount
-			item.SprintID = summary.SprintID
-			item.Schedule, item.Termination, item.Freeze = summary.Schedule, summary.Termination, summary.Freeze
-			item.StatusName, item.StatusCategory, item.StatusColor = summary.StatusName, summary.StatusCategory, summary.StatusColor
-			if summary.Termination != nil || summary.Freeze != nil {
-				item.CanEdit = false
-			}
-			item.WorkItemRevision = revisions[item.ID]
-			if item.WorkItemRevision == "" {
-				return invisibleRecord()
-			}
-		}
-		return nil
+		return access.completeRecords(ctx, page.Items)
 	})
 	if err != nil {
 		return workitemquery.RecordQueryPage{}, err
 	}
 	return page, nil
+}
+
+// completeRecords attaches the caller-bound and related-record facts to a page
+// or to the distinct records selected across several board windows.
+func (access readAccess) completeRecords(ctx context.Context, items []workitemquery.RecordQueryItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	scopes := make([]recordHierarchyScope, len(items))
+	ids := make([]string, len(items))
+	for i, item := range items {
+		scopes[i] = recordHierarchyScope{projectID: access.projectID, recordID: item.ID, admin: access.admin}
+		ids[i] = item.ID
+	}
+	revisions, err := access.loadWorkItemRevisions(ctx, ids)
+	if err != nil {
+		return err
+	}
+	hierarchy, err := loadRecordHierarchySummaries(ctx, access.tx, access.caller.Subject, scopes)
+	if err != nil {
+		return err
+	}
+	for i, summary := range hierarchy {
+		item := &items[i]
+		item.Parent, item.ChildCount = summary.parent, &summary.childCount
+		item.SprintID = summary.SprintID
+		item.Schedule, item.Termination, item.Freeze = summary.Schedule, summary.Termination, summary.Freeze
+		item.StatusName, item.StatusCategory, item.StatusColor = summary.StatusName, summary.StatusCategory, summary.StatusColor
+		if summary.Termination != nil || summary.Freeze != nil {
+			item.CanEdit = false
+		}
+		item.WorkItemRevision = revisions[item.ID]
+		if item.WorkItemRevision == "" {
+			return invisibleRecord()
+		}
+	}
+	return nil
 }
 
 // Normalization and cursor helpers.
@@ -154,7 +160,7 @@ func normalizeRecordQuery(input *workitemquery.RecordQueryInput) error {
 		return err
 	}
 	if input.FieldIDs != nil {
-		fields, err := configengine.NormalizeRecordQueryIDs(*input.FieldIDs, 84)
+		fields, err := configengine.NormalizeRecordQueryIDs(*input.FieldIDs, workitemquery.MaxRecordQueryFields)
 		if err != nil {
 			return err
 		}
@@ -717,7 +723,11 @@ func readFormulaQueryRows(ctx context.Context, access readAccess, ids []string, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := readProjectedRowsByIDs(ctx, access, ids, requested, formulaTypeIDs, includeProjectMetadata)
+	mode := exportProjection
+	if includeProjectMetadata {
+		mode = recordProjection
+	}
+	rows, err := readProjectedRowsByIDs(ctx, access, ids, requested, formulaTypeIDs, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -1699,13 +1709,21 @@ func (plan projectRecordQuery) queryCandidateIDs(ctx context.Context, limit int)
 	return platformdb.ScanRows(rows, scanString)
 }
 
+type projectionMode uint8
+
+const (
+	recordProjection projectionMode = iota
+	exportProjection
+	operandProjection
+)
+
 func readProjectedRowsByIDs(
 	ctx context.Context,
 	access readAccess,
 	ids []string,
 	requested *[]string,
 	formulaTypeIDs []string,
-	includeProjectMetadata bool,
+	mode projectionMode,
 ) ([]recordQueryRow, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -1717,12 +1735,18 @@ func readProjectedRowsByIDs(
 	visible := authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)
 	fieldRead := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(3), authzsql.Param(4))
 
+	// Formula predicates already supply the transitive input field list.
+	// Keep unrelated attributes out of the bounded candidate set.
+	expand := ""
+	if mode != operandProjection {
+		expand = ` OR r.type_id = ANY($8::text[])`
+	}
 	valuesExpr := `CASE WHEN (NOT $6::boolean AND cardinality($7::text[]) = 0) THEN '{}'::jsonb ELSE COALESCE((
 		SELECT jsonb_object_agg(field.id, r.attributes->field.id)
 		FROM field_defs field
 		WHERE (field.tenant_id, field.project_id, field.type_id) = (r.tenant_id, r.project_id, r.type_id)
 		  AND field.kind <> 'formula' AND r.attributes ? field.id AND ` + fieldRead + `
-		  AND ($6::boolean OR field.id = ANY($7::text[]) OR (cardinality($8::text[]) > 0 AND r.type_id = ANY($8::text[])))
+		  AND ($6::boolean OR field.id = ANY($7::text[])` + expand + `)
 	), '{}'::jsonb) END`
 	readableExpr := `CASE WHEN cardinality($8::text[]) > 0 AND r.type_id = ANY($8::text[]) THEN COALESCE((
 		SELECT jsonb_agg(field.id)
@@ -1735,7 +1759,7 @@ func readProjectedRowsByIDs(
 		rows *sql.Rows
 		err  error
 	)
-	if includeProjectMetadata {
+	if mode == recordProjection {
 		stmt := `WITH selected AS MATERIALIZED (
 			SELECT ` + sqlSelectedColumnsMeta + `
 			FROM records r
@@ -1760,7 +1784,7 @@ func readProjectedRowsByIDs(
 		return nil, err
 	}
 	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (recordQueryRow, error) {
-		return scanRecordQueryProjection(row, includeProjectMetadata)
+		return scanRecordQueryProjection(row, mode == recordProjection)
 	})
 }
 

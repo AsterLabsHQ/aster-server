@@ -96,6 +96,10 @@ func scanFullRecord(row scanner) (workitembiz.Record, error) {
 }
 
 func scanFullRecordWithPrefix(row scanner, prefix ...any) (workitembiz.Record, error) {
+	return scanRecordFlow(row, nil, prefix...)
+}
+
+func scanRecordFlow(row scanner, flows map[string]recordFlowSnapshot, prefix ...any) (workitembiz.Record, error) {
 	var result workitembiz.Record
 	var values, assignees, predecessors, flow, roles, inactiveRoleIDs []byte
 	var schedule Schedule
@@ -167,6 +171,9 @@ func scanFullRecordWithPrefix(row scanner, prefix ...any) (workitembiz.Record, e
 		return workitembiz.Record{}, err
 	}
 	snapshot.Apply(&result, result.WorkflowID)
+	if flows != nil && snapshot.NodeFlow != nil {
+		flows[result.ID] = snapshot
+	}
 	return result, nil
 }
 

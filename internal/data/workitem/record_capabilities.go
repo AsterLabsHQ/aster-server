@@ -35,16 +35,14 @@ func (s *Service) RecordCapabilities(ctx context.Context, actor workitembiz.Acto
 		if err != nil {
 			return err
 		}
-		access.projectDefinitions = make(recordProjectDefinitions)
-		access, err = access.forBatchRead(ctx, recordIDs, authzsql.NotDeleted)
+		access, err = access.forActionRead(ctx, recordIDs, authzsql.NotDeleted, nil)
 		if err != nil {
 			return err
 		}
 		check := recordCapabilityCheck{access: access, configRevision: revision, canEdit: canEdit}
 		result.ConfigRevision = revision
 		for _, id := range recordIDs {
-			item := workitembiz.RecordCapabilityItem{ID: id, Actions: []string{}, WritableFieldIDs: []string{}}
-			item.Code, item.Message, err = rejectionReason(check.load(ctx, &item))
+			item, err := check.item(ctx, id)
 			if err != nil {
 				return err
 			}
@@ -62,6 +60,13 @@ type recordCapabilityCheck struct {
 	access         recordAccess
 	configRevision int64
 	canEdit        bool
+}
+
+func (check recordCapabilityCheck) item(ctx context.Context, id string) (workitembiz.RecordCapabilityItem, error) {
+	item := workitembiz.RecordCapabilityItem{ID: id, Actions: []string{}, WritableFieldIDs: []string{}}
+	var err error
+	item.Code, item.Message, err = rejectionReason(check.load(ctx, &item))
+	return item, err
 }
 
 func (check recordCapabilityCheck) load(ctx context.Context, item *workitembiz.RecordCapabilityItem) error {
@@ -139,7 +144,7 @@ func (check recordCapabilityCheck) writableFieldIDs(ctx context.Context, record 
 	fields := projectTypeFields(definition, kind)
 	// Skip business-line lookups when no detail form can lock a cell.
 	if hasDetailFieldConditions(definition, kind.ID) {
-		formID, err := readFullRecordDetailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), record)
+		formID, err := access.actionRead.detailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), record)
 		if err != nil {
 			return nil, err
 		}

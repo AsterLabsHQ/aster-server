@@ -509,6 +509,14 @@ func checkUnavailableAttachmentSubmission(ctx context.Context, tx *sql.Tx, tenan
 		if err != nil || len(ids) == 0 {
 			return invalidAttachmentReference()
 		}
+		if input.actionRead != nil {
+			for _, id := range ids {
+				if !input.actionRead.bindings[attachmentKey{record.ID, field.ID, id}] {
+					return invalidAttachmentReference()
+				}
+			}
+			continue
+		}
 		var claimed int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM record_file_bindings
 			WHERE (tenant_id, project_id, record_id, field_id) = ($1, $2, $3, $4) AND file_id = ANY($5::uuid[])`,
@@ -557,7 +565,7 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 		}
 		currentFields = projectTypeFields(definition, kind)
 		if len(input.Values) > 0 || hasDetailFieldConditions(definition, kind.ID) {
-			formID, err := readFullRecordDetailFormID(ctx, tx, tenantID, projectID, kind, memberID, before)
+			formID, err := input.actionRead.detailFormID(ctx, tx, tenantID, projectID, kind, memberID, before)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -616,9 +624,13 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 	if err != nil {
 		return nil, nil, err
 	}
-	if input.importMembers != nil {
+	active := input.importMembers
+	if input.actionRead != nil {
+		active = input.actionRead.members
+	}
+	if active != nil {
 		for id := range members {
-			if !input.importMembers[id] {
+			if !active[id] {
 				return nil, nil, invalid("invalid_member_reference", "人员字段新引用的人员必须是当前项目的有效成员")
 			}
 		}

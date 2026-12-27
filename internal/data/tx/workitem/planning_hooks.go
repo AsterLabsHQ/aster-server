@@ -71,11 +71,13 @@ type PlanDeliverableAndScheduleHooks struct {
 	ApplyCrossSpaceNodeSchedule                  func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, record workitemmodel.Record, nodeID string, expectedPlanRevision int64, schedule *workitemmodel.Schedule, audit CrossSpaceEventAudit) error
 }
 
-// PlanningHooks groups ONLY the 5 narrow cross-domain write hooks pointing to
-// unextracted planning tables (tasks, pending cross-project date rules, node
-// preset dependencies, deleted-record plan cleanup, and plan deliverables /
-// schedule / task templates).
+// TransitionGateReader prepares read-only predecessor and deliverable checks for a set of records.
+type TransitionGateReader func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, ids []string,
+	flows map[string]workitemmodel.RecordFlowSnapshot) (PlanDeliverableAndScheduleHooks, error)
+
+// PlanningHooks binds planning operations used by the work item service.
 type PlanningHooks struct {
+	ReadTransitionGates           TransitionGateReader
 	InsertTaskOnCreate            TaskOnCreateHooks
 	RecordPendingDateRuleOnCreate PendingDateRuleOnCreateHooks
 	InsertNodePresetDependencies  func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, flow configmodel.ProjectNodeFlow) error
