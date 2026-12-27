@@ -568,10 +568,19 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 				inventory.writePolicy[tok.value] = column
 			}
 		}
-		inventory.Views = append(inventory.Views, SQLView{
+		view := SQLView{
 			Name: definition.name, Source: definition.location(definition.tokens[0].line),
 			Reads: reads(body, knownRelations), Calls: sqlRoutineCalls(body, knownRoutines),
-		})
+		}
+		// A migration can replace a view. The last definition is the active one.
+		index := slices.IndexFunc(inventory.Views, func(v SQLView) bool { return v.Name == view.Name })
+		if index < 0 {
+			inventory.Views = append(inventory.Views, view)
+		} else if sqlIs(definition.tokens, 0, "create", "or", "replace", "view") {
+			inventory.Views[index] = view
+		} else {
+			return SQLInventory{}, fmt.Errorf("duplicate view %s", view.Name)
+		}
 	}
 	for _, definition := range functions {
 		routine, err := inspectSQLFunction(definition, routineOwners[definition.name], knownRelations, knownRoutines, reads)

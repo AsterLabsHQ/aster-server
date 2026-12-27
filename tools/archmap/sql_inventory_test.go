@@ -151,7 +151,9 @@ CREATE OR REPLACE FUNCTION project_scope_is_active(scope_tenant text, scope_proj
 BEGIN
     RETURN true;
 END;
-$check$ LANGUAGE plpgsql;`)
+$check$ LANGUAGE plpgsql;
+CREATE VIEW replaced_check AS SELECT id FROM tenants;
+CREATE OR REPLACE VIEW replaced_check AS SELECT id FROM projects;`)
 	inventory, err := InspectServiceSQLInventory(root)
 	if err != nil {
 		t.Fatal(err)
@@ -160,6 +162,15 @@ $check$ LANGUAGE plpgsql;`)
 		return v.Name == "migration_check" && v.Source == path+":2" && slices.Equal(v.Reads, []string{"tenants"})
 	}) {
 		t.Fatal("missing incremental view or wrong source")
+	}
+	var replaced []SQLView
+	for _, view := range inventory.Views {
+		if view.Name == "replaced_check" {
+			replaced = append(replaced, view)
+		}
+	}
+	if len(replaced) != 1 || replaced[0].Source != path+":18" || !slices.Equal(replaced[0].Reads, []string{"projects"}) {
+		t.Fatalf("replaced view = %+v", replaced)
 	}
 	index := slices.IndexFunc(inventory.Functions, func(fn SQLFunction) bool {
 		return fn.Signature == "project_scope_is_active()"
