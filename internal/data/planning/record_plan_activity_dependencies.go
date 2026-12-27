@@ -162,7 +162,7 @@ func (access planAccess) requirePlanActivityEndpoints(ctx context.Context, rootI
 		nodeRows = append(nodeRows, endpoint.ID())
 	}
 	if restricted := restrictedRecordPlanScheduleNodeIDs(flow, nodeRows); !access.admin && len(restricted) > 0 {
-		root, err := findRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, rootID)
+		root, err := lookupRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, rootID, !access.writing && !access.actor.IsApplication())
 		if err != nil {
 			return err
 		}

@@ -17,8 +17,8 @@ func validRelatedViewSource(viewID, sourceID string) bool {
 	return viewID == "" && sourceID == "" || crossspacemodel.ValidIdentifier(viewID) && crossspacemodel.ValidIdentifier(sourceID)
 }
 
-func (s *Service) readCrossSpaceLinkAnchorAccess(ctx context.Context, tx *sql.Tx, actor actor, projectID, recordID string) (crossspacemodel.LinkReadAnchor, error) {
-	return s.collaborators.LinkRead.LoadAnchor(ctx, tx, actor, projectID, recordID)
+func (s *Service) readCrossSpaceLinkAnchorAccess(ctx context.Context, tx *sql.Tx, actor actor, projectID, recordID string, activeOnly bool) (crossspacemodel.LinkReadAnchor, error) {
+	return s.collaborators.LinkRead.LoadAnchor(ctx, tx, actor, projectID, recordID, activeOnly)
 }
 
 func (s *Service) ListCrossSpaceRecordLinks(ctx context.Context, actor actor, projectID, recordID string, input crossspacebiz.CrossSpaceLinkQueryInput) (crossspacebiz.CrossSpaceLinkPage, error) {
@@ -42,7 +42,7 @@ func (s *Service) ListCrossSpaceRecordLinks(ctx context.Context, actor actor, pr
 		return crossspacebiz.CrossSpaceLinkPage{}, err
 	}
 	defer tx.Rollback()
-	anchor, err := s.readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID)
+	anchor, err := s.readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID, actor.IsApplication())
 	if err != nil {
 		return crossspacebiz.CrossSpaceLinkPage{}, err
 	}
@@ -236,7 +236,7 @@ func (s *Service) ListCrossSpaceLinkCandidates(ctx context.Context, actor actor,
 		}
 		return page, tx.Commit()
 	}
-	anchor, err := s.readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID)
+	anchor, err := s.readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID, true)
 	if err != nil {
 		return crossspacebiz.CrossSpaceCandidatePage{}, err
 	}
@@ -284,7 +284,7 @@ func (s *Service) listCrossSpaceViewCandidates(ctx context.Context, tx *sql.Tx, 
 	if err := s.collaborators.LinkRead.AuthorizeCandidateForm(ctx, tx, actor, projectID); err != nil {
 		return crossspacebiz.CrossSpaceCandidatePage{}, err
 	}
-	anchor, err := s.readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID)
+	anchor, err := s.readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID, true)
 	if err != nil {
 		return crossspacebiz.CrossSpaceCandidatePage{}, err
 	}

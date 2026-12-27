@@ -39,7 +39,7 @@ func (s *Service) RecordAttachments(ctx context.Context, actor workitembiz.Actor
 			WHERE (b.tenant_id,b.project_id)=($1,$2) AND b.record_id=ANY($5::uuid[])
 				AND u.state='committed' AND field.kind='attachment'
 				AND jsonb_typeof(r.attributes->field.id)='array' AND (r.attributes->field.id) ? b.file_id::text
-				AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)+` AND `+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(3), authzsql.Param(4))+`
+				AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.NotDeleted)+` AND `+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(3), authzsql.Param(4))+`
 			ORDER BY u.created_at, u.id`,
 			actor.TenantID(), projectID, access.memberID(), access.admin, recordIDs)
 		if err != nil {

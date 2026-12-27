@@ -100,7 +100,7 @@ func (s *Service) LocalRelatedViewCreateOptions(ctx context.Context, actor worki
 		if err := access.checkRecordVisibility(ctx, recordID, authzsql.Active); err != nil {
 			return err
 		}
-		view, err := resolveRecordLinkView(ctx, access, recordID, revision, viewID, sourceID)
+		view, err := resolveRecordLinkView(ctx, access, recordID, revision, viewID, sourceID, false)
 		if err != nil {
 			return err
 		}
@@ -271,7 +271,7 @@ func loadRecordLinkViewAttach(ctx context.Context, tx *sql.Tx, actor workitembiz
 	if err := access.requireRecordVisibility(ctx, anchorID, true); err != nil {
 		return recordAccess{}, nil, err
 	}
-	view, err := resolveRecordLinkView(ctx, access, anchorID, revision, guard.ViewID, guard.SourceID)
+	view, err := resolveRecordLinkView(ctx, access, anchorID, revision, guard.ViewID, guard.SourceID, false)
 	if err != nil {
 		return recordAccess{}, nil, err
 	}

@@ -43,20 +43,12 @@ func (s *Service) ListRecordLinks(ctx context.Context, actor workitembiz.Actor, 
 		}
 		access := newRecordAccess(tx, actor, projectID)
 		access.admin = admin
-		var anchored bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records r
-			WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $5) AND r.archived_at IS NULL AND `+
-			authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.NotDeleted)+`)`,
-			actor.TenantID(), projectID, access.memberID(), access.admin, recordID).Scan(&anchored)
-		if err != nil {
+		if err := access.requireRecordVisibility(ctx, recordID, actor.IsApplication()); err != nil {
 			return err
-		}
-		if !anchored {
-			return missing("record_not_found", "工作项不存在或无法访问")
 		}
 		var view *recordLinkView
 		if input.ViewID != "" {
-			view, err = resolveRecordLinkView(ctx, access, recordID, revision, input.ViewID, input.SourceID)
+			view, err = resolveRecordLinkView(ctx, access, recordID, revision, input.ViewID, input.SourceID, !actor.IsApplication())
 			if err != nil {
 				return err
 			}
@@ -159,7 +151,7 @@ func queryRecordLinkPage(ctx context.Context, access recordAccess, anchorID stri
 		JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
 		JOIN records anchor ON (anchor.tenant_id, anchor.project_id, anchor.type_id, anchor.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
 		JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
-		WHERE l.tenant_id = $1 AND l.project_id = $2 AND l.source_id = $5 AND anchor.archived_at IS NULL AND r.archived_at IS NULL
+		WHERE l.tenant_id = $1 AND l.project_id = $2 AND l.source_id = $5 AND anchor.deleted_at IS NULL AND r.archived_at IS NULL
 		AND ` + rowVis + `
 		AND (definition.target_field_id IS NULL OR $4::boolean OR EXISTS (
 			SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
@@ -177,7 +169,7 @@ func queryRecordLinkPage(ctx context.Context, access recordAccess, anchorID stri
 		JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
 		JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
 		JOIN records anchor ON (anchor.tenant_id, anchor.project_id, anchor.type_id, anchor.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
-		WHERE l.tenant_id = $1 AND l.project_id = $2 AND l.target_id = $5 AND anchor.archived_at IS NULL AND r.archived_at IS NULL
+		WHERE l.tenant_id = $1 AND l.project_id = $2 AND l.target_id = $5 AND anchor.deleted_at IS NULL AND r.archived_at IS NULL
 		AND ` + rowVis + `
 		AND (definition.target_field_id IS NULL OR $4::boolean OR EXISTS (
 			SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =

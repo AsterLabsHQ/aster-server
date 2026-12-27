@@ -43,14 +43,15 @@ func (s *Service) RecordPlanWithOptions(ctx context.Context, actor planningbiz.A
 		if err != nil {
 			return err
 		}
-		if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
+		activeOnly := actor.IsApplication()
+		if err := access.requireRecordVisibility(ctx, recordID, activeOnly); err != nil {
 			return err
 		}
-		root, err := findRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+		root, err := lookupRecord(ctx, tx, actor.TenantID(), projectID, recordID, !activeOnly)
 		if err != nil {
 			return err
 		}
-		configRevision, canEdit := formAuthority.revision, formAuthority.canEdit
+		configRevision, canEdit := formAuthority.revision, formAuthority.canEdit && root.ArchivedAt == nil
 		if canEdit {
 			action, err := access.loadRecordActionAccess(ctx, root.ID)
 			if err != nil {
@@ -61,9 +62,12 @@ func (s *Service) RecordPlanWithOptions(ctx context.Context, actor planningbiz.A
 				return err
 			}
 		}
-		canReplaceSettings, err := access.canReplaceRecordPlanSettings(ctx)
-		if err != nil {
-			return err
+		var canReplaceSettings bool
+		if root.ArchivedAt == nil {
+			canReplaceSettings, err = access.canReplaceRecordPlanSettings(ctx)
+			if err != nil {
+				return err
+			}
 		}
 		settings, err := loadRecordPlanSettingsProjection(ctx, tx, actor.TenantID(), projectID, recordID, canReplaceSettings)
 		if err != nil {
@@ -277,7 +281,7 @@ func hasVisibleRecordPlan(ctx context.Context, access planAccess, root workitemm
 	if err != nil {
 		return false, err
 	}
-	authority, err := loadRecordPlanDraftAccess(ctx, scope, access, configRevision, root.ID, access.admin || access.projectEditor)
+	authority, err := loadRecordPlanDraftAccess(ctx, scope, access, configRevision, root.ID, access.admin || access.projectEditor, false)
 	if err != nil || !authority.canEdit {
 		return false, err
 	}
@@ -733,7 +737,7 @@ func loadVisiblePlanDeliverableTargets(ctx context.Context, access planAccess, a
 		JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
 		JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
 		JOIN records anchor ON (anchor.tenant_id, anchor.project_id, anchor.type_id, anchor.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
-		WHERE l.tenant_id = $1 AND l.project_id = $2 AND l.target_id = $5 AND anchor.archived_at IS NULL AND r.archived_at IS NULL
+		WHERE l.tenant_id = $1 AND l.project_id = $2 AND l.target_id = $5 AND anchor.deleted_at IS NULL AND r.archived_at IS NULL
 		AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.NotDeleted)+`
 		AND (definition.target_field_id IS NULL OR $4::boolean OR EXISTS (
 			SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
@@ -745,7 +749,7 @@ func loadVisiblePlanDeliverableTargets(ctx context.Context, access planAccess, a
 		JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
 		JOIN records anchor ON (anchor.tenant_id, anchor.project_id, anchor.type_id, anchor.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
 		JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
-		WHERE l.tenant_id = $1 AND l.project_id = $2 AND l.source_id = $5 AND anchor.archived_at IS NULL AND r.archived_at IS NULL
+		WHERE l.tenant_id = $1 AND l.project_id = $2 AND l.source_id = $5 AND anchor.deleted_at IS NULL AND r.archived_at IS NULL
 		AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.NotDeleted)+`
 		AND (definition.target_field_id IS NULL OR $4::boolean OR EXISTS (
 			SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =

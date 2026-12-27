@@ -20,7 +20,8 @@ func RelatedViewSettingsCommands() viewstx.RelatedViewSettingsCollaborators {
 			})
 		},
 		AuthorizeRead: func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, projectID, recordID, viewID string) (viewsmodel.RelatedViewSettingsContext, error) {
-			anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, relatedViewSettingsActor(actor), projectID, recordID)
+			subject := relatedViewSettingsActor(actor)
+			anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, subject, projectID, recordID, subject.IsApplication())
 			if err != nil {
 				return viewsmodel.RelatedViewSettingsContext{}, err
 			}
@@ -40,7 +41,7 @@ func RelatedViewSettingsCommands() viewstx.RelatedViewSettingsCollaborators {
 			if expectedRevision != revision {
 				return viewsmodel.RelatedViewSettingsContext{}, conflict("stale_config_revision", "项目配置已更新，请重新打开关联视图")
 			}
-			record, err := loadCrossSpaceLinkRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+			record, err := loadCrossSpaceLinkRecord(ctx, tx, actor.TenantID(), projectID, recordID, false)
 			if err != nil {
 				return viewsmodel.RelatedViewSettingsContext{}, err
 			}
@@ -55,7 +56,7 @@ func relatedViewSettingsActor(actor viewsmodel.Actor) workitembiz.Actor {
 }
 
 func loadRelatedViewSettingsAuthority(ctx context.Context, anchor crossSpaceLinkReadAnchor, viewID, expectedFormID string, write bool) (viewsmodel.RelatedViewSettingsContext, error) {
-	view, err := findConfiguredDetailLinkView(ctx, anchor.access, anchor.ID, anchor.configRevision, viewID)
+	view, err := findConfiguredDetailLinkView(ctx, anchor.access, anchor.ID, anchor.configRevision, viewID, anchor.archived)
 	if err != nil {
 		return viewsmodel.RelatedViewSettingsContext{}, err
 	}
@@ -66,6 +67,8 @@ func loadRelatedViewSettingsAuthority(ctx context.Context, anchor crossSpaceLink
 	if err != nil {
 		return viewsmodel.RelatedViewSettingsContext{}, err
 	}
+	// Settings of an archived anchor can be read but not changed.
+	allowed = allowed && !anchor.archived
 	if write && !allowed {
 		return viewsmodel.RelatedViewSettingsContext{}, forbidden("related_view_settings_forbidden", "当前成员无权修改此关联视图的设置")
 	}

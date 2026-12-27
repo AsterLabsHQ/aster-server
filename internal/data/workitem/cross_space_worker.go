@@ -105,7 +105,7 @@ func loadCrossSpaceSyncRecord(ctx context.Context, access recordAccess, recordID
 	if err := access.checkRecordVisibility(ctx, recordID, authzsql.Active); err != nil {
 		return result, err
 	}
-	record, err := loadCrossSpaceLinkRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
+	record, err := loadCrossSpaceLinkRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID, false)
 	if err != nil {
 		return result, err
 	}

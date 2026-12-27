@@ -14,7 +14,7 @@ import (
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 )
 
-func (s *Service) readRecordPlanDraft(ctx context.Context, actor planningbiz.Actor, projectID, recordID string, run func(recordPlanDraftAccess) error) error {
+func (s *Service) readRecordPlanDraft(ctx context.Context, actor planningbiz.Actor, projectID, recordID string, includeArchived bool, run func(recordPlanDraftAccess) error) error {
 	return s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
 		scope, err := recordAuthorizationContext(tx, actor, projectID, "record_plan_draft.read")
 		if err != nil {
@@ -27,7 +27,7 @@ func (s *Service) readRecordPlanDraft(ctx context.Context, actor planningbiz.Act
 		access := newPlanAccess(scope.Transaction(), actor, scope.ProjectID(), s.workItemWriter(), s.projectEvents, s.automationDates)
 		access.admin = form.role == "admin"
 		access.projectEditor = form.role == "editor"
-		authority, err := loadRecordPlanDraftAccess(ctx, scope, access, form.revision, recordID, form.canEdit)
+		authority, err := loadRecordPlanDraftAccess(ctx, scope, access, form.revision, recordID, form.canEdit, includeArchived)
 		if err != nil {
 			return err
 		}
@@ -139,7 +139,7 @@ func (s *Service) loadRecordPlanDraftWrite(ctx context.Context, tx *sql.Tx, acto
 			return failure(err)
 		}
 	}
-	draft, err := loadRecordPlanDraftAccess(ctx, scope, access, configRevision, recordID, true)
+	draft, err := loadRecordPlanDraftAccess(ctx, scope, access, configRevision, recordID, true, false)
 	if err != nil {
 		return failure(err)
 	}
@@ -173,17 +173,17 @@ func (s *Service) loadRecordPlanDraftWrite(ctx context.Context, tx *sql.Tx, acto
 	return ctx, draft, state, nil
 }
 
-func loadRecordPlanDraftAccess(ctx context.Context, scope authz.Context[sql.Tx], access planAccess, configRevision int64, rootID string, canWrite bool) (recordPlanDraftAccess, error) {
+func loadRecordPlanDraftAccess(ctx context.Context, scope authz.Context[sql.Tx], access planAccess, configRevision int64, rootID string, canWrite, includeArchived bool) (recordPlanDraftAccess, error) {
 	result := recordPlanDraftAccess{authorization: scope, access: access, configRevision: configRevision}
-	if err := access.requireRecordVisibility(ctx, rootID, true); err != nil {
+	if err := access.requireRecordVisibility(ctx, rootID, !includeArchived); err != nil {
 		return result, err
 	}
-	root, err := findRecord(ctx, access.tx, access.tenantID(), access.projectID, rootID)
+	root, err := lookupRecord(ctx, access.tx, access.tenantID(), access.projectID, rootID, includeArchived)
 	if err != nil {
 		return result, err
 	}
 	result.root = root
-	if !canWrite || configRevision == 0 || root.Termination != nil || root.Freeze != nil {
+	if !canWrite || configRevision == 0 || root.ArchivedAt != nil || root.Termination != nil || root.Freeze != nil {
 		return result, nil
 	}
 	action, err := access.loadRecordActionAccess(ctx, rootID)

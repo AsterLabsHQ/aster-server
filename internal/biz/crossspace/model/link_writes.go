@@ -92,6 +92,7 @@ type RelatedViewFieldAdjustment struct {
 }
 
 // LinkRecord is the cross-space projection of a work item after its access has been checked.
+// Archived is set only for reads, which members may make on an archived work item.
 type LinkRecord struct {
 	CrossSpaceRecordEndpoint
 	EventValues    map[string]json.RawMessage `json:"-"`
@@ -100,6 +101,7 @@ type LinkRecord struct {
 	DraftValues    []byte
 	DraftPathLinks []byte
 	TypeDisabled   bool
+	Archived       bool
 }
 
 func (record LinkRecord) Matches(endpoint CrossSpaceRelationEndpoint) bool {

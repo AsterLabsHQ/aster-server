@@ -54,10 +54,11 @@ func (s *Service) CompareRecordPlanBaselines(ctx context.Context, actor planning
 		if err != nil {
 			return err
 		}
-		if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
+		activeOnly := actor.IsApplication()
+		if err := access.requireRecordVisibility(ctx, recordID, activeOnly); err != nil {
 			return err
 		}
-		root, err := findRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+		root, err := lookupRecord(ctx, tx, actor.TenantID(), projectID, recordID, !activeOnly)
 		if err != nil {
 			return err
 		}

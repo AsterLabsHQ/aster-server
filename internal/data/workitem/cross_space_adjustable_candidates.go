@@ -107,7 +107,7 @@ func (s *Service) crossSpaceViewAdjustableCandidate(ctx context.Context, anchor 
 		return false, nil, err
 	}
 	tx, tenantID := peer.access.tx, peer.access.actor.TenantID()
-	counterpart, err := loadCrossSpaceLinkRecord(ctx, tx, tenantID, item.ProjectID, recordID)
+	counterpart, err := loadCrossSpaceLinkRecord(ctx, tx, tenantID, item.ProjectID, recordID, false)
 	if err != nil {
 		return false, nil, err
 	}

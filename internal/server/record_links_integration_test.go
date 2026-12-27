@@ -145,6 +145,9 @@ func TestRecordLinkPagesOnPostgres(t *testing.T) {
 		_, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, app), project.ID, hidden.ID, workitemmodel.RecordLinkQueryInput{})
 		requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	}
+	if kept := read(member, archived.ID, workitemmodel.RecordLinkQueryInput{}); len(kept.Items) != 1 || kept.Items[0].Record.ID != anchor.ID || kept.Items[0].Direction != "inbound" {
+		t.Fatalf("a member cannot read the links of an archived work item: %+v", kept)
+	}
 	if owned := read(member, participating.ID, workitemmodel.RecordLinkQueryInput{}); len(owned.Items) != 1 || owned.Items[0].Record.ID != anchor.ID || owned.Items[0].Direction != "inbound" {
 		t.Fatalf("member lost links from an authorized participant-only anchor: %+v", owned)
 	}

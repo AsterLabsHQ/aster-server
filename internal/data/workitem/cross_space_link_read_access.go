@@ -58,12 +58,12 @@ func (s *Service) CrossSpaceLinkReadAccess(scopes crossspacetx.CandidateScopeEva
 	}
 }
 
-func loadCrossSpaceLinkReadAnchor(ctx context.Context, tx *sql.Tx, actor crossspacemodel.Actor, projectID, recordID string) (crossspacemodel.LinkReadAnchor, error) {
+func loadCrossSpaceLinkReadAnchor(ctx context.Context, tx *sql.Tx, actor crossspacemodel.Actor, projectID, recordID string, activeOnly bool) (crossspacemodel.LinkReadAnchor, error) {
 	subject, err := crossSpaceWorkItemActor(actor)
 	if err != nil {
 		return crossspacemodel.LinkReadAnchor{}, err
 	}
-	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, subject, projectID, recordID)
+	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, subject, projectID, recordID, activeOnly)
 	if err != nil {
 		return crossspacemodel.LinkReadAnchor{}, err
 	}
@@ -84,7 +84,7 @@ func (s *Service) resolveCrossSpaceLinkReadView(ctx context.Context, tx *sql.Tx,
 	anchor := crossSpaceLinkReadAnchor{
 		crossSpaceLinkRecord: crossSpaceLinkRecord{
 			CrossSpaceRecordEndpoint: input.CrossSpaceRecordEndpoint, flowKey: input.FlowKey, businessLineID: input.BusinessLineID,
-			draftValues: input.DraftValues, draftPathLinks: input.DraftPathLinks, typeDisabled: input.TypeDisabled,
+			draftValues: input.DraftValues, draftPathLinks: input.DraftPathLinks, typeDisabled: input.TypeDisabled, archived: input.Archived,
 		},
 		configRevision: input.ConfigRevision, access: access,
 	}

@@ -61,12 +61,13 @@ func (s *Service) ListCrossProjectPlanDateRules(ctx context.Context, actor plann
 		}
 		access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents, s.automationDates)
 		access.admin = admin
-		if err := access.requireRecordVisibility(ctx, rootID, true); err != nil {
+		if err := access.requireRecordVisibility(ctx, rootID, actor.IsApplication()); err != nil {
 			return maskCrossProjectPlanDateRuleMissing(err)
 		}
 		page = planningbiz.CrossProjectPlanDateRulePage{Items: make([]CrossProjectPlanDateRule, 0, limit)}
 		reader := crossProjectPlanEndpointReader{
 			tx: tx, actor: actor, workItem: s.workItemWriter(), events: s.projectEvents,
+			anchorProjectID: projectID, anchorRootID: rootID,
 			visibility: make(map[CrossProjectPlanEndpoint]bool),
 		}
 		const batchSize = 100
