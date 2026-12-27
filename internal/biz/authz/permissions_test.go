@@ -5,6 +5,34 @@ import (
 	"testing"
 )
 
+func TestMetricChartPreviewPermission(t *testing.T) {
+	member, err := NewMemberSubject("tenant", "member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := NewInstallationSubject("tenant", "app", "installation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	delegated, err := NewDelegatedSubject(app, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := new(struct{})
+	for _, tc := range []struct {
+		subject Subject
+		want    error
+	}{{member, nil}, {app, ErrSubjectNotAllowed}, {delegated, ErrSubjectNotAllowed}} {
+		scope, err := NewTenantContext(tx, tc.subject, "tenant", "metric_chart.preview")
+		if !errors.Is(err, tc.want) {
+			t.Errorf("chart preview subject %v: %v", tc.subject.Kind(), err)
+		}
+		if err == nil && (scope.Transaction() != tx || scope.Permission().Subjects != Member || scope.Permission().InstallationScope != "" || scope.Permission().Denial != Forbid) {
+			t.Errorf("unexpected preview permission: %+v", scope.Permission())
+		}
+	}
+}
+
 func TestProjectAccessRequestPermissions(t *testing.T) {
 	member, err := NewMemberSubject("tenant", "member")
 	if err != nil {

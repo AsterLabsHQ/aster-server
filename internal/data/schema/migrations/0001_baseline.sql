@@ -2975,6 +2975,10 @@ CREATE TABLE project_views (
     CONSTRAINT project_views_criteria_audience CHECK (CASE WHEN visibility = 'shared' THEN
         COALESCE(jsonb_typeof(settings->'criteriaAudience') = 'string' AND settings->>'criteriaAudience' IN ('view_readers', 'project_administrators'), false)
         ELSE NOT (settings ? 'criteriaAudience') END),
+    CONSTRAINT project_views_schedule_zoom_check CHECK (
+        settings #> '{schedule,zoom}' IS NULL OR
+        (settings #>> '{schedule,zoom}' IN ('day', 'week', 'month', 'two_months', 'quarter', 'half_year', 'year')) IS TRUE
+    ),
     CONSTRAINT project_views_revision_check CHECK ((revision > 0)),
     CONSTRAINT project_views_visibility_check CHECK ((visibility = ANY (ARRAY['private'::text, 'shared'::text]))),
     CONSTRAINT project_views_pkey PRIMARY KEY (tenant_id, project_id, id),
@@ -4589,6 +4593,7 @@ CREATE TABLE metric_chart_snapshots (
     proof jsonb NOT NULL CHECK (jsonb_typeof(proof) = 'object'
         AND jsonb_typeof(proof->'projectIds') IS NOT DISTINCT FROM 'array'
         AND jsonb_typeof(proof->'fields') IS NOT DISTINCT FROM 'array'
+        AND jsonb_typeof(proof->'keys') IS NOT DISTINCT FROM 'array'
         AND jsonb_typeof(proof->'records') IS NOT DISTINCT FROM 'array'
         AND jsonb_typeof(proof->'nodes') IS NOT DISTINCT FROM 'array'),
     PRIMARY KEY (tenant_id, id),

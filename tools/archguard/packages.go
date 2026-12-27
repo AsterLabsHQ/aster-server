@@ -104,7 +104,7 @@ var bizPeers = map[string][]string{
 	"review/model":            {"authz", "event", "notification/model"},
 	"search":                  {"authz", "errs", "id", "validate"},
 	"validate":                {"errs"},
-	"views":                   {"views/model"},
+	"views":                   {"query/metrics", "views/model"},
 	"views/model":             {"authz", "id", "notification/model"},
 	"workitem":                {"files", "filestore", "validate", "workitem/model"},
 	"workitem/model":          {"authz", "crossspace/model", "definition/configmodel", "definition/model", "errs", "event", "id", "validate", "views/model"},

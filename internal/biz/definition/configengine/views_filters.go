@@ -1003,9 +1003,9 @@ func normalizeProjectViewScheduleNodeFilter(filter *ProjectViewScheduleNodeFilte
 // project resolves the field.
 func CheckScheduleAppearance(zoom string, colorBy *viewsmodel.ViewGroupBy) error {
 	switch zoom {
-	case "", "day", "week", "month", "quarter", "year":
+	case "", "day", "week", "month", "two_months", "quarter", "half_year", "year":
 	default:
-		return invalid("invalid_view_schedule", "时间刻度须为 day、week、month、quarter 或 year")
+		return invalid("invalid_view_schedule", "时间刻度须为 day、week、month、two_months、quarter、half_year 或 year")
 	}
 	if colorBy != nil && !validViewGroupBy(*colorBy) {
 		return invalidViewColor()

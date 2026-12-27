@@ -858,24 +858,6 @@ func validateRecordFilterJSON(raw []byte, depth int, nodes *int) error {
 	return nil
 }
 
-func validMetricDateProperty(property string) bool {
-	switch property {
-	case "created_at", "updated_at", "start_date", "due_date":
-		return true
-	default:
-		return false
-	}
-}
-
-func validMetricDateGranularity(granularity string) bool {
-	switch granularity {
-	case "day", "week", "month", "quarter":
-		return true
-	default:
-		return false
-	}
-}
-
 func parsePanoramaMetricDimensionJSON(raw json.RawMessage) (metricsquery.PanoramaMetricDimension, error) {
 	if err := validateObjectProperties(raw, "kind", "columnId", "property", "granularity"); err != nil {
 		return metricsquery.PanoramaMetricDimension{}, err
@@ -891,7 +873,7 @@ func parsePanoramaMetricDimensionJSON(raw json.RawMessage) (metricsquery.Panoram
 	}
 	granularity := ""
 	if dimension.Granularity != nil {
-		if !validMetricDateGranularity(*dimension.Granularity) {
+		if !viewsmodel.ValidMetricDateGranularity(*dimension.Granularity) {
 			return metricsquery.PanoramaMetricDimension{}, errors.New("metric date granularity must be day, week, month, or quarter")
 		}
 		granularity = *dimension.Granularity
@@ -906,11 +888,11 @@ func parsePanoramaMetricDimensionJSON(raw json.RawMessage) (metricsquery.Panoram
 			return metricsquery.PanoramaMetricDimension{Kind: dimension.Kind, ColumnID: *dimension.ColumnID, Granularity: granularity}, nil
 		}
 	case "property":
-		if dimension.Property != nil && validMetricDateProperty(*dimension.Property) && dimension.ColumnID == nil {
+		if dimension.Property != nil && viewsmodel.ValidMetricProperty(*dimension.Property, granularity) && dimension.ColumnID == nil {
 			return metricsquery.PanoramaMetricDimension{Kind: dimension.Kind, Property: *dimension.Property, Granularity: granularity}, nil
 		}
 	}
-	return metricsquery.PanoramaMetricDimension{}, errors.New("metric dimensions require project, a readable mapped column, or a built-in date property")
+	return metricsquery.PanoramaMetricDimension{}, errors.New("metric dimensions require project, a readable mapped column, or a work item property")
 }
 
 func validatePanoramaMetricDimensionsJSON(raw json.RawMessage) error {

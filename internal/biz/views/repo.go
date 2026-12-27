@@ -3,6 +3,7 @@ package views
 import (
 	"context"
 
+	metricsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/metrics"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 )
 
@@ -43,16 +44,17 @@ type Repo interface {
 	PanoramaMetricChartRecycleBin(ctx context.Context, actor viewsmodel.Actor, viewID string, input viewsmodel.RecordPageQuery) (viewsmodel.MetricChartRecycleBinPage, error)
 	RestorePanoramaMetricChartFromRecycleBin(ctx context.Context, actor viewsmodel.Actor, viewID, chartID string, revision int64) (viewsmodel.MetricChartRecycleBinEntry, error)
 
-	// Project view metric charts CRUD / recycle bin (7)
+	// Project view metric charts CRUD / preview / recycle bin (8)
 	ProjectViewMetricCharts(ctx context.Context, actor viewsmodel.Actor, projectID, viewID string) ([]viewsmodel.MetricChart, error)
 	ProjectViewMetricChart(ctx context.Context, actor viewsmodel.Actor, projectID, viewID, chartID string) (viewsmodel.MetricChart, error)
+	PreviewProjectViewMetricChart(ctx context.Context, actor viewsmodel.Actor, projectID, viewID string, input viewsmodel.MetricChartInput) (metricsquery.ProjectViewMetricResult, error)
 	CreateProjectViewMetricChart(ctx context.Context, actor viewsmodel.Actor, projectID, viewID string, input viewsmodel.MetricChartInput) (viewsmodel.MetricChart, error)
 	UpdateProjectViewMetricChart(ctx context.Context, actor viewsmodel.Actor, projectID, viewID, chartID string, input viewsmodel.MetricChartInput) (viewsmodel.MetricChart, error)
 	DeleteProjectViewMetricChart(ctx context.Context, actor viewsmodel.Actor, projectID, viewID, chartID string, revision int64) error
 	ProjectViewMetricChartRecycleBin(ctx context.Context, actor viewsmodel.Actor, projectID, viewID string, input viewsmodel.RecordPageQuery) (viewsmodel.MetricChartRecycleBinPage, error)
 	RestoreProjectViewMetricChartFromRecycleBin(ctx context.Context, actor viewsmodel.Actor, projectID, viewID, chartID string, revision int64) (viewsmodel.MetricChartRecycleBinEntry, error)
 
-	// Metric boards config / access / recycle bin & board charts CRUD / recycle bin (16)
+	// Metric boards config / access / recycle bin & board charts CRUD / preview / recycle bin (17)
 	MetricBoards(ctx context.Context, actor viewsmodel.Actor, scope viewsmodel.MetricBoardScope) ([]viewsmodel.MetricBoard, error)
 	MetricBoard(ctx context.Context, actor viewsmodel.Actor, id string) (viewsmodel.MetricBoard, error)
 	CreateMetricBoard(ctx context.Context, actor viewsmodel.Actor, scope viewsmodel.MetricBoardScope, input viewsmodel.MetricBoardInput) (viewsmodel.MetricBoard, error)
@@ -64,6 +66,7 @@ type Repo interface {
 	UpdateMetricBoardAccess(ctx context.Context, actor viewsmodel.Actor, id string, input viewsmodel.ViewAccessInput) (viewsmodel.ViewAccessInput, error)
 	MetricBoardCharts(ctx context.Context, actor viewsmodel.Actor, boardID string) ([]viewsmodel.MetricBoardChart, error)
 	MetricBoardChart(ctx context.Context, actor viewsmodel.Actor, boardID, chartID string) (viewsmodel.MetricBoardChart, error)
+	PreviewMetricBoardChart(ctx context.Context, actor viewsmodel.Actor, boardID string, input viewsmodel.MetricBoardChartInput) (metricsquery.MetricBoardChartResult, error)
 	CreateMetricBoardChart(ctx context.Context, actor viewsmodel.Actor, boardID string, input viewsmodel.MetricBoardChartInput) (viewsmodel.MetricBoardChart, error)
 	UpdateMetricBoardChart(ctx context.Context, actor viewsmodel.Actor, boardID, chartID string, input viewsmodel.MetricBoardChartInput) (viewsmodel.MetricBoardChart, error)
 	DeleteMetricBoardChart(ctx context.Context, actor viewsmodel.Actor, boardID, chartID string, revision int64) error

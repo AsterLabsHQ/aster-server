@@ -572,6 +572,51 @@ type PanoramaMetricDimension struct {
 	Granularity string `json:"granularity,omitempty"`
 }
 
+// ValidMetricDateGranularity reports whether a supplied date period is supported.
+func ValidMetricDateGranularity(granularity string) bool {
+	switch granularity {
+	case "day", "week", "month", "quarter":
+		return true
+	}
+	return false
+}
+
+// MetricDateProperty identifies the work item properties that accept a date granularity.
+func MetricDateProperty(property string) bool {
+	switch property {
+	case "created_at", "updated_at", "start_date", "due_date":
+		return true
+	}
+	return false
+}
+
+// ValidMetricProperty checks the property and its applicability to a date period.
+func ValidMetricProperty(property, granularity string) bool {
+	switch property {
+	case "status", "statusCategory", "type", "assignee":
+		return granularity == ""
+	}
+	return MetricDateProperty(property) && (granularity == "" || ValidMetricDateGranularity(granularity))
+}
+
+// MetricDimensionOnly reports column kinds usable for grouping but not scalar filters.
+func MetricDimensionOnly(kind string) bool {
+	switch kind {
+	case "member", "multi_member", "multi_select", "tags":
+		return true
+	}
+	return false
+}
+
+// MetricColumnKind reports whether a work item field can supply bucket keys.
+func MetricColumnKind(kind string) bool {
+	switch kind {
+	case "text", "number", "percentage", "date", "boolean", "select":
+		return true
+	}
+	return MetricDimensionOnly(kind)
+}
+
 type PanoramaMetricMeasure struct {
 	ID        string                 `json:"id"`
 	Operation string                 `json:"operation"`

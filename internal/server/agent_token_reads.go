@@ -206,6 +206,7 @@ var agentTokenReadPaths = map[string][]string{
 		agentReadPanorama + "/records:query",
 		agentReadPanorama + "/workload-timeline:query",
 
+		agentReadBoard + "/charts:preview",
 		agentReadBoard + "/charts/{chartId}:drilldown",
 		agentReadBoard + "/charts/{chartId}:query",
 
@@ -214,6 +215,7 @@ var agentTokenReadPaths = map[string][]string{
 		agentReadProject + "/records:export",
 		agentReadProject + "/records:query",
 
+		agentReadView + "/charts:preview",
 		agentReadView + "/charts/{chartId}:drilldown",
 		agentReadView + "/charts/{chartId}:query",
 		agentReadView + "/records:query-schedule",

@@ -49,7 +49,7 @@ type Hooks struct {
 	HandleError               func(ctx kratoshttp.Context, requestID string, err error) error
 }
 
-// WriteHandler serves all 55 HTTP endpoints for the views write domain.
+// WriteHandler serves view definitions, chart previews and related settings.
 type WriteHandler struct {
 	service viewsbiz.Repo
 	hooks   Hooks

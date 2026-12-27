@@ -230,7 +230,7 @@ func (s *Service) DrilldownMetricBoardChart(ctx context.Context, principal metri
 		if err != nil {
 			return err
 		}
-		sourceRevision, err := metricBoardChartSourceRevisionTx(ctx, tx, caller, board, chart, plan)
+		sourceRevision, err := metricBoardChartSourceRevisionTx(ctx, tx, caller, board, chart.ID, chart.Revision, plan)
 		if err != nil {
 			return err
 		}
@@ -570,14 +570,24 @@ func evaluateProjectViewMetricChartTx(
 	if err != nil {
 		return metricsquery.ProjectViewMetricResult{}, projectViewMetricChartQueryError(err)
 	}
-	result, err := queryPreparedMetrics(ctx, tx, caller, revision, plan)
+	result, err := queryLiveChart(ctx, tx, caller, revision, plan, display)
 	if err != nil {
 		return metricsquery.ProjectViewMetricResult{}, projectViewMetricChartQueryError(err)
 	}
-	if err := applyMetricChartDisplay(display, &result); err != nil {
-		return metricsquery.ProjectViewMetricResult{}, projectViewMetricChartQueryError(err)
-	}
 	result.ChartRevision = chart.Revision
+	return result, nil
+}
+
+func queryLiveChart[V metricsquery.MetricViewRevision](ctx context.Context, tx *sql.Tx, caller queryCaller, revision V,
+	plan metricPlan, display metricsquery.MetricChartDisplay,
+) (metricsquery.MetricResult[V], error) {
+	result, err := queryPreparedMetrics(ctx, tx, caller, revision, plan)
+	if err != nil {
+		return metricsquery.MetricResult[V]{}, err
+	}
+	if err := applyMetricChartDisplay(display, &result); err != nil {
+		return metricsquery.MetricResult[V]{}, err
+	}
 	return result, nil
 }
 
@@ -683,20 +693,24 @@ func evaluateMetricBoardChartTx(
 	if err != nil {
 		return metricsquery.MetricBoardChartResult{}, err
 	}
-	result, err := queryPreparedMetrics(ctx, tx, caller, board.Revision, plan)
+	result, err := queryLiveBoardChart(ctx, tx, caller, board, chart.ID, chart.Revision, plan, display)
+	return result, metricBoardChartQueryError(err)
+}
+
+func queryLiveBoardChart(ctx context.Context, tx *sql.Tx, caller queryCaller, board metricBoardRow, definitionID string,
+	chartRevision int64, plan metricPlan, display metricsquery.MetricChartDisplay,
+) (metricsquery.MetricBoardChartResult, error) {
+	result, err := queryLiveChart(ctx, tx, caller, board.Revision, plan, display)
 	if err != nil {
-		return metricsquery.MetricBoardChartResult{}, metricBoardChartQueryError(err)
+		return metricsquery.MetricBoardChartResult{}, err
 	}
-	if err := applyMetricChartDisplay(display, &result); err != nil {
-		return metricsquery.MetricBoardChartResult{}, metricBoardChartQueryError(err)
-	}
-	sourceRevision, err := metricBoardChartSourceRevisionTx(ctx, tx, caller, board, chart, plan)
+	sourceRevision, err := metricBoardChartSourceRevisionTx(ctx, tx, caller, board, definitionID, chartRevision, plan)
 	if err != nil {
 		return metricsquery.MetricBoardChartResult{}, err
 	}
 	return metricsquery.MetricBoardChartResult{
 		BoardRevision:      board.Revision,
-		ChartRevision:      chart.Revision,
+		ChartRevision:      chartRevision,
 		Buckets:            result.Buckets,
 		SourceRevision:     sourceRevision,
 		Pivot:              result.Pivot,
@@ -713,7 +727,8 @@ func metricBoardChartSourceRevisionTx(
 	tx *sql.Tx,
 	caller queryCaller,
 	board metricBoardRow,
-	chart storedMetricChart,
+	definitionID string,
+	chartRevision int64,
 	plan metricPlan,
 ) (string, error) {
 	view := metricBoardChartDrilldownHost(board)
@@ -723,7 +738,7 @@ func metricBoardChartSourceRevisionTx(
 	}
 	parts, err := json.Marshal([]any{
 		"metric_board_source", caller.tenantID(), caller.memberID(), caller.appID(),
-		caller.installationID(), board.ID, board.Revision, chart.ID, chart.Revision, state,
+		caller.installationID(), board.ID, board.Revision, definitionID, chartRevision, state,
 	})
 	if err != nil {
 		return "", err
