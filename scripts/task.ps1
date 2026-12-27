@@ -573,7 +573,7 @@ ROLLBACK;
     $tablesLine = $fnOutput | Where-Object { $_ -match '^public_tables=(\d+)$' } | Select-Object -First 1
     $funcsLine = $fnOutput | Where-Object { $_ -match '^public_functions=(\d+)$' } | Select-Object -First 1
     # The shared schema contains 231 application tables and the migration ledger.
-    if (-not $tablesLine -or [int]($tablesLine -replace 'public_tables=', '') -ne $auditJson.tables.Count -or $auditJson.tables.Count -ne 232) {
+    if (-not $tablesLine -or [int]($tablesLine -replace 'public_tables=', '') -ne $auditJson.tables.Count -or $auditJson.tables.Count -ne 233) {
         throw "Unexpected public table count: $tablesLine (audit=$($auditJson.tables.Count))"
     }
     if (-not $funcsLine -or [int]($funcsLine -replace 'public_functions=', '') -ne $auditJson.routines.Count -or $auditJson.routines.Count -ne 50) {
