@@ -41,10 +41,10 @@
 | [internal/data/authzsql/project_access.go:23](../../internal/data/authzsql/project_access.go#L23) | `ProjectRoleAccessShareSQL` | `FOR SHARE OF p, m` |
 | [internal/data/authzsql/project_access.go:33](../../internal/data/authzsql/project_access.go#L33) | `ProjectRoleAccessWithProjectLockSQL` | `FOR UPDATE OF p, m` |
 | [internal/data/automation/record_projections.go:47](../../internal/data/automation/record_projections.go#L47) | `RefreshPlanNodeDatesTx` | `FOR NO KEY UPDATE` |
-| [internal/data/automation/worker.go:70](../../internal/data/automation/worker.go#L70) | `automationProjectCandidateSQL` | `FOR SHARE OF p SKIP LOCKED` |
-| [internal/data/automation/worker.go:167](../../internal/data/automation/worker.go#L167) | `runAutomationEventProject` | `FOR UPDATE OF p SKIP LOCKED` |
-| [internal/data/automation/worker.go:169](../../internal/data/automation/worker.go#L169) | `runAutomationEventProject` | `FOR SHARE OF p SKIP LOCKED` |
-| [internal/data/automation/worker.go:179](../../internal/data/automation/worker.go#L179) | `runAutomationEventProject` | `pg_try_advisory_xact_lock(hashtextextended(` |
+| [internal/data/automation/worker.go:78](../../internal/data/automation/worker.go#L78) | `automationProjectCandidateSQL` | `FOR SHARE OF p SKIP LOCKED` |
+| [internal/data/automation/worker.go:175](../../internal/data/automation/worker.go#L175) | `runAutomationEventProject` | `FOR UPDATE OF p SKIP LOCKED` |
+| [internal/data/automation/worker.go:177](../../internal/data/automation/worker.go#L177) | `runAutomationEventProject` | `FOR SHARE OF p SKIP LOCKED` |
+| [internal/data/automation/worker.go:187](../../internal/data/automation/worker.go#L187) | `runAutomationEventProject` | `pg_try_advisory_xact_lock(hashtextextended(` |
 | [internal/data/automation/worker_jobs.go:41](../../internal/data/automation/worker_jobs.go#L41) | `selectScheduledAutomationJobEnd` | `FOR UPDATE OF p SKIP LOCKED` |
 | [internal/data/automation/worker_jobs.go:116](../../internal/data/automation/worker_jobs.go#L116) | `runScheduledAutomation` | `FOR UPDATE OF p SKIP LOCKED` |
 | [internal/data/automation/worker_jobs.go:216](../../internal/data/automation/worker_jobs.go#L216) | `settleAutomationFailure` | `FOR UPDATE NOWAIT` |
@@ -159,12 +159,12 @@
 | [internal/data/importexport/exports.go:364](../../internal/data/importexport/exports.go#L364) | `claimRecordExport` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/importexport/exports.go:422](../../internal/data/importexport/exports.go#L422) | `runRecordExport` | `FOR UPDATE` |
 | [internal/data/importexport/sessions.go:238](../../internal/data/importexport/sessions.go#L238) | `loadRecordImportSessionRow` | `FOR UPDATE` |
-| [internal/data/importexport/worker.go:95](../../internal/data/importexport/worker.go#L95) | `loadReadyImportRows` | `FOR UPDATE OF r` |
-| [internal/data/importexport/worker.go:218](../../internal/data/importexport/worker.go#L218) | `claimRecordImport` | `FOR UPDATE OF s SKIP LOCKED` |
-| [internal/data/importexport/worker.go:763](../../internal/data/importexport/worker.go#L763) | `lockRecordImportSessionSkipLocked` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/importexport/worker.go:1026](../../internal/data/importexport/worker.go#L1026) | `lockRecordImportMaintenanceProject` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/importexport/worker.go:1059](../../internal/data/importexport/worker.go#L1059) | `CleanupExpiredRecordImports` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/importexport/worker.go:1097](../../internal/data/importexport/worker.go#L1097) | `CleanupExpiredRecordImports` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/importexport/worker.go:96](../../internal/data/importexport/worker.go#L96) | `loadReadyImportRows` | `FOR UPDATE OF r` |
+| [internal/data/importexport/worker.go:219](../../internal/data/importexport/worker.go#L219) | `claimRecordImport` | `FOR UPDATE OF s SKIP LOCKED` |
+| [internal/data/importexport/worker.go:764](../../internal/data/importexport/worker.go#L764) | `lockRecordImportSessionSkipLocked` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/importexport/worker.go:1027](../../internal/data/importexport/worker.go#L1027) | `lockRecordImportMaintenanceProject` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/importexport/worker.go:1060](../../internal/data/importexport/worker.go#L1060) | `CleanupExpiredRecordImports` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/importexport/worker.go:1098](../../internal/data/importexport/worker.go#L1098) | `CleanupExpiredRecordImports` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/jobs/delivery.go:26](../../internal/data/jobs/delivery.go#L26) | `TryLockDeliveryTenantTx` | `pg_try_advisory_xact_lock(hashtextextended(` |
 | [internal/data/jobs/store.go:172](../../internal/data/jobs/store.go#L172) | `lockedLease` | `FOR UPDATE` |
 | [internal/data/media/query.go:53](../../internal/data/media/query.go#L53) | `read` | `FOR SHARE` |
@@ -198,10 +198,10 @@
 | [internal/data/openplatform/event_subscriptions.go:104](../../internal/data/openplatform/event_subscriptions.go#L104) | `lockEventInstallation` | `FOR UPDATE` |
 | [internal/data/openplatform/event_subscriptions.go:189](../../internal/data/openplatform/event_subscriptions.go#L189) | `requireEventInstallationScope` | `FOR UPDATE` |
 | [internal/data/openplatform/event_subscriptions.go:218](../../internal/data/openplatform/event_subscriptions.go#L218) | `lockEventProject` | `FOR UPDATE OF p` |
-| [internal/data/openplatform/webhook_delivery_enqueue.go:70](../../internal/data/openplatform/webhook_delivery_enqueue.go#L70) | `EnqueueWebhookDeliveries` | `FOR UPDATE OF s SKIP LOCKED` |
-| [internal/data/openplatform/webhook_delivery_worker.go:153](../../internal/data/openplatform/webhook_delivery_worker.go#L153) | `claimWebhookDeliveryTx` | `FOR UPDATE OF d SKIP LOCKED` |
-| [internal/data/openplatform/webhook_delivery_worker.go:201](../../internal/data/openplatform/webhook_delivery_worker.go#L201) | `ArchiveWebhookDeliveries` | `FOR UPDATE OF d SKIP LOCKED` |
-| [internal/data/openplatform/webhook_delivery_worker.go:272](../../internal/data/openplatform/webhook_delivery_worker.go#L272) | `finishWebhookDelivery` | `FOR UPDATE OF d` |
+| [internal/data/openplatform/webhook_delivery_enqueue.go:71](../../internal/data/openplatform/webhook_delivery_enqueue.go#L71) | `EnqueueWebhookDeliveries` | `FOR UPDATE OF s SKIP LOCKED` |
+| [internal/data/openplatform/webhook_delivery_worker.go:157](../../internal/data/openplatform/webhook_delivery_worker.go#L157) | `claimWebhookDeliveryTx` | `FOR UPDATE OF d SKIP LOCKED` |
+| [internal/data/openplatform/webhook_delivery_worker.go:205](../../internal/data/openplatform/webhook_delivery_worker.go#L205) | `ArchiveWebhookDeliveries` | `FOR UPDATE OF d SKIP LOCKED` |
+| [internal/data/openplatform/webhook_delivery_worker.go:276](../../internal/data/openplatform/webhook_delivery_worker.go#L276) | `finishWebhookDelivery` | `FOR UPDATE OF d` |
 | [internal/data/outbox/message_inbox.go:70](../../internal/data/outbox/message_inbox.go#L70) | `atOffset` | `FOR UPDATE` |
 | [internal/data/outbox/message_inbox.go:133](../../internal/data/outbox/message_inbox.go#L133) | `project` | `pg_advisory_xact_lock(hashtextextended(` |
 | [internal/data/outbox/message_inbox.go:158](../../internal/data/outbox/message_inbox.go#L158) | `project` | `FOR UPDATE` |

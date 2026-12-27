@@ -1802,16 +1802,21 @@ sql_reads:
         - users
       openplatform:
         - application_project_grants
+      planning:
+        - record_plan_generated_deliverables
       project:
         - entity_types
         - field_defs
         - project_config_revisions
         - project_members
+        - project_record_flows
         - projects
         - spaces
       workitem:
         - record_assignees
+        - record_review_issues
         - record_role_assignments
+        - records
   internal/data/automation:
     service: automation
     tables_by_service:
@@ -1827,6 +1832,7 @@ sql_reads:
         - event_log_positions
         - event_outbox
       planning:
+        - record_plan_generated_deliverables
         - record_plan_revisions
       project:
         - entity_types
@@ -1838,6 +1844,7 @@ sql_reads:
       workitem:
         - record_assignees
         - record_node_attempts
+        - record_review_issues
         - records
   internal/data/crossspace:
     service: workitem
@@ -1985,10 +1992,21 @@ sql_reads:
         - event_log_streams
         - event_outbox
         - job_delivery_scopes
+      planning:
+        - record_plan_generated_deliverables
       project:
+        - entity_types
+        - field_defs
         - project_members
+        - project_record_flows
         - projects
+        - relation_defs
         - spaces
+      workitem:
+        - cross_space_event_authorizations
+        - cross_space_relations
+        - record_review_issues
+        - records
   internal/data/outbox:
     service: per_service_infra
     tables_by_service:
@@ -2464,6 +2482,7 @@ binary_dependencies:
       - internal/data/definition
     workitem:
       - internal/data/importexport
+      - internal/data/review
       - internal/data/workitem
   cmd/insights:
     agent:
@@ -2484,6 +2503,7 @@ binary_dependencies:
       - internal/data/definition
     workitem:
       - internal/data/importexport
+      - internal/data/review
       - internal/data/workitem
   cmd/planning:
     agent:
@@ -2704,46 +2724,6 @@ database_objects:
     type: function
     services: [identity, project]
     tables: [projects, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_members, users]
-  - name: project_cross_space_customer_event
-    type: function
-    services: [identity, project, workitem]
-    tables: [cross_space_relations, entity_types, projects, record_assignees, record_links, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_departments, tenant_permission_group_members, tenant_permission_groups, users]
-  - name: project_customer_event
-    type: function
-    services: [identity, planning, project, workitem]
-    tables: [cross_space_relations, entity_types, field_defs, project_config_revisions, project_record_flows, projects, record_assignees, record_import_sessions, record_links, record_plan_generated_deliverables, record_review_issues, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_departments, tenant_permission_group_members, tenant_permission_groups, users]
-  - name: project_customer_non_link_event
-    type: function
-    services: [identity, project, workitem]
-    tables: [entity_types, field_defs, project_config_revisions, projects, record_assignees, record_links, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_departments, tenant_permission_group_members, tenant_permission_groups, users]
-  - name: project_customer_record_import_event
-    type: function
-    services: [project, workitem]
-    tables: [entity_types, record_import_sessions]
-  - name: project_customer_record_recycle_event
-    type: function
-    services: [identity, project, workitem]
-    tables: [entity_types, projects, record_assignees, record_links, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_departments, tenant_permission_group_members, tenant_permission_groups, users]
-  - name: project_customer_review_element_event
-    type: function
-    services: [identity, planning, project, workitem]
-    tables: [entity_types, project_record_flows, projects, record_assignees, record_links, record_plan_generated_deliverables, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_departments, tenant_permission_group_members, tenant_permission_groups, users]
-  - name: project_customer_review_issue_event
-    type: function
-    services: [identity, project, workitem]
-    tables: [entity_types, project_record_flows, projects, record_assignees, record_links, record_review_issues, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_departments, tenant_permission_group_members, tenant_permission_groups, users]
-  - name: project_customer_single_project_event
-    type: function
-    services: [identity, project, workitem]
-    tables: [entity_types, field_defs, project_config_revisions, projects, record_assignees, record_links, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_departments, tenant_permission_group_members, tenant_permission_groups, users]
-  - name: project_customer_work_item_event
-    type: function
-    services: [identity, project, workitem]
-    tables: [entity_types, field_defs, projects, record_assignees, record_links, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_departments, tenant_permission_group_members, tenant_permission_groups, users]
-  - name: project_public_record_allows
-    type: function
-    services: [identity, project, workitem]
-    tables: [entity_types, projects, record_assignees, record_links, record_role_assignments, records, relation_defs, space_department_grants, space_members, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_departments, tenant_permission_group_members, tenant_permission_groups, users]
   - name: project_record_audience_allows
     type: function
     services: [identity, project, workitem]
@@ -2760,10 +2740,6 @@ database_objects:
     type: function
     services: [identity, workitem]
     tables: [record_assignees, record_role_assignments, tenant_member_reporting_lines, tenant_members]
-  - name: subscription_customer_event
-    type: function
-    services: [identity, openplatform, planning, project, workitem]
-    tables: [application_installations, application_project_grants, cross_space_event_authorizations, cross_space_relations, entity_types, event_outbox, field_defs, project_config_revisions, project_record_flows, projects, record_assignees, record_import_sessions, record_links, record_plan_generated_deliverables, record_review_issues, record_role_assignments, records, relation_defs, space_department_grants, space_members, spaces, tenant_department_ancestors, tenant_department_members, tenant_member_reporting_lines, tenant_members, tenant_permission_group_departments, tenant_permission_group_members, tenant_permission_groups, users]
   - name: rotate_node_intent_grant_stamp
     type: trigger
     services: [identity, project, workitem]
