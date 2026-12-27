@@ -284,28 +284,29 @@ func (s *Service) runCrossSpaceSyncJob(ctx context.Context, transaction *platfor
 	if crossedRecovery {
 		return finishCrossSpaceSync(ctx, transaction, store, lease, job, crossSpaceSyncSkipped, "work_item_recovered_since_event")
 	}
-	if _, err := tx.ExecContext(ctx, `SAVEPOINT cross_space_sync_apply`); err != nil {
-		return false, err
-	}
 	apply := s.applyCrossSpaceSyncJob
 	if job.NodeSync != nil {
 		apply = s.applyCrossSpaceNodeSyncJob
 	} else if job.WorkflowRuleID != "" {
 		apply = s.applyCrossSpaceFlowJob
 	}
-	status, code, applyErr := apply(ctx, tx, job)
-	if applyErr != nil {
-		return false, applyErr
-	}
-	if status != crossSpaceSyncSucceeded && status != crossSpaceSyncSkipped && status != crossSpaceSyncFailed {
-		return false, errors.New("invalid cross-space sync job outcome")
-	}
-	if status != crossSpaceSyncSucceeded {
-		if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT cross_space_sync_apply`); err != nil {
-			return false, err
+	var status, code string
+	err = platformdb.WithSavepoint(ctx, tx, func() error {
+		var applyErr error
+		status, code, applyErr = apply(ctx, tx, job)
+		if applyErr != nil {
+			return applyErr
 		}
-	}
-	if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT cross_space_sync_apply`); err != nil {
+		switch status {
+		case crossSpaceSyncSucceeded:
+			return nil
+		case crossSpaceSyncSkipped, crossSpaceSyncFailed:
+			return platformdb.ErrRollbackSavepoint
+		default:
+			return errors.New("invalid cross-space sync job outcome")
+		}
+	})
+	if err != nil {
 		return false, err
 	}
 	return finishCrossSpaceSync(ctx, transaction, store, lease, job, status, code)

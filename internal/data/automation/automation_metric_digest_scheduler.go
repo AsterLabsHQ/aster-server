@@ -10,6 +10,7 @@ import (
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
+	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/jobs"
 )
 
@@ -90,52 +91,49 @@ func (s *Service) runMetricDigestOccurrence(ctx context.Context, tx *sql.Tx, rul
 	if err != nil {
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `SAVEPOINT metric_digest_enqueue`); err != nil {
-		return false, err
-	}
 	action := rule.EffectiveActions()[0]
 	status, reason := "succeeded", ""
-	err = s.collaborators.Worker.ValidateMetricDigest(rule.Trigger, rule.Conditions, action)
-	if err == nil {
-		if action.ChannelID != "" {
-			err = s.enqueueChannelMetricDigest(ctx, tx, rule, action, runID)
-		} else {
-			var count int
-			enqueue := s.notificationWriter.EnqueueMetricDigestInbox
-			if enqueue == nil {
-				return false, errMissingNotificationWriter
-			}
-			count, err = enqueue(ctx, tx, notificationmodel.MetricDigestInboxWrite{TenantID: rule.TenantID, ProjectID: rule.ProjectID,
-				RunID: runID, Recipients: action.MemberIDs})
-			if err == nil && count == 0 {
+	err = platformdb.WithSavepoint(ctx, tx, func() error {
+		skipped, err := s.enqueueMetricDigest(ctx, tx, rule, action, runID)
+		if err == nil {
+			if skipped {
 				status, reason = "skipped", "metric_digest_recipients_unavailable"
 			}
+			return nil
 		}
-	}
-	if err != nil {
 		reason = automationDomainCode(err)
 		if reason == "" {
-			return false, err
-		}
-		if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT metric_digest_enqueue`); err != nil {
-			return false, err
+			return err
 		}
 		status = "failed"
-	}
-	if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT metric_digest_enqueue`); err != nil {
+		return platformdb.ErrRollbackSavepoint
+	})
+	if err != nil {
 		return false, err
 	}
-	stepStatus := "succeeded"
-	if status == "skipped" || status == "failed" {
-		stepStatus = status
-	}
-	stepsJSON, err := json.Marshal([]automationmodel.AutomationRunStep{{Kind: action.Kind, Status: stepStatus, ReasonCode: reason}})
+	stepsJSON, err := json.Marshal([]automationmodel.AutomationRunStep{{Kind: action.Kind, Status: status, ReasonCode: reason}})
 	if err != nil {
 		return false, err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE automation_runs SET status=$4,reason_code=NULLIF($5,''),steps=$6::jsonb
 		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, rule.TenantID, rule.ProjectID, runID, status, reason, string(stepsJSON))
 	return err == nil, err
+}
+
+func (s *Service) enqueueMetricDigest(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, action automationmodel.AutomationAction, runID string) (skipped bool, err error) {
+	if err := s.collaborators.Worker.ValidateMetricDigest(rule.Trigger, rule.Conditions, action); err != nil {
+		return false, err
+	}
+	if action.ChannelID != "" {
+		return false, s.enqueueChannelMetricDigest(ctx, tx, rule, action, runID)
+	}
+	enqueue := s.notificationWriter.EnqueueMetricDigestInbox
+	if enqueue == nil {
+		return false, errMissingNotificationWriter
+	}
+	count, err := enqueue(ctx, tx, notificationmodel.MetricDigestInboxWrite{TenantID: rule.TenantID, ProjectID: rule.ProjectID,
+		RunID: runID, Recipients: action.MemberIDs})
+	return count == 0 && err == nil, err
 }
 
 func (s *Service) enqueueChannelMetricDigest(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, action automationmodel.AutomationAction, runID string) error {

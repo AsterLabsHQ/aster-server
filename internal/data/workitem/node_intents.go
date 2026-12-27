@@ -22,6 +22,7 @@ import (
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
+	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/jobs"
 	notificationtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/notification"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
@@ -576,19 +577,18 @@ func (s *Service) applyClaimedNodeIntent(ctx context.Context, access recordAcces
 	executeBatch func([]workitembiz.NodeIntentStep) error,
 ) (state, code string, technical error) {
 	tx := access.tx
-	if _, err := tx.ExecContext(ctx, `SAVEPOINT apply_node_intent`); err != nil {
-		return "", "", err
-	}
-	steps, runErr := s.nodeIntentSteps(ctx, access, job)
-	if runErr == nil {
-		runErr = executeBatch(steps)
-	}
-	if runErr != nil {
-		if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT apply_node_intent`); err != nil {
-			return "", "", errors.Join(runErr, err)
+	var runErr error
+	if err := platformdb.WithSavepoint(ctx, tx, func() error {
+		steps, err := s.nodeIntentSteps(ctx, access, job)
+		if err == nil {
+			err = executeBatch(steps)
 		}
-	}
-	if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT apply_node_intent`); err != nil {
+		if err != nil {
+			runErr = err
+			return platformdb.ErrRollbackSavepoint
+		}
+		return nil
+	}); err != nil {
 		return "", "", errors.Join(runErr, err)
 	}
 	if runErr == nil {

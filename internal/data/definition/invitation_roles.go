@@ -148,34 +148,31 @@ func (s *Service) runClaimedInvitationRoles(ctx context.Context, store *jobs.Sto
 		actor := definitionbiz.Actor{Subject: subject, RequestID: "invitation-roles-" + invitationID.String()}
 		refused := make([]refusedInvitationRoleGrant, 0)
 		for _, grant := range ordered {
-			if _, err := tx.ExecContext(ctx, `SAVEPOINT invitation_role_grant`); err != nil {
-				return err
-			}
 			var applyErr error
-			switch {
-			case grant.ProjectID != "" && grant.SpaceID == "":
-				_, applyErr = s.setProjectMemberTx(ctx, tx, actor, grant.ProjectID, acceptedMemberID, grant.Role, true)
-			case grant.SpaceID != "" && grant.ProjectID == "":
-				_, applyErr = s.setSpaceMemberTx(ctx, tx, actor, grant.SpaceID, acceptedMemberID, grant.Role, true)
-			default:
-				applyErr = invalid("invalid_invitation_role_grant", "角色授权目标无效")
+			err := platformdb.WithSavepoint(ctx, tx, func() error {
+				switch {
+				case grant.ProjectID != "" && grant.SpaceID == "":
+					_, applyErr = s.setProjectMemberTx(ctx, tx, actor, grant.ProjectID, acceptedMemberID, grant.Role, true)
+				case grant.SpaceID != "" && grant.ProjectID == "":
+					_, applyErr = s.setSpaceMemberTx(ctx, tx, actor, grant.SpaceID, acceptedMemberID, grant.Role, true)
+				default:
+					applyErr = invalid("invalid_invitation_role_grant", "角色授权目标无效")
+				}
+				if applyErr != nil {
+					return platformdb.ErrRollbackSavepoint
+				}
+				return nil
+			})
+			if err != nil {
+				return errors.Join(applyErr, err)
 			}
 			if applyErr == nil {
-				if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT invitation_role_grant`); err != nil {
-					return err
-				}
 				continue
 			}
 			// Only a decision about this grant is final. The job repeats after a failure.
 			domain, ok := errs.As(applyErr)
 			if !ok || domain.Status >= http.StatusInternalServerError {
 				return applyErr
-			}
-			if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT invitation_role_grant`); err != nil {
-				return errors.Join(applyErr, err)
-			}
-			if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT invitation_role_grant`); err != nil {
-				return errors.Join(applyErr, err)
 			}
 			refused = append(refused, refusedInvitationRoleGrant{
 				SpaceID:   grant.SpaceID,

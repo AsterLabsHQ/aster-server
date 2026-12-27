@@ -11,6 +11,7 @@ import (
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
+	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
@@ -324,33 +325,30 @@ func (s *Service) moveSprintItemsWithLimit(ctx context.Context, actor workitembi
 				}
 			}
 
-			if _, err := tx.ExecContext(ctx, `SAVEPOINT move_sprint_item`); err != nil {
+			var moveErr error
+			if err := platformdb.WithSavepoint(ctx, tx, func() error {
+				moveErr = s.deleteAuthorizedLinkInTransaction(ctx, access, oldLink, configRevision)
+				if moveErr == nil && input.TargetSprintID != "" {
+					var created bool
+					created, moveErr = insertRecordLink(ctx, access, newLink, relDef, capacity, nil)
+					if moveErr == nil && created {
+						moveErr = s.appendLinkEvent(ctx, tx, actor, projectID, "work_item.linked", newLink)
+					}
+				}
+				if moveErr != nil {
+					return platformdb.ErrRollbackSavepoint
+				}
+				return nil
+			}); err != nil {
 				return err
 			}
-			moveErr := s.deleteAuthorizedLinkInTransaction(ctx, access, oldLink, configRevision)
-			if moveErr == nil && input.TargetSprintID != "" {
-				var created bool
-				created, moveErr = insertRecordLink(ctx, access, newLink, relDef, capacity, nil)
-				if moveErr == nil && created {
-					moveErr = s.appendLinkEvent(ctx, tx, actor, projectID, "work_item.linked", newLink)
-				}
-			}
 			if moveErr != nil {
-				if _, rbErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT move_sprint_item`); rbErr != nil {
-					return rbErr
-				}
-				if _, relErr := tx.ExecContext(ctx, `RELEASE SAVEPOINT move_sprint_item`); relErr != nil {
-					return relErr
-				}
 				code, msg, fatal := rejectionReason(moveErr)
 				if fatal != nil {
 					return fatal
 				}
 				result.Skipped = append(result.Skipped, workitembiz.MoveSprintItemsSkipped{ID: item.ID, Code: code, Message: msg})
 				continue
-			}
-			if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT move_sprint_item`); err != nil {
-				return err
 			}
 			result.Moved = append(result.Moved, item.ID)
 		}

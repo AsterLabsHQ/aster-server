@@ -14,6 +14,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	automationtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/automation"
 	reviewtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/review"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
@@ -167,22 +168,18 @@ func (s *Service) reconcileOneDeliverableNodeFlow(ctx context.Context, access re
 			}
 			return false, err
 		}
-		if _, err := tx.ExecContext(ctx, "SAVEPOINT deliverable_automatic_node"); err != nil {
+		blocked := false
+		if err := platformdb.WithSavepoint(ctx, tx, func() error {
+			err := s.completeDeliverableNode(ctx, command, access, before, flow, graph, state, current, collectCause)
+			if blockedDeliverableAutomaticCompletion(err) {
+				blocked = true
+				return platformdb.ErrRollbackSavepoint
+			}
+			return err
+		}); err != nil {
 			return false, err
 		}
-		err = s.completeDeliverableNode(ctx, command, access, before, flow, graph, state, current, collectCause)
-		if err != nil {
-			if !blockedDeliverableAutomaticCompletion(err) {
-				return false, err
-			}
-			if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT deliverable_automatic_node"); err != nil {
-				return false, err
-			}
-		}
-		if _, releaseErr := tx.ExecContext(ctx, "RELEASE SAVEPOINT deliverable_automatic_node"); releaseErr != nil {
-			return false, releaseErr
-		}
-		if err == nil {
+		if !blocked {
 			return true, nil
 		}
 	}

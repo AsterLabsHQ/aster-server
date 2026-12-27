@@ -305,4 +305,37 @@ func TestMoveSprintItemsCandidateLimitAndTooLargeOnPostgres(t *testing.T) {
 	if scopeRows != 0 {
 		t.Fatalf("expected 0 scope rows after refused start, got %d", scopeRows)
 	}
+
+	t.Run("rejected move restores the source link", func(t *testing.T) {
+		// A second membership forces the capacity check to fail after unlinking.
+		if _, err := db.ExecContext(ctx, `INSERT INTO record_links (tenant_id, project_id, relation_id, source_type_id, target_type_id, source_id, target_id)
+			VALUES ($1, $2, 'iteration_requirement', 'iteration', 'requirement', $3, $4)`,
+			tenantID, projectID, hugeSprint.ID, itemIDs[0]); err != nil {
+			t.Fatal(err)
+		}
+		source, err := svc.Record(ctx, admin, projectID, sprint2.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := itemIDs[:2]
+		result, err := svc.MoveSprintItems(ctx, admin, projectID, source.ID, workitembiz.MoveSprintItemsInput{
+			Revision: source.WorkItemRevision, TargetSprintID: sprint1.ID, RecordIDs: &ids,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(result.Moved, ids[1:]) || len(result.Skipped) != 1 ||
+			result.Skipped[0].ID != ids[0] || result.Skipped[0].Code != "relation_limit" {
+			t.Fatalf("unexpected partial move: %+v", result)
+		}
+		var count int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM record_links
+			WHERE tenant_id=$1 AND project_id=$2 AND source_id=$3 AND target_id=$4`,
+			tenantID, projectID, source.ID, ids[0]).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 1 {
+			t.Fatalf("source links after rejected move = %d, want 1", count)
+		}
+	})
 }

@@ -8,6 +8,7 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -34,9 +35,6 @@ func CheckWrites(ctx context.Context, root string, managed []ManagedPackage) err
 func checkPackageWrites(ctx context.Context, root string, managed []ManagedPackage, registry writeRegistry) error {
 	var imports []string
 	for _, unit := range managed {
-		if unit.SQLMode == SQLUnmanaged {
-			continue
-		}
 		imports = append(imports, unit.ImportPath)
 	}
 	loaded, loadErr := loadTypedPackages(ctx, root, imports, nil)
@@ -99,6 +97,9 @@ func checkLoadedWrites(root string, managed []ManagedPackage, loaded []*packages
 	}
 	var errorsFound []error
 	for _, pkg := range loaded {
+		if pkg.PkgPath != modulePath+"internal/data/db" && hasTypedSyntax(pkg) {
+			errorsFound = append(errorsFound, checkSavepoints(root, pkg)...)
+		}
 		unit, ok := policy[pkg.PkgPath]
 		if !ok {
 			continue
@@ -124,6 +125,34 @@ func checkLoadedWrites(root string, managed []ManagedPackage, loaded []*packages
 		errorsFound = append(errorsFound, fmt.Errorf("SQL scan did not load managed package %s", name))
 	}
 	return errors.Join(errorsFound...)
+}
+
+const sqlGap = `(?:\s|--[^\n]*\n|/\*.*?\*/)`
+
+var savepointSQL = regexp.MustCompile(`(?is)^` + sqlGap + `*(?:` +
+	`savepoint(?:` + sqlGap + `|")` +
+	`|rollback` + sqlGap + `+to\b` +
+	`|release` + sqlGap + `+savepoint\b)`)
+
+func checkSavepoints(root string, pkg *packages.Package) []error {
+	var problems []error
+	for _, file := range pkg.Syntax {
+		ast.Inspect(file, func(node ast.Node) bool {
+			expr, ok := node.(ast.Expr)
+			if !ok {
+				return true
+			}
+			sql, ok := constantSQLString(pkg.TypesInfo, expr)
+			if !ok {
+				return true
+			}
+			if savepointSQL.MatchString(sql) {
+				problems = append(problems, fmt.Errorf("%s: use db.WithSavepoint for savepoint SQL", sqlCallLocation(root, pkg, expr)))
+			}
+			return false
+		})
+	}
+	return problems
 }
 
 func checkSQLFile(root string, pkg *packages.Package, file *ast.File, unit ManagedPackage, registry writeRegistry, constants map[*types.Const]ast.Expr) []error {

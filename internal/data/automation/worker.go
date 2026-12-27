@@ -390,64 +390,11 @@ func (s *Service) processAutomationRunWithStatus(ctx context.Context, tx *sql.Tx
 
 func (s *Service) executeAutomationRun(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
 	source automationWorkItem, runID string, trigger automationRunTrigger) (string, error) {
-	actions := rule.EffectiveActions()
-	if _, err := tx.ExecContext(ctx, `SAVEPOINT automation_action`); err != nil {
-		return "", err
-	}
-	outcome := automationbiz.NewRunOutcome(actions, false)
-	currentSource := source
-	execution := automationtx.InstallationExecutionForActor(ctx, actor)
-	sharedProject := execution != nil && execution.SharedProject
-	for i, action := range actions {
-		if _, err := tx.ExecContext(ctx, `SAVEPOINT automation_step`); err != nil {
-			return "", err
-		}
-		origin := trigger.notificationNodeOriginFor(rule, action, currentSource)
-		result, err := s.applyAutomationStepAction(ctx, tx, actor, rule, configRevision, currentSource, runID, i, origin, nil, false)
-		code := automationDomainCode(err)
-		if err != nil && code == "" {
-			return "", err
-		}
-		step := outcome.Record(i, result.recordID, code)
-		if result.assignees != nil {
-			// Historical receipts must not expose the identities of former assignees.
-			result.assignees.MemberIDs = nil
-			outcome.Steps[i].AssigneeResult = result.assignees
-		}
-		if step.Status == "failed" {
-			break
-		}
-		if step.Status == "skipped" {
-			if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT automation_step`); err != nil {
-				return "", err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT automation_step`); err != nil {
-			return "", err
-		}
-		if step.Status == "skipped" {
-			continue
-		}
-		if (automationActionMutatesSource(action.Kind) || action.Kind == "create_record") && i+1 < len(actions) {
-			// Reload under the same lock mode so later steps see the new revision and visibility.
-			reloaded, err := s.collaborators.Worker.LoadSource(ctx, tx, actor, rule, currentSource.ID, sharedProject)
-			if err != nil {
-				code := automationDomainCode(err)
-				if code == "" {
-					return "", err
-				}
-				outcome.Fail(i, code)
-				break
-			}
-			currentSource = reloaded
-		}
-	}
-	if outcome.Status == "failed" {
-		if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT automation_action`); err != nil {
-			return "", err
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT automation_action`); err != nil {
+	outcome := automationbiz.NewRunOutcome(rule.EffectiveActions(), false)
+	err := platformdb.WithSavepoint(ctx, tx, func() error {
+		return s.executeAutomationSteps(ctx, tx, actor, rule, configRevision, source, runID, trigger, outcome)
+	})
+	if err != nil {
 		return "", err
 	}
 	resultID := outcome.ResultRecordID
@@ -459,6 +406,56 @@ func (s *Service) executeAutomationRun(ctx context.Context, tx *sql.Tx, actor ac
 		WHERE (tenant_id, project_id, id) = ($1,$2,$3)`, rule.TenantID, rule.ProjectID, runID, outcome.Status, outcome.ReasonCode,
 		sql.NullString{String: resultID, Valid: resultID != ""}, string(stepsJSON))
 	return outcome.Status, err
+}
+
+func (s *Service) executeAutomationSteps(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
+	source automationWorkItem, runID string, trigger automationRunTrigger, outcome *automationbiz.RunOutcome) error {
+	actions := rule.EffectiveActions()
+	execution := automationtx.InstallationExecutionForActor(ctx, actor)
+	sharedProject := execution != nil && execution.SharedProject
+	for i, action := range actions {
+		err := platformdb.WithSavepoint(ctx, tx, func() error {
+			origin := trigger.notificationNodeOriginFor(rule, action, source)
+			result, err := s.applyAutomationStepAction(ctx, tx, actor, rule, configRevision, source, runID, i, origin, nil, false)
+			code := automationDomainCode(err)
+			if err != nil && code == "" {
+				return err
+			}
+			step := outcome.Record(i, result.recordID, code)
+			if result.assignees != nil {
+				// Historical receipts must not expose the identities of former assignees.
+				result.assignees.MemberIDs = nil
+				outcome.Steps[i].AssigneeResult = result.assignees
+			}
+			if step.Status == "skipped" || step.Status == "failed" {
+				return platformdb.ErrRollbackSavepoint
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		switch outcome.Steps[i].Status {
+		case "failed":
+			return platformdb.ErrRollbackSavepoint
+		case "skipped":
+			continue
+		}
+		if (automationActionMutatesSource(action.Kind) || action.Kind == "create_record") && i+1 < len(actions) {
+			// Reload under the same lock mode so later steps see the new revision and visibility.
+			reloaded, err := s.collaborators.Worker.LoadSource(ctx, tx, actor, rule, source.ID, sharedProject)
+			if err != nil {
+				code := automationDomainCode(err)
+				if code == "" {
+					return err
+				}
+				outcome.Fail(i, code)
+				return platformdb.ErrRollbackSavepoint
+			}
+			source = reloaded
+		}
+	}
+	return nil
 }
 
 func (s *Service) loadAutomationRuleExecution(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, lock bool) (context.Context, actor, error) {
