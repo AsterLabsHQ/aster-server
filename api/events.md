@@ -251,6 +251,8 @@
 
 版本一信封字段为 `event_id`、`tenant_id`、`scope_kind`、`scope_id`、`type`、`schema_version`、`sequence` 和 `occurred_at`。共享库的 `scope_kind` 取 `project` 或 `space`。独立库可使用服务定义的作用域类型，如 `sample`，限 1 至 128 个 ASCII 字母、数字、点、下划线或连字符。分区键由转义后的租户 ID、作用域类型和转义后的作用域 ID 用 `/` 拼接。`sequence` 在同一租户和作用域内分配，事务回滚同时撤回序号和转发待办。业务数据从所属领域的授权接口读取。
 
+版本二采用 CloudEvents 1.0 的 Kafka 二进制形式，消息头存放属性，消息体是 Protobuf 字节。领域主题 `aster.<domain>.v1` 的分区键是 `租户/聚合类型/聚合ID`，`ce_sequence` 在每个聚合内从一连续递增。共享的 `aster.project-stream.v1` 以 `租户/项目ID` 为键，承载领域消息的副本和生效标记。副本用 `ce_originid` 指回原消息并沿用其序号，标记的序号是自身代次。键、消息头和消息体合计不超过 256 KiB。目前没有业务写入版本二，版本一照常运行。 [消息格式](../../internal/biz/eventbus/message.go) · [发件](../../internal/data/outbox/message.go)
+
 中继可在发送结果不确定时重发同一事件。消费端在数据库持久化去重记录和投影，再提交 Kafka 偏移。客户使用前述订阅目录、签名回调和补拉 API。 [内部事件服务设计](../../docs/technical-design.md#521-内部事件服务与消息传输)
 
 跨项目依赖和跨空间联动派生的系统流转按正常业务事件发送。用于阻止自动化规则循环触发的原始运行引用只存内部审计，Kafka 信封和客户事件沿用各自的契约字段。 [自动化设计](../../docs/technical-design.md#48-自动化规则和运行记录)

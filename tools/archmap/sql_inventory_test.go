@@ -126,7 +126,7 @@ func TestSharedInventoryIncludesIncrementsButNotServiceTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline)+"\nCREATE TABLE runtime_active_grants(id int);\nCREATE TABLE record_exports(id int);\nCREATE TABLE record_development_links(id int);\nCREATE TABLE record_batches(id int);\nCREATE TABLE member_notification_preferences(id int);\nCREATE TABLE member_personal_notifications(id int);\nCREATE TABLE connection_sign_ins(id int);\nCREATE TABLE external_identities(id int);\nCREATE TABLE identity_audit_events(id int);\nCREATE TABLE identity_connections(id int);\nCREATE TABLE tenant_sign_in_policies(id int);\nCREATE TABLE member_work_times(id int);\nCREATE TABLE identity_messages(id int);\nCREATE TABLE verification_challenges(id int);\nCREATE TABLE tenant_invitations(id int);\nCREATE TABLE invitation_role_jobs(id int);\nCREATE TABLE metric_work_item_status_spans(id int);\nCREATE TABLE metric_status_span_progress(id int);\nCREATE TABLE platform_settings(id int);\nCREATE TABLE tenant_emergency_accounts(id int);\nCREATE TABLE tenant_domains(id int);\nCREATE TABLE member_notification_mail_deliveries(id int);\nCREATE TABLE sprint_scope_entries(id int);\nCREATE TABLE record_moves(id int);\nCREATE TABLE record_presets(id int);\nCREATE TABLE record_comment_reactions(id int);\nCREATE TABLE record_comment_files(id int);\nCREATE TABLE project_access_requests(id int);\nCREATE TABLE member_project_access_notifications(id int);")
+	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline)+"\nCREATE TABLE runtime_active_grants(id int);\nCREATE TABLE record_exports(id int);\nCREATE TABLE record_development_links(id int);\nCREATE TABLE event_outbox_v2(id int);\nCREATE TABLE event_relay_queue_v2(id int);\nCREATE TABLE event_relay_streams_v2(id int);\nCREATE TABLE record_batches(id int);\nCREATE TABLE member_notification_preferences(id int);\nCREATE TABLE member_personal_notifications(id int);\nCREATE TABLE connection_sign_ins(id int);\nCREATE TABLE external_identities(id int);\nCREATE TABLE identity_audit_events(id int);\nCREATE TABLE identity_connections(id int);\nCREATE TABLE tenant_sign_in_policies(id int);\nCREATE TABLE member_work_times(id int);\nCREATE TABLE identity_messages(id int);\nCREATE TABLE verification_challenges(id int);\nCREATE TABLE tenant_invitations(id int);\nCREATE TABLE invitation_role_jobs(id int);\nCREATE TABLE metric_work_item_status_spans(id int);\nCREATE TABLE metric_status_span_progress(id int);\nCREATE TABLE platform_settings(id int);\nCREATE TABLE tenant_emergency_accounts(id int);\nCREATE TABLE tenant_domains(id int);\nCREATE TABLE member_notification_mail_deliveries(id int);\nCREATE TABLE sprint_scope_entries(id int);\nCREATE TABLE record_moves(id int);\nCREATE TABLE record_presets(id int);\nCREATE TABLE record_comment_reactions(id int);\nCREATE TABLE record_comment_files(id int);\nCREATE TABLE project_access_requests(id int);\nCREATE TABLE member_project_access_notifications(id int);")
 	writeMigrationFixture(t, root, InfraTemplateSQL, infraTemplateFixture(t))
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0001_unrelated.sql", "CREATE TABLE unrelated(id int);")
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0002_domain.sql", "CREATE TABLE unrelated_domain(id int);")
@@ -151,7 +151,9 @@ CREATE OR REPLACE FUNCTION project_scope_is_active(scope_tenant text, scope_proj
 BEGIN
     RETURN true;
 END;
-$check$ LANGUAGE plpgsql;`)
+$check$ LANGUAGE plpgsql;
+CREATE VIEW replaced_check AS SELECT id FROM tenants;
+CREATE OR REPLACE VIEW replaced_check AS SELECT id FROM projects;`)
 	inventory, err := InspectServiceSQLInventory(root)
 	if err != nil {
 		t.Fatal(err)
@@ -160,6 +162,15 @@ $check$ LANGUAGE plpgsql;`)
 		return v.Name == "migration_check" && v.Source == path+":2" && slices.Equal(v.Reads, []string{"tenants"})
 	}) {
 		t.Fatal("missing incremental view or wrong source")
+	}
+	var replaced []SQLView
+	for _, view := range inventory.Views {
+		if view.Name == "replaced_check" {
+			replaced = append(replaced, view)
+		}
+	}
+	if len(replaced) != 1 || replaced[0].Source != path+":18" || !slices.Equal(replaced[0].Reads, []string{"projects"}) {
+		t.Fatalf("replaced view = %+v", replaced)
 	}
 	index := slices.IndexFunc(inventory.Functions, func(fn SQLFunction) bool {
 		return fn.Signature == "project_scope_is_active()"
@@ -268,7 +279,7 @@ func TestActiveSQLInventory(t *testing.T) {
 	if inventory.SQLFile != ActiveBaselineSQL {
 		t.Fatalf("active inventory uses %q, want %q", inventory.SQLFile, ActiveBaselineSQL)
 	}
-	if counts.Tables != 228 || counts.Functions != 62 || counts.Triggers != 44 || counts.ForeignKeys != 447 ||
+	if counts.Tables != 231 || counts.Functions != 62 || counts.Triggers != 44 || counts.ForeignKeys != 449 ||
 		!reflect.DeepEqual(counts.TriggerTier, map[string]int{"A": 20, "B": 24, "C": 0}) ||
 		inventory.Ledger.Name != "schema_migrations" {
 		t.Fatalf("unexpected PostgreSQL inventory: %+v", counts)
