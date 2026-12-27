@@ -3,6 +3,7 @@ package server_test
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -35,7 +36,7 @@ func TestIdempotencyReceiptPreservesOperationAndSubjectScopesOnPostgres(t *testi
 		must(t, err)
 		credential, err := repo.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, owner), owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 		must(t, err)
-		_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, credential.Installation.ID, project.ID, "editor")
+		_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 		must(t, err)
 		token, err := repo.OpenPlatform.IssueApplicationToken(ctx, credential.Installation.TenantID, credential.ClientID, credential.ClientSecret, nil)
 		must(t, err)
@@ -53,7 +54,8 @@ func TestIdempotencyReceiptPreservesOperationAndSubjectScopesOnPostgres(t *testi
 		must(t, err)
 		replay, err := createAPITestRecord(t, repo.WorkItems, ctx, actor, projectID, input, key)
 		must(t, err)
-		if replay.ID != result.ID || replay.Revision != result.Revision || replay.Title != result.Title {
+		if replay.ID != result.ID || replay.Revision != result.Revision || replay.Title != result.Title ||
+			!result.WorkItemRevision.Valid() || replay.WorkItemRevision != result.WorkItemRevision {
 			t.Fatalf("create replay changed the receipt: original=%+v replay=%+v", result, replay)
 		}
 		different := input
@@ -109,6 +111,21 @@ func TestIdempotencyReceiptPreservesOperationAndSubjectScopesOnPostgres(t *testi
 	if memberReceipts != 2 || installationReceipts != 2 || commentReceipts != 3 || recordCount != 4 || commentCount != 3 {
 		t.Fatalf("unexpected receipt or business write counts: members=%d installations=%d comment receipts=%d records=%d comments=%d",
 			memberReceipts, installationReceipts, commentReceipts, recordCount, commentCount)
+	}
+
+	_, err = db.ExecContext(ctx, `UPDATE idempotency_keys SET response = response - 'workItemRevision'
+		WHERE (tenant_id,project_id,operation,key,member_id)=($1,$2,'create_record',$3,$4)`,
+		owner.TenantID, project.ID, key, owner.MemberID)
+	must(t, err)
+	_, err = createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, input, key)
+	if err == nil || !strings.Contains(err.Error(), "create work item receipt has no scoped revision") {
+		t.Fatalf("replay of incomplete receipt returned %v", err)
+	}
+
+	unkeyed, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, input, "")
+	must(t, err)
+	if unkeyed.ID == first.ID || !unkeyed.WorkItemRevision.Valid() {
+		t.Fatalf("creation without an idempotency key returned %+v", unkeyed)
 	}
 }
 

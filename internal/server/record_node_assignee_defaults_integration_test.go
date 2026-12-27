@@ -169,7 +169,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, owner), project.ID, "spawn-delivery", automationmodel.AutomationRuleInput{
 		Name: "生成默认交付项", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
-		Action:  automationmodel.AutomationAction{Kind: "create_record", TypeID: "delivery", Title: "自动生成交付"},
+		Actions: []automationmodel.AutomationAction{{Kind: "create_record", TypeID: "delivery", Title: "自动生成交付"}},
 	})
 	must(t, err)
 	_, err = createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "自动化来源"}, "")

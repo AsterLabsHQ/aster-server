@@ -145,9 +145,6 @@ var subscriptionEventTypes = map[string]struct {
 
 var crossSpaceLinkEventFields = []string{"relationId", "sourceProjectId", "sourceRecordId", "targetProjectId", "targetRecordId"}
 
-// Create imports still send the original seven fields.
-var requiredImportEventFields = []string{"importId", "typeId", "status", "totalRows", "createdRows", "failedRows", "skippedRows"}
-
 type eventFieldKind string
 
 const (
@@ -246,7 +243,7 @@ func EventCatalog() []EventType {
 		if configRevisionField := projectConfigEventRevisionField(eventType); configRevisionField != "" {
 			dataSchema["required"] = []string{configRevisionField}
 		} else if eventType == RecordImportCompletedEvent {
-			dataSchema["required"] = slices.Clone(requiredImportEventFields)
+			dataSchema["required"] = slices.Clone(fields)
 			properties["mode"] = map[string]any{"type": "string", "enum": []string{"create", "update"}}
 			example["status"] = json.RawMessage(`"partially_succeeded"`)
 		} else if isRecordLinkEvent(eventType) || IsCrossSpaceLinkEvent(eventType) ||
@@ -449,15 +446,9 @@ func ProjectSubscriptionEvent(payload []byte) (SubscriptionEvent, error) {
 	}
 	if event.Type == RecordImportCompletedEvent {
 		var importID, status, mode string
-		for _, field := range requiredImportEventFields {
-			if _, ok := public[field]; !ok {
-				return SubscriptionEvent{}, errors.New("invalid record import event data")
-			}
-		}
-		if rawMode, ok := public["mode"]; ok {
-			if json.Unmarshal(rawMode, &mode) != nil || (mode != "create" && mode != "update") {
-				return SubscriptionEvent{}, errors.New("invalid record import event data")
-			}
+		if len(public) != len(definition.fields) || json.Unmarshal(public["mode"], &mode) != nil ||
+			(mode != "create" && mode != "update") {
+			return SubscriptionEvent{}, errors.New("invalid record import event data")
 		}
 		if event.Resource.Revision != 0 || !platformid.IsValidUUIDv7(event.Resource.ID) ||
 			json.Unmarshal(public["importId"], &importID) != nil || importID != event.Resource.ID ||

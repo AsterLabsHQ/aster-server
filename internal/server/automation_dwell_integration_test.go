@@ -3,6 +3,7 @@ package server_test
 import (
 	"bytes"
 	"encoding/json"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -61,7 +62,7 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 	rule := func(name string, trigger automationmodel.AutomationTrigger) automationmodel.AutomationRuleInput {
 		return automationmodel.AutomationRuleInput{
 			Name: name, Enabled: true, InstallationID: credential.Installation.ID, Trigger: trigger,
-			Action: automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage("\"已达停留时长\"")}},
+			Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage("\"已达停留时长\"")}}},
 		}
 	}
 	const duration = 2 * time.Minute
@@ -84,7 +85,7 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 		if kind == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}}
 		}
-		result, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
+		result, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
 		must(t, err)
 		return result
 	}
@@ -262,7 +263,7 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 		t.Fatal("migrating to a new pinned flow left the old status entry clock active")
 	}
 	must(t, world.OpenPlatform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID))
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 	next(migratedAt.Add(duration), false)
 	if len(runs("status-dwell")) != 2 {
@@ -298,12 +299,12 @@ func TestAutomationDwellSkipsTerminatedAndFrozenOnPostgres(t *testing.T) {
 			EventType: "work_item.dwell_elapsed", TypeID: "issue", StatusID: "reviewing",
 			Dwell: &automationmodel.AutomationDwell{Source: "status", DurationMinutes: 2},
 		},
-		Action: automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"停留触发"`)}},
+		Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"停留触发"`)}}},
 	})
 	must(t, err)
 
 	adminAct := workItemActorForAPITest(t, admin)
-	rec, err := world.WorkItems.CreateRecord(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "终止后跳过停留"}, "")
+	rec, err := world.WorkItems.CreateWorkItem(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "终止后跳过停留"}, "")
 	must(t, err)
 	reviewing := "reviewing"
 	rec, err = world.WorkItems.UpdateRecord(ctx, adminAct, project.ID, rec.ID, workitemtx.UpdateRecordTxInput{Revision: rec.Revision, Status: &reviewing})

@@ -134,11 +134,11 @@ func (s *Service) CommentAsAgent(ctx context.Context, run workitembiz.AgentRun, 
 		}
 		// Every attempt of the run shares its keys. Another run cannot meet them.
 		key := sha256.Sum256([]byte(idempotencyKey))
-		receipt := newIdempotencyReceiptScope(p.agent, p.projectID, createRecordCommentOperation, "run-"+p.runID+"-"+hex.EncodeToString(key[:]))
-		receipt.recordID = p.recordID
+		receipt := workitemmodel.NewIdempotencyReceiptScope(p.agent, p.projectID, createRecordCommentOperation, "run-"+p.runID+"-"+hex.EncodeToString(key[:]))
+		receipt.RecordID = p.recordID
 		var created bool
 		input := workitembiz.CreateRecordCommentInput{Body: body}
-		result, created, err = s.insertRecordComment(ctx, access, p.recordID, input, receipt, sha256.Sum256([]byte(p.recordID+"\x00"+body)))
+		result, created, err = s.insertRecordComment(ctx, access, p.recordID, input, receipt)
 		if err != nil || !created {
 			return nil, err
 		}

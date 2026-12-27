@@ -56,11 +56,12 @@ func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 		}
 		input := automationmodel.AutomationRuleInput{Name: "提醒", Enabled: true, InstallationID: installation.Installation.ID,
 			Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
-			Action: automationmodel.AutomationAction{Kind: "send_notification", NotificationTemplate: template,
-				Recipients: []automationmodel.AutomationNotificationRecipient{{Kind: "record_assignees"}}},
+			Actions: []automationmodel.AutomationAction{{Kind: "send_notification", NotificationTemplate: template,
+				Recipients: []automationmodel.AutomationNotificationRecipient{{Kind: "record_assignees"}}}},
 		}
 		broken := input
-		broken.Action.NotificationTemplate = &notificationmodel.NotificationTemplate{Title: "{{field.unbound}}"}
+		broken.Actions = []automationmodel.AutomationAction{input.Actions[0].Clone()}
+		broken.Actions[0].NotificationTemplate = &notificationmodel.NotificationTemplate{Title: "{{field.unbound}}"}
 		_, err = repo.Automation.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, "deliver-templated", broken)
 		requireMetricSnapshotError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 		_, err = repo.Automation.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, "deliver-templated", input)
@@ -71,7 +72,7 @@ func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 		if allowField {
 			recordInput.RoleAssignments = map[string][]string{"qa": {recipient.MemberID}}
 		}
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, recordInput, "")
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, recordInput, "")
 		must(t, err)
 		return project, record
 	}

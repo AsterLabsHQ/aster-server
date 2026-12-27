@@ -216,23 +216,21 @@ func (s *Service) UpdateProjectSettings(ctx context.Context, actor definitionbiz
 		if !configIdentifier.MatchString(projectID) {
 			return definitionbiz.ProjectSettings{}, missing("project_not_found", "项目不存在或无法访问")
 		}
-		if input.AccessRequestsEnabled != nil {
-			if actor.Kind() != authz.Member {
-				return definitionbiz.ProjectSettings{}, applicationOperationForbidden()
-			}
-			if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
-				return definitionbiz.ProjectSettings{}, err
-			}
-			if err := authzread.ShareMemberIdentities(ctx, tx, actor.TenantID(), actor.MemberID()); err != nil {
-				return definitionbiz.ProjectSettings{}, err
-			}
-			human, err := authzread.IsHumanMemberTx(ctx, tx, actor.Subject)
-			if err != nil {
-				return definitionbiz.ProjectSettings{}, err
-			}
-			if !human {
-				return definitionbiz.ProjectSettings{}, definitionbiz.ProjectAccessHidden()
-			}
+		if actor.Kind() != authz.Member {
+			return definitionbiz.ProjectSettings{}, applicationOperationForbidden()
+		}
+		if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
+			return definitionbiz.ProjectSettings{}, err
+		}
+		if err := authzread.ShareMemberIdentities(ctx, tx, actor.TenantID(), actor.MemberID()); err != nil {
+			return definitionbiz.ProjectSettings{}, err
+		}
+		human, err := authzread.IsHumanMemberTx(ctx, tx, actor.Subject)
+		if err != nil {
+			return definitionbiz.ProjectSettings{}, err
+		}
+		if !human {
+			return definitionbiz.ProjectSettings{}, definitionbiz.ProjectAccessHidden()
 		}
 		if _, _, err := manageProjectConfiguration(ctx, tx, actor, projectID, true); err != nil {
 			return definitionbiz.ProjectSettings{}, err

@@ -37,7 +37,7 @@ func (s *projectViewAccessHTTPStore) UpdateProjectViewAccess(_ context.Context, 
 	}
 	current := input
 	if current.GroupGrants == nil {
-		current.GroupGrants = s.view.Access.GroupGrants
+		current.GroupGrants = []viewsmodel.ViewAccessGroupGrant{}
 	}
 	s.view.Access = &current.ViewAccessSettings
 	current.Revision++
@@ -87,7 +87,7 @@ func TestProjectViewAccessTransport(t *testing.T) {
 	}
 	send(http.MethodPost, directory, create+`,"access":{"mode":"project","grants":[]}}`, testToken, http.StatusCreated)
 	if data.view.Access == nil || data.view.Access.GroupGrants != nil {
-		t.Fatal("existing create requests must retain omitted group grants")
+		t.Fatal("creating a view without groups added grants")
 	}
 	created := send(http.MethodPost, directory, create+`,"access":`+projectSettings+`}`, testToken, http.StatusCreated)
 	if data.view.Access == nil || data.view.Access.Mode != "project" || len(data.view.Access.Grants) != 2 || len(data.view.Access.GroupGrants) != 2 ||
@@ -101,15 +101,15 @@ func TestProjectViewAccessTransport(t *testing.T) {
 		}
 	}
 
-	legacyUpdate, err := json.Marshal(viewsmodel.ViewAccessInput{Revision: 1, ViewAccessSettings: viewsmodel.ViewAccessSettings{
-		Mode: "restricted", Grants: []viewsmodel.ViewAccessGrant{},
+	memberUpdate, err := json.Marshal(viewsmodel.ViewAccessInput{Revision: 1, ViewAccessSettings: viewsmodel.ViewAccessSettings{
+		Mode: "restricted", Grants: []viewsmodel.ViewAccessGrant{}, GroupGrants: []viewsmodel.ViewAccessGroupGrant{},
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	send(http.MethodGet, access, "", "", http.StatusUnauthorized)
 	send(http.MethodGet, access, "", oauthTestAccessToken, http.StatusForbidden)
-	send(http.MethodPut, access, string(legacyUpdate), oauthTestAccessToken, http.StatusForbidden)
+	send(http.MethodPut, access, string(memberUpdate), oauthTestAccessToken, http.StatusForbidden)
 	if data.accessReads != 0 || data.updates != nil {
 		t.Fatal("unauthorized request reached the access settings store")
 	}
@@ -136,18 +136,19 @@ func TestProjectViewAccessTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, invalid := range []string{
-		`{"mode":"project","grants":[]}`,
-		`{"revision":0,"mode":"project","grants":[]}`,
-		`{"revision":1,"mode":"project"}`,
-		`{"revision":1,"grants":[]}`,
-		`{"revision":1,"mode":"project","grants":null}`,
-		`{"revision":1,"mode":"everyone","grants":[]}`,
-		`{"revision":1,"mode":"space","grants":[]}`,
-		`{"revision":1,"mode":"project","grants":[{"memberId":"one","role":"admin"}]}`,
-		`{"revision":1,"mode":"project","grants":[{"memberId":"one","MemberId":"two","role":"viewer"}]}`,
-		`{"revision":1,"mode":"restricted","grants":[{"memberId":"one","role":"viewer"},{"memberId":"one","role":"collaborator"}]}`,
-		`{"revision":1,"mode":"restricted","grants":[{"member_id":"one","role":"viewer"}]}`,
-		`{"revision":1,"mode":"restricted","grants":` + string(grantsJSON) + `}`,
+		`{"mode":"project","grants":[],"groupGrants":[]}`,
+		`{"revision":1,"mode":"project","grants":[]}`,
+		`{"revision":0,"mode":"project","grants":[],"groupGrants":[]}`,
+		`{"revision":1,"mode":"project","groupGrants":[]}`,
+		`{"revision":1,"grants":[],"groupGrants":[]}`,
+		`{"revision":1,"mode":"project","grants":null,"groupGrants":[]}`,
+		`{"revision":1,"mode":"everyone","grants":[],"groupGrants":[]}`,
+		`{"revision":1,"mode":"space","grants":[],"groupGrants":[]}`,
+		`{"revision":1,"mode":"project","grants":[{"memberId":"one","role":"admin"}],"groupGrants":[]}`,
+		`{"revision":1,"mode":"project","grants":[{"memberId":"one","MemberId":"two","role":"viewer"}],"groupGrants":[]}`,
+		`{"revision":1,"mode":"restricted","grants":[{"memberId":"one","role":"viewer"},{"memberId":"one","role":"collaborator"}],"groupGrants":[]}`,
+		`{"revision":1,"mode":"restricted","grants":[{"member_id":"one","role":"viewer"}],"groupGrants":[]}`,
+		`{"revision":1,"mode":"restricted","grants":` + string(grantsJSON) + `,"groupGrants":[]}`,
 		`{"revision":1,"mode":"restricted","grants":[],"groupGrants":null}`,
 		`{"revision":1,"mode":"restricted","grants":[],"groupGrants":{}}`,
 		`{"revision":1,"mode":"restricted","grants":[],"GroupGrants":[]}`,
@@ -164,14 +165,14 @@ func TestProjectViewAccessTransport(t *testing.T) {
 	if data.updates != nil {
 		t.Fatal("malformed access update reached the store")
 	}
-	stale := send(http.MethodPut, access, strings.Replace(string(legacyUpdate), `"revision":1`, `"revision":2`, 1), testToken, http.StatusConflict)
+	stale := send(http.MethodPut, access, strings.Replace(string(memberUpdate), `"revision":1`, `"revision":2`, 1), testToken, http.StatusConflict)
 	if !strings.Contains(stale.Body.String(), `"stale_view_revision"`) {
 		t.Fatalf("access endpoint did not return the store revision error: %s", stale.Body)
 	}
-	updated := send(http.MethodPut, access, string(legacyUpdate), testToken, http.StatusOK)
-	if data.updates == nil || data.updates.Revision != 1 || data.updates.Mode != "restricted" || data.updates.Grants == nil || data.updates.GroupGrants != nil ||
-		!strings.Contains(updated.Body.String(), `"revision":2`) || !strings.Contains(updated.Body.String(), `"grants":[]`) || !strings.Contains(updated.Body.String(), `"groupId":"reviewers"`) {
-		t.Fatalf("an existing update did not preserve the permission group roster: %s", updated.Body)
+	updated := send(http.MethodPut, access, string(memberUpdate), testToken, http.StatusOK)
+	if data.updates == nil || data.updates.Revision != 1 || data.updates.Mode != "restricted" || data.updates.Grants == nil || len(data.updates.GroupGrants) != 0 ||
+		!strings.Contains(updated.Body.String(), `"revision":2`) || !strings.Contains(updated.Body.String(), `"grants":[]`) || !strings.Contains(updated.Body.String(), `"groupGrants":[]`) {
+		t.Fatalf("update kept the group roster: %s", updated.Body)
 	}
 	clear, err := json.Marshal(viewsmodel.ViewAccessInput{Revision: 2, ViewAccessSettings: viewsmodel.ViewAccessSettings{
 		Mode: "restricted", Grants: []viewsmodel.ViewAccessGrant{}, GroupGrants: []viewsmodel.ViewAccessGroupGrant{},

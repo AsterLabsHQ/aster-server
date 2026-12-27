@@ -14,6 +14,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
@@ -100,7 +101,7 @@ func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner
 	must(t, err)
 	credential, err := world.OpenPlatform.InstallApplication(ctx, subject, owner.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, subject, owner.RequestID, credential.Installation.ID, project.ID, role)
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, subject, owner.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: role})
 	must(t, err)
 	return credential
 }

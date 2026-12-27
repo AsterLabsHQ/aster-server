@@ -431,9 +431,9 @@ func (hooks Hooks) validFixedViewRecordIDs(first, second []string) bool {
 	return true
 }
 
-func (hooks Hooks) validateViewAccessJSON(raw []byte, defaultMode string, allowRevision bool) error {
+func (hooks Hooks) validateViewAccessJSON(raw []byte, defaultMode string, update bool) error {
 	properties := []string{"mode", "grants", "groupGrants"}
-	if allowRevision {
+	if update {
 		properties = append(properties, "revision")
 	}
 	if err := hooks.ValidateObjectProperties(raw, properties...); err != nil {
@@ -450,6 +450,9 @@ func (hooks Hooks) validateViewAccessJSON(raw []byte, defaultMode string, allowR
 	}
 	if err := hooks.validateViewAccessGrants(settings.Grants, "memberId"); err != nil {
 		return err
+	}
+	if update && settings.GroupGrants == nil {
+		return errors.New("supply the complete list of permission group grants")
 	}
 	return hooks.validateViewAccessGrants(settings.GroupGrants, "groupId")
 }

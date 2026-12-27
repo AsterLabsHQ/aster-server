@@ -73,7 +73,7 @@ func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}}}
 	memberInput := input
 	memberInput.RoleAssignments = nil
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, memberInput, "forbidden-generated-artifact")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, memberInput, "forbidden-generated-artifact")
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 	assertCreationCounts(0, 0)
 
@@ -81,22 +81,22 @@ func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
 		CHECK (event_type <> 'work_item.created' OR payload #>> '{data,typeId}' <> 'artifact') NOT VALID`)
 	must(t, err)
 	const rootKey = "retry-generated-artifact"
-	if _, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, rootKey); err == nil {
+	if _, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, input, rootKey); err == nil {
 		t.Fatal("expected a generated artifact event failure to abort source creation")
 	}
 	assertCreationCounts(0, 0)
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_generated_artifact_event`)
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, rootKey)
+	root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, input, rootKey)
 	must(t, err)
-	replay, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, rootKey)
+	replay, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, input, rootKey)
 	must(t, err)
 	if replay.ID != root.ID {
 		t.Fatalf("source creation replay produced %s instead of %s", replay.ID, root.ID)
 	}
 	assertCreationCounts(2, 1)
 
-	child, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "task", OwnerID: root.ID, Title: "交付任务"}, "create-artifact-task")
+	child, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "task", OwnerID: root.ID, Title: "交付任务"}, "create-artifact-task")
 	must(t, err)
 	assertCreationCounts(4, 2)
 	planFor := func(actor testworld.Actor) planningbiz.RecordPlan {
@@ -181,7 +181,7 @@ func TestPlanDeliverableGenerationOnPostgres(t *testing.T) {
 	if len(previous) != 1 || previous[0] != nodeArtifact {
 		t.Fatalf("adopting the next configuration rewrote existing artifact provenance: %+v", previous)
 	}
-	fresh, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, "generate-with-upgraded-config")
+	fresh, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, input, "generate-with-upgraded-config")
 	must(t, err)
 	freshPlan, err := repo.Planning.RecordPlan(ctx, planningActor(admin), project.ID, fresh.ID)
 	must(t, err)

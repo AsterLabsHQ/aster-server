@@ -408,10 +408,9 @@ func (hooks Hooks) ValidateMetricChartContents(name string, query, display json.
 }
 
 func (hooks Hooks) validatePanoramaMetricQueryJSON(raw []byte) error {
-	if err := hooks.ValidateObjectProperties(raw, "object", "includeDirectSubtasks", "teamIds", "dateRange", "actualDateRange", "search", "filter", "dimension", "dimensions", "measures"); err != nil {
+	if err := hooks.ValidateObjectProperties(raw, "object", "includeDirectSubtasks", "teamIds", "dateRange", "actualDateRange", "search", "filter", "dimensions", "measures"); err != nil {
 		return err
 	}
-	hasDimension, hasDimensions := false, false
 	hasMeasures := false
 	err := hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		switch name {
@@ -442,12 +441,7 @@ func (hooks Hooks) validatePanoramaMetricQueryJSON(raw []byte) error {
 			}
 		case "filter":
 			return hooks.ValidateRecordFilter(value)
-		case "dimension":
-			hasDimension = true
-			_, err := hooks.parsePanoramaMetricDimensionJSON(value)
-			return err
 		case "dimensions":
-			hasDimensions = true
 			return hooks.validatePanoramaMetricDimensionsJSON(value)
 		case "measures":
 			hasMeasures = true
@@ -457,9 +451,6 @@ func (hooks Hooks) validatePanoramaMetricQueryJSON(raw []byte) error {
 	})
 	if err != nil {
 		return err
-	}
-	if hasDimension && hasDimensions {
-		return errors.New("supply dimension or dimensions")
 	}
 	if !hasMeasures {
 		return errors.New("metric measures are required")

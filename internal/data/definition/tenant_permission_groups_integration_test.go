@@ -195,13 +195,13 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *projec
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, observer.MemberID, "viewer")
 	must(t, err)
 	create := workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "需要权限组的审批项"}
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, create, "group-member-create")
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(editor), project.ID, create, "group-member-create")
 	must(t, err)
-	node, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	node, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "同样受权限组保护的节点流", RoleAssignments: map[string][]string{"lead": {editor.MemberID}},
 	}, "")
 	must(t, err)
-	private, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "private-entry", Title: "参与者范围继续生效"}, "")
+	private, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "private-entry", Title: "参与者范围继续生效"}, "")
 	must(t, err)
 	credential := installLinkTestApplication(t, repo, admin, project, "权限组不可代替应用授权测试", "editor",
 		[]string{"work_items:read", "work_items:write"})
@@ -211,11 +211,11 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *projec
 	before := countPermissionGroupWriteEffects(t, db, admin.TenantID, project.ID)
 	_, err = repo.WorkItems.CreateRecordForm(ctx, workItemActor(outsider), project.ID, "issue")
 	requireDomainError(t, err, http.StatusForbidden, groupActionDenied)
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(outsider), project.ID, create, "not-in-permission-group")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(outsider), project.ID, create, "not-in-permission-group")
 	requireDomainError(t, err, http.StatusForbidden, groupActionDenied)
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(observer), project.ID, create, "observer-not-elevated")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(observer), project.ID, create, "observer-not-elevated")
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(app), project.ID, create, "app-not-elevated")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(app), project.ID, create, "app-not-elevated")
 	requireDomainError(t, err, http.StatusForbidden, groupActionDenied)
 	newTitle := "权限组成员更新"
 	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, private.ID, workitemtx.UpdateRecordTxInput{Revision: private.Revision, Title: &newTitle})
@@ -283,7 +283,7 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *projec
 	}
 	updateGroup(false, editor.MemberID, observer.MemberID)
 	before = countPermissionGroupWriteEffects(t, db, admin.TenantID, project.ID)
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, create, "inactive-group-does-not-grant")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(editor), project.ID, create, "inactive-group-does-not-grant")
 	requireDomainError(t, err, http.StatusForbidden, groupActionDenied)
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(editor), project.ID, item.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, item.ID), false)
 	requireDomainError(t, err, http.StatusForbidden, groupActionDenied)
@@ -306,7 +306,7 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *projec
 		t.Fatalf("reactivation did not restore permissions against the current project config: %+v", item)
 	}
 	assertPermissionGroupRevocationOverlap(t, db, editor, project.ID, group.ID, http.StatusForbidden, groupActionDenied, func(ctx context.Context) error {
-		_, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, create, "group-revocation-overlap")
+		_, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(editor), project.ID, create, "group-revocation-overlap")
 		return err
 	})
 	exerciseGroupDataWriteRevocationOverlap(t, db, repo, admin, editor)
@@ -390,7 +390,7 @@ func exerciseGroupDataWriteRevocationOverlap(t *testing.T, db *sql.DB, repo *pro
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
-	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{
+	record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "field-restricted", Title: "可编辑金额", Values: map[string]json.RawMessage{"amount": json.RawMessage("10")},
 	}, "")
 	must(t, err)
@@ -405,7 +405,7 @@ func exerciseGroupDataWriteRevocationOverlap(t *testing.T, db *sql.DB, repo *pro
 	if after.Revision != record.Revision || string(after.Values["amount"]) != "10" {
 		t.Fatalf("field change committed after group revocation: %+v", after)
 	}
-	record, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{
+	record, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(editor), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "type-restricted", Title: "可以访问此工作项",
 	}, "")
 	must(t, err)

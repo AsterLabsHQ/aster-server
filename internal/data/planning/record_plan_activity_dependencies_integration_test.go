@@ -38,7 +38,7 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(typeID, ownerID, name string) workitemmodel.Record {
 		t.Helper()
-		row, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, OwnerID: ownerID, Title: name}, "")
+		row, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, OwnerID: ownerID, Title: name}, "")
 		must(t, err)
 		return row
 	}

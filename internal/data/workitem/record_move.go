@@ -96,7 +96,7 @@ func (s *Service) MoveRecord(ctx context.Context, actor workitembiz.Actor, proje
 	if err != nil {
 		return workitembiz.Record{}, err
 	}
-	scope := newIdempotencyReceiptScope(actor, projectID, moveRecordOperation, idempotencyKey)
+	scope := workitemmodel.NewIdempotencyReceiptScope(actor, projectID, moveRecordOperation, idempotencyKey)
 	var result workitembiz.Record
 	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
 		if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
@@ -111,7 +111,7 @@ func (s *Service) MoveRecord(ctx context.Context, actor workitembiz.Actor, proje
 		if err != nil {
 			return err
 		}
-		if scope.key != "" {
+		if scope.Key != "" {
 			if err := lockIdempotencyReceiptScope(ctx, tx, scope); err != nil {
 				return err
 			}
@@ -171,7 +171,7 @@ func (s *Service) MoveRecord(ctx context.Context, actor workitembiz.Actor, proje
 			return err
 		}
 		// Replays must resolve links under current permissions.
-		if scope.key != "" {
+		if scope.Key != "" {
 			receipt := moveRecordReceipt{
 				TargetProjectID: input.TargetProjectID,
 				createRecordReceipt: createRecordReceipt{
@@ -256,17 +256,17 @@ func authorizeRecordMoveProjects(ctx context.Context, tx *sql.Tx, actor workitem
 }
 
 func (s *Service) replayMoveRecord(ctx context.Context, source, target recordAccess, recordID string,
-	scope idempotencyReceiptScope, digest [sha256.Size]byte,
+	scope workitemmodel.IdempotencyReceiptScope, digest [sha256.Size]byte,
 ) (*workitembiz.Record, error) {
 	accepted, err := lookupIdempotencyReceipt(ctx, target.tx, scope)
 	if err != nil || accepted == nil {
 		return nil, err
 	}
-	if err := accepted.requireHash(digest, idempotencyConflictMessage); err != nil {
+	if err := accepted.RequireHash(digest, idempotencyConflictMessage); err != nil {
 		return nil, err
 	}
 	var previous moveRecordReceipt
-	if err := json.Unmarshal(accepted.response, &previous); err != nil {
+	if err := json.Unmarshal(accepted.Response, &previous); err != nil {
 		return nil, err
 	}
 	if previous.TargetProjectID != target.projectID {

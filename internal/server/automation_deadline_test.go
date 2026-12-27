@@ -89,18 +89,18 @@ func TestAutomationPreviewSelectorJSON(t *testing.T) {
 func TestAutomationScheduledTriggerJSON(t *testing.T) {
 	const trigger = `{"eventType":"work_item.date_reached","typeId":"task","deadline":{"source":"planned_due_date","localTime":"09:00","timeZone":"UTC"}}`
 	const statusDwell = `{"eventType":"work_item.dwell_elapsed","typeId":"task","statusId":"in_progress","dwell":{"source":"status","durationMinutes":60}}`
-	const nodeDwell = `{"eventType":"work_item.dwell_elapsed","typeId":"task","workflowId":"flow","nodeId":"review","dwell":{"source":"node","durationMinutes":525600}}`
+	const nodeDwell = `{"eventType":"work_item.dwell_elapsed","typeId":"task","workflowId":"flow","nodeIds":["review"],"dwell":{"source":"node","durationMinutes":525600}}`
 	const nodeStart = `{"eventType":"work_item.date_reached","typeId":"task","workflowId":"flow","deadline":{"source":"node_planned_start","localTime":"09:00","timeZone":"UTC"}}`
 	const nodeDue = `{"eventType":"work_item.date_reached","typeId":"task","workflowId":"flow","deadline":{"source":"node_planned_due","localTime":"09:00","timeZone":"UTC"}}`
-	const action = `"action":{"kind":"set_fields","values":{"notes":"Due"}}`
-	nodeDwellAll := strings.Replace(nodeDwell, `"nodeId":"review",`, "", 1)
+	const actions = `"actions":[{"kind":"set_fields","values":{"notes":"Due"}}]`
+	nodeDwellAll := strings.Replace(nodeDwell, `"nodeIds":["review"],`, "", 1)
 	nodeList := func(trigger, list string) string {
 		return strings.TrimSuffix(trigger, "}") + `,"nodeIds":` + list + "}"
 	}
 	recurring := func(trigger, recurrence string) string {
 		return strings.Replace(trigger, `"deadline":{`, `"deadline":{"recurrence":`+recurrence+",", 1)
 	}
-	const stopCondition = `{"fieldId":"done","equals":true}`
+	const stopCondition = `{"fieldId":"done","operator":"eq","value":true}`
 	stopConditionsOverLimit := "[" + strings.Repeat(stopCondition+",", 20) + stopCondition + "]"
 	dateFieldTrigger := strings.Replace(trigger, `"deadline":{"source":"planned_due_date"`, `"fieldId":"review_date","deadline":{"source":"date_field"`, 1)
 	selected := []string{"review", "ship"}
@@ -111,7 +111,7 @@ func TestAutomationScheduledTriggerJSON(t *testing.T) {
 	}
 	listAtLimit := "[" + strings.Join(quotedIDs, ",") + "]"
 	preset := func(trigger string) string {
-		return `{"id":"deadline","name":"Due","trigger":` + trigger + `,` + action + `}`
+		return `{"id":"deadline","name":"Due","trigger":` + trigger + `,` + actions + `}`
 	}
 	for _, endpoint := range []struct {
 		path    string
@@ -121,7 +121,7 @@ func TestAutomationScheduledTriggerJSON(t *testing.T) {
 		{
 			"/open/v1/projects/project/automation-rules/rule",
 			func(trigger string) string {
-				return `{"name":"Due","installationId":"executor","enabled":true,"trigger":` + trigger + `,` + action + `}`
+				return `{"name":"Due","installationId":"executor","enabled":true,"trigger":` + trigger + `,` + actions + `}`
 			},
 			func(data *deadlineAutomationTestStore) automationmodel.AutomationTrigger { return data.rule.Trigger },
 		},
@@ -149,18 +149,18 @@ func TestAutomationScheduledTriggerJSON(t *testing.T) {
 			data := &deadlineAutomationTestStore{}
 			server := signedInTestServer(t, data)
 			for _, input := range []struct {
-				name, trigger, source, workflowID, nodeID, statusID, fieldID string
-				status                                                       int
-				offsetDays                                                   int
-				dwell                                                        *automationmodel.AutomationDwell
-				recurrence                                                   *automationmodel.AutomationDeadlineRecurrence
-				nodeIDs                                                      []string
+				name, trigger, source, workflowID, statusID, fieldID string
+				status                                               int
+				offsetDays                                           int
+				dwell                                                *automationmodel.AutomationDwell
+				recurrence                                           *automationmodel.AutomationDeadlineRecurrence
+				nodeIDs                                              []string
 			}{
 				{name: "default offset", trigger: trigger, source: "planned_due_date", status: http.StatusOK},
 				{name: "signed offset", trigger: strings.Replace(trigger, `"localTime"`, `"offsetDays":-3,"localTime"`, 1),
 					source: "planned_due_date", status: http.StatusOK, offsetDays: -3},
-				{name: "node start with fixed node", trigger: `{"eventType":"work_item.date_reached","typeId":"task","workflowId":"flow","nodeId":"review","deadline":{"source":"node_planned_start","localTime":"09:00","timeZone":"UTC"}}`,
-					source: "node_planned_start", workflowID: "flow", nodeID: "review", status: http.StatusOK},
+				{name: "node start with fixed node", trigger: `{"eventType":"work_item.date_reached","typeId":"task","workflowId":"flow","nodeIds":["review"],"deadline":{"source":"node_planned_start","localTime":"09:00","timeZone":"UTC"}}`,
+					source: "node_planned_start", workflowID: "flow", nodeIDs: []string{"review"}, status: http.StatusOK},
 				{name: "node due across workflow", trigger: nodeDue,
 					source: "node_planned_due", workflowID: "flow", status: http.StatusOK},
 				{name: "node start with list", trigger: nodeList(nodeStart, `["review","ship"]`),
@@ -172,10 +172,10 @@ func TestAutomationScheduledTriggerJSON(t *testing.T) {
 				{name: "recurring date field", trigger: recurring(dateFieldTrigger, `{"everyDays":365}`),
 					source: "date_field", fieldID: "review_date", status: http.StatusOK, recurrence: &automationmodel.AutomationDeadlineRecurrence{EveryDays: 365}},
 				{name: "recurring node due with stop conditions", trigger: recurring(nodeList(nodeDue, `["review","ship"]`),
-					`{"everyDays":7,"stopWhen":[{"fieldId":"done","equals":false},{"fieldId":"progress","equals":0}]}`),
+					`{"everyDays":7,"stopWhen":[{"fieldId":"done","operator":"eq","value":false},{"fieldId":"progress","operator":"eq","value":0}]}`),
 					source: "node_planned_due", workflowID: "flow", status: http.StatusOK, nodeIDs: selected,
 					recurrence: &automationmodel.AutomationDeadlineRecurrence{EveryDays: 7, StopWhen: []automationmodel.AutomationCondition{
-						{FieldID: "done", Equals: json.RawMessage(`false`)}, {FieldID: "progress", Equals: json.RawMessage(`0`)},
+						{FieldID: "done", Operator: "eq", Value: json.RawMessage(`false`)}, {FieldID: "progress", Operator: "eq", Value: json.RawMessage(`0`)},
 					}}},
 				{name: "recurrence null", trigger: recurring(trigger, `null`), status: http.StatusBadRequest},
 				{name: "recurrence unknown property", trigger: recurring(trigger, `{"everyDays":1,"unknown":1}`), status: http.StatusBadRequest},
@@ -189,16 +189,16 @@ func TestAutomationScheduledTriggerJSON(t *testing.T) {
 				{name: "recurrence null conditions", trigger: recurring(trigger, `{"everyDays":1,"stopWhen":null}`), status: http.StatusBadRequest},
 				{name: "recurrence empty conditions", trigger: recurring(trigger, `{"everyDays":1,"stopWhen":[]}`), status: http.StatusBadRequest},
 				{name: "recurrence conditions over limit", trigger: recurring(trigger, `{"everyDays":1,"stopWhen":`+stopConditionsOverLimit+"}"), status: http.StatusBadRequest},
-				{name: "recurrence invalid stop condition field", trigger: recurring(trigger, `{"everyDays":1,"stopWhen":[{"fieldId":"","equals":true}]}`), status: http.StatusBadRequest},
+				{name: "recurrence invalid stop condition field", trigger: recurring(trigger, `{"everyDays":1,"stopWhen":[{"fieldId":"","operator":"eq","value":true}]}`), status: http.StatusBadRequest},
 				{name: "recurrence stop condition missing value", trigger: recurring(trigger, `{"everyDays":1,"stopWhen":[{"fieldId":"done"}]}`), status: http.StatusBadRequest},
-				{name: "recurrence stop condition unknown property", trigger: recurring(trigger, `{"everyDays":1,"stopWhen":[{"fieldId":"done","equals":true,"unknown":true}]}`), status: http.StatusBadRequest},
-				{name: "recurrence stop condition null value", trigger: recurring(trigger, `{"everyDays":1,"stopWhen":[{"fieldId":"done","equals":null}]}`), status: http.StatusBadRequest},
-				{name: "recurrence stop condition nonscalar value", trigger: recurring(trigger, `{"everyDays":1,"stopWhen":[{"fieldId":"done","equals":[true]}]}`), status: http.StatusBadRequest},
+				{name: "recurrence stop condition unknown property", trigger: recurring(trigger, `{"everyDays":1,"stopWhen":[{"fieldId":"done","operator":"eq","value":true,"unknown":true}]}`), status: http.StatusBadRequest},
+				{name: "recurrence stop condition null value", trigger: recurring(trigger, `{"everyDays":1,"stopWhen":[{"fieldId":"done","operator":"eq","value":null}]}`), status: http.StatusBadRequest},
+				{name: "recurrence stop condition nonscalar value", trigger: recurring(trigger, `{"everyDays":1,"stopWhen":[{"fieldId":"done","operator":"eq","value":[true]}]}`), status: http.StatusBadRequest},
 				{name: "status dwell", trigger: statusDwell, statusID: "in_progress", status: http.StatusOK,
 					dwell: &automationmodel.AutomationDwell{Source: "status", DurationMinutes: 60}},
 				{name: "status dwell with workflow", trigger: strings.Replace(statusDwell, `"dwell"`, `"workflowId":"flow","dwell"`, 1),
 					workflowID: "flow", statusID: "in_progress", status: http.StatusOK, dwell: &automationmodel.AutomationDwell{Source: "status", DurationMinutes: 60}},
-				{name: "node dwell", trigger: nodeDwell, workflowID: "flow", nodeID: "review", status: http.StatusOK,
+				{name: "node dwell", trigger: nodeDwell, workflowID: "flow", nodeIDs: []string{"review"}, status: http.StatusOK,
 					dwell: &automationmodel.AutomationDwell{Source: "node", DurationMinutes: 525600}},
 				{name: "node dwell without node selector", trigger: nodeDwellAll,
 					workflowID: "flow", status: http.StatusOK, dwell: &automationmodel.AutomationDwell{Source: "node", DurationMinutes: 525600}},
@@ -208,7 +208,7 @@ func TestAutomationScheduledTriggerJSON(t *testing.T) {
 				{name: "reject status dwell list", trigger: nodeList(statusDwell, `["review"]`), status: http.StatusBadRequest},
 				{name: "reject planned due list", trigger: nodeList(trigger, `["review"]`), status: http.StatusBadRequest},
 				{name: "reject date field list", trigger: nodeList(strings.Replace(trigger, `"planned_due_date"`, `"date_field"`, 1), `["review"]`), status: http.StatusBadRequest},
-				{name: "reject both node selectors", trigger: nodeList(nodeDwell, `["review"]`), status: http.StatusBadRequest},
+				{name: "reject scalar node in dwell", trigger: strings.Replace(nodeDwell, `"nodeIds":["review"]`, `"nodeId":"review"`, 1), status: http.StatusBadRequest},
 				{name: "reject list with empty scalar", trigger: nodeList(strings.Replace(nodeDue, `"workflowId"`, `"nodeId":"","workflowId"`, 1), `["review"]`), status: http.StatusBadRequest},
 				{name: "reject node date list with empty field", trigger: nodeList(strings.Replace(nodeDue, `"workflowId"`, `"fieldId":"","workflowId"`, 1), `["review"]`), status: http.StatusBadRequest},
 				{name: "reject node date list with empty status", trigger: nodeList(strings.Replace(nodeDue, `"workflowId"`, `"statusId":"","workflowId"`, 1), `["review"]`), status: http.StatusBadRequest},
@@ -216,8 +216,7 @@ func TestAutomationScheduledTriggerJSON(t *testing.T) {
 				{name: "reject node date list with null dwell", trigger: nodeList(strings.Replace(nodeDue, `"deadline"`, `"dwell":null,"deadline"`, 1), `["review"]`), status: http.StatusBadRequest},
 				{name: "reject node dwell list with deadline object", trigger: nodeList(strings.Replace(nodeDwellAll, `"dwell"`, `"deadline":{"source":"planned_due_date","localTime":"09:00","timeZone":"UTC"},"dwell"`, 1), `["review"]`), status: http.StatusBadRequest},
 				{name: "reject node dwell list with null deadline", trigger: nodeList(strings.Replace(nodeDwellAll, `"dwell"`, `"deadline":null,"dwell"`, 1), `["review"]`), status: http.StatusBadRequest},
-				{name: "legacy node date retains empty selectors", trigger: strings.Replace(nodeDue, `"deadline"`, `"fieldId":"","statusId":"","deadline"`, 1),
-					source: "node_planned_due", workflowID: "flow", status: http.StatusOK},
+				{name: "reject empty selectors on node date", trigger: strings.Replace(nodeDue, `"deadline"`, `"fieldId":"","statusId":"","deadline"`, 1), status: http.StatusBadRequest},
 				{name: "reject list without workflow", trigger: nodeList(strings.Replace(nodeDue, `"workflowId":"flow",`, "", 1), `["review"]`), status: http.StatusBadRequest},
 				{name: "reject list with malformed workflow", trigger: nodeList(strings.Replace(nodeDue, `"flow"`, `"bad id"`, 1), `["review"]`), status: http.StatusBadRequest},
 				{name: "reject null list", trigger: nodeList(nodeDue, `null`), status: http.StatusBadRequest},
@@ -233,9 +232,8 @@ func TestAutomationScheduledTriggerJSON(t *testing.T) {
 				{name: "node dwell empty forbidden status", trigger: strings.Replace(nodeDwell, `"dwell"`, `"statusId":"","dwell"`, 1), status: http.StatusBadRequest},
 				{name: "node dwell empty forbidden field", trigger: strings.Replace(nodeDwell, `"dwell"`, `"fieldId":"","dwell"`, 1), status: http.StatusBadRequest},
 				{name: "status dwell empty optional workflow", trigger: strings.Replace(statusDwell, `"dwell"`, `"workflowId":"","dwell"`, 1), status: http.StatusBadRequest},
-				{name: "node dwell empty optional node", trigger: strings.Replace(nodeDwell, `"nodeId":"review"`, `"nodeId":""`, 1), status: http.StatusBadRequest},
-				{name: "date trigger retains empty selector compatibility", trigger: strings.Replace(trigger, `"deadline"`, `"fieldId":"","deadline"`, 1),
-					source: "planned_due_date", status: http.StatusOK},
+				{name: "node dwell empty node list", trigger: strings.Replace(nodeDwell, `"nodeIds":["review"]`, `"nodeIds":[]`, 1), status: http.StatusBadRequest},
+				{name: "reject empty date field", trigger: strings.Replace(trigger, `"deadline"`, `"fieldId":"","deadline"`, 1), status: http.StatusBadRequest},
 				{name: "dwell unknown property", trigger: strings.Replace(statusDwell, `"durationMinutes"`, `"days":2,"durationMinutes"`, 1), status: http.StatusBadRequest},
 				{name: "dwell duplicate duration", trigger: strings.Replace(statusDwell, `"durationMinutes":60`, `"durationMinutes":60,"DurationMinutes":1`, 1), status: http.StatusBadRequest},
 				{name: "dwell null duration", trigger: strings.Replace(statusDwell, `"durationMinutes":60`, `"durationMinutes":null`, 1), status: http.StatusBadRequest},
@@ -267,9 +265,9 @@ func TestAutomationScheduledTriggerJSON(t *testing.T) {
 								t.Fatalf("forwarded trigger %+v, want deadline %+v", got, want)
 							}
 						}
-						if got.WorkflowID != input.workflowID || got.NodeID != input.nodeID || got.StatusID != input.statusID {
+						if got.WorkflowID != input.workflowID || got.NodeID != "" || got.StatusID != input.statusID {
 							t.Fatalf("forwarded workflow/node/status %q/%q/%q, want %q/%q/%q",
-								got.WorkflowID, got.NodeID, got.StatusID, input.workflowID, input.nodeID, input.statusID)
+								got.WorkflowID, got.NodeID, got.StatusID, input.workflowID, "", input.statusID)
 						}
 						if got.FieldID != input.fieldID {
 							t.Fatalf("forwarded fieldId %q, want %q", got.FieldID, input.fieldID)

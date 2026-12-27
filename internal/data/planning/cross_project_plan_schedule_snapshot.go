@@ -391,23 +391,22 @@ func (snapshot crossProjectPlanScheduleSnapshot) validateMilestoneTaskDates(ctx 
 }
 
 func (snapshot crossProjectPlanScheduleSnapshot) previewHash(input planningbiz.CrossProjectPlanScheduleInput) (string, error) {
-	return snapshot.fingerprint(input, recordPlanScheduleAlgorithmVersion)
+	return snapshot.fingerprint(input, false)
 }
 
 func (snapshot crossProjectPlanScheduleSnapshot) undoFence() (string, error) {
-	return snapshot.fingerprint(planningbiz.CrossProjectPlanScheduleInput{}, 0)
+	return snapshot.fingerprint(planningbiz.CrossProjectPlanScheduleInput{}, true)
 }
 
-func (snapshot crossProjectPlanScheduleSnapshot) fingerprint(input planningbiz.CrossProjectPlanScheduleInput, algorithmVersion int) (string, error) {
+func (snapshot crossProjectPlanScheduleSnapshot) fingerprint(input planningbiz.CrossProjectPlanScheduleInput, bindStorageRevisions bool) (string, error) {
 	payload := struct {
-		Version   int
 		Input     planningbiz.CrossProjectPlanScheduleInput
 		Plans     []string
 		Links     []crossProjectPlanScheduleLink
-		DateRules []CrossProjectPlanDateRule `json:",omitempty"`
-	}{Version: 1, Input: input, Links: snapshot.links, DateRules: snapshot.dateRules}
+		DateRules []CrossProjectPlanDateRule
+	}{Input: input, Links: snapshot.links, DateRules: snapshot.dateRules}
 	for _, part := range snapshot.parts {
-		hash, err := part.snapshot.fingerprint(part.access, part.configRevision, planningbiz.RecordPlanScheduleInput{}, algorithmVersion, algorithmVersion == 0)
+		hash, err := part.snapshot.fingerprint(part.access, part.configRevision, planningbiz.RecordPlanScheduleInput{}, bindStorageRevisions)
 		if err != nil {
 			return "", err
 		}

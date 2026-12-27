@@ -132,7 +132,7 @@ func projectResponse(response Response, pagination Pagination) (Response, string
 		if err != nil || len(wire) == 0 || base64.RawURLEncoding.EncodeToString(wire) != cursor {
 			return Response{}, "", false, errors.New("cursor is not canonical base64url")
 		}
-		shape := fmt.Sprintf("<opaque-cursor version=%d bytes=%d>", wire[0], len(wire))
+		shape := fmt.Sprintf("<opaque-cursor bytes=%d>", len(wire))
 		response.Body, err = replaceJSONValue(response.Body, rawCursor, shape)
 		if err != nil {
 			return Response{}, "", false, err

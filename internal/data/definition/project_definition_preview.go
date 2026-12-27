@@ -409,7 +409,7 @@ func (scope configScope) checkProjectAutomationPreview(ctx context.Context, prev
 }
 
 func (scope configScope) loadPublishedAutomationRules(ctx context.Context) ([]automationmodel.AutomationRule, error) {
-	rows, err := scope.tx.QueryContext(ctx, `SELECT h.id, r.name, r.trigger, r.action, r.actions
+	rows, err := scope.tx.QueryContext(ctx, `SELECT h.id, r.name, r.trigger, r.actions
 		FROM automation_rules h
 		JOIN automation_rule_revisions r
 		  ON (r.tenant_id, r.project_id, r.rule_id, r.revision) = (h.tenant_id, h.project_id, h.id, h.current_revision)
@@ -417,24 +417,16 @@ func (scope configScope) loadPublishedAutomationRules(ctx context.Context) ([]au
 		ORDER BY h.id`, scope.args()...)
 	return querySpaceRows(rows, err, func(row scanner) (automationmodel.AutomationRule, error) {
 		var rule automationmodel.AutomationRule
-		var trigger, action, actions []byte
-		if err := row.Scan(&rule.ID, &rule.Name, &trigger, &action, &actions); err != nil {
+		var trigger, actions []byte
+		if err := row.Scan(&rule.ID, &rule.Name, &trigger, &actions); err != nil {
 			return automationmodel.AutomationRule{}, err
 		}
 		if err := json.Unmarshal(trigger, &rule.Trigger); err != nil {
 			return automationmodel.AutomationRule{}, err
 		}
-		if len(action) > 0 {
-			if err := json.Unmarshal(action, &rule.Action); err != nil {
-				return automationmodel.AutomationRule{}, err
-			}
+		if err := json.Unmarshal(actions, &rule.Actions); err != nil {
+			return automationmodel.AutomationRule{}, err
 		}
-		if len(actions) > 0 {
-			if err := json.Unmarshal(actions, &rule.Actions); err != nil {
-				return automationmodel.AutomationRule{}, err
-			}
-		}
-		rule.SyncActions()
 		return rule, nil
 	})
 }

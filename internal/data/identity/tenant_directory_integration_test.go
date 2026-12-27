@@ -32,7 +32,7 @@ func TestIdentityTenantDirectoryOnPostgres(t *testing.T) {
 
 	profile, err := svc.TenantProfile(ctx, admin)
 	mustIdentity(t, err)
-	if profile.ID != tenant.TenantID || profile.Name != input.Name || profile.Slug != input.Slug || profile.CreatedAt == nil || profile.UpdatedAt == nil {
+	if profile.ID != tenant.TenantID || profile.Name != input.Name || profile.Slug != input.Slug || profile.CreatedAt.IsZero() || profile.UpdatedAt.IsZero() {
 		t.Fatalf("incorrect tenant profile: %+v", profile)
 	}
 	_, err = svc.SetTenantMemberActive(ctx, admin, "same-tenant", admin.MemberID(), false)

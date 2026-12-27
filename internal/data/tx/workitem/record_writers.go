@@ -82,13 +82,6 @@ type RecordNumberingWriter interface {
 	IssueRecordNumberTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, configRevision int64, typeID string) (RecordNumberIssue, error)
 }
 
-// IdempotencyReceiptWriter reads and persists command idempotency receipts inside the
-// caller's *sql.Tx.
-type IdempotencyReceiptWriter interface {
-	LookupIdempotencyReceiptTx(ctx context.Context, tx *sql.Tx, scope workitemmodel.IdempotencyReceiptScope) (*workitemmodel.StoredIdempotencyReceipt, error)
-	SaveIdempotencyReceiptTx(ctx context.Context, tx *sql.Tx, receipt workitemmodel.IdempotencyReceipt) error
-}
-
 // RecordAssignmentWriter replaces and clears record_assignees and
 // record_role_assignments rows inside the caller's *sql.Tx.
 type RecordAssignmentWriter interface {

@@ -13,6 +13,7 @@ import (
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/importexport"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -117,7 +118,7 @@ func TestRecordImportSessionUploadMappingAndFieldTypesOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
 	must(t, err)
 
-	reqRecord, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	reqRecord, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "requirement", Title: "关联目标需求",
 	}, "")
 	must(t, err)
@@ -311,10 +312,10 @@ func TestRecordImportParentReferencesAndCyclesOnPostgres(t *testing.T) {
 	must(t, err)
 
 	// Build an existing 9-edge hierarchy chain in DB: r0 -> r1 -> ... -> r9 (ancestor depth of r9 is 9).
-	prev, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "链条节点0"}, "")
+	prev, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "链条节点0"}, "")
 	must(t, err)
 	for i := 1; i <= 9; i++ {
-		next, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		next, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "requirement",
 			Title:  "链条节点",
 			InitialLinks: []workitemmodel.CreateRecordInitialLink{
@@ -388,7 +389,7 @@ func TestRecordImportParentReferencesAndCyclesOnPostgres(t *testing.T) {
 	}
 
 	// Bug type only allows requirement -> bug (no bug -> bug self-hierarchy): #rowNumber and bug parent ID must fail.
-	existingBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "已有缺陷"}, "")
+	existingBug, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "已有缺陷"}, "")
 	must(t, err)
 	bugCSV := strings.Join([]string{
 		"__title,__parent",
@@ -528,19 +529,19 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	}
 
 	// 3. Non-disclosure of invisible vs non-existent referenced work items across __parent, __relation, __cross_space.
-	visibleReq, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	visibleReq, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "requirement", Title: "可见需求", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
-	hiddenReq, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	hiddenReq, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "requirement", Title: "不可见需求",
 	}, "")
 	must(t, err)
-	visiblePeer, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), peerProject.ID, workitemmodel.CreateWorkItemInput{
+	visiblePeer, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), peerProject.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "可见对端", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
-	hiddenPeer, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), peerProject.ID, workitemmodel.CreateWorkItemInput{
+	hiddenPeer, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), peerProject.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "不可见对端",
 	}, "")
 	must(t, err)
@@ -608,7 +609,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 	readInst, err := repo.OpenPlatform.InstallApplication(ctx, testSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: readApp.ID, Scopes: readScopes})
 	must(t, err)
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, readInst.Installation.ID, project.ID, "editor")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, readInst.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 	readAppActor := issueEventTestPrincipal(t, repo, readInst, readScopes)
 	_, err = importer.CreateRecordImport(ctx, importExportActorForTest(t, readAppActor), project.ID, importexportbiz.CreateRecordImportInput{
@@ -621,7 +622,7 @@ func TestRecordImportPermissionsAndPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 	writeInst, err := repo.OpenPlatform.InstallApplication(ctx, testSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: writeApp.ID, Scopes: writeScopes})
 	must(t, err)
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, writeInst.Installation.ID, project.ID, "editor")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, writeInst.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 	writeAppActor := issueEventTestPrincipal(t, repo, writeInst, writeScopes)
 

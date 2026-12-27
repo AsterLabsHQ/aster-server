@@ -37,23 +37,17 @@ func (s *projectTemplateCaptureHTTPStore) CreateTemplate(_ context.Context, acto
 	s.caller, s.operation, s.projectID, s.hash = actor, "create", input.ProjectID, input.CapturePreviewHash
 	s.draftOnly = input.DraftOnly
 	return definitionbiz.Template{ID: "new-template", Name: input.Name},
-		captureConfirmationFixtureError(input.ProjectID, input.CapturePreviewHash)
+		captureConfirmationFixtureError(input.CapturePreviewHash)
 }
 
 func (s *projectTemplateCaptureHTTPStore) SaveTemplateDraft(_ context.Context, actor definitionbiz.Actor, _ string, input definitionbiz.SaveProjectTemplateDraftInput) (definitionbiz.ProjectTemplateDraft, error) {
 	s.caller, s.operation, s.projectID, s.hash = actor, "save", input.ProjectID, input.CapturePreviewHash
 	return definitionbiz.ProjectTemplateDraft{ProjectTemplateDraftSummary: configmodel.ProjectTemplateDraftSummary{
 		ProjectID: input.ProjectID, SourceProjectConfigRevision: 8, DraftRevision: input.DraftRevision + 1,
-	}}, captureConfirmationFixtureError(input.ProjectID, input.CapturePreviewHash)
+	}}, captureConfirmationFixtureError(input.CapturePreviewHash)
 }
 
-func captureConfirmationFixtureError(projectID, hash string) error {
-	if hash == "" {
-		return nil
-	}
-	if projectID == "" {
-		return &errs.Error{Status: 400, Code: "invalid_template_capture_preview", Message: "a source project is required"}
-	}
+func captureConfirmationFixtureError(hash string) error {
 	if hash != templateCaptureTestHash {
 		return &errs.Error{Status: 409, Code: "stale_template_capture_preview", Message: "the project capture preview changed"}
 	}
@@ -71,7 +65,7 @@ func TestProjectTemplateCapturePreviewRoute(t *testing.T) {
 		{name: "application forbidden", projectID: "source", token: oauthTestAccessToken, status: 403, contains: `"application_operation_forbidden"`},
 		{name: "member without administration", projectID: "member-only", token: testToken, status: 403, contains: `"project_admin_required"`, called: true},
 		{name: "preview", projectID: "source", token: testToken, status: 200, contains: `"previewHash":"` + templateCaptureTestHash + `"`, called: true},
-		{name: "takes no query", projectID: "source", token: testToken, query: "?independentDefinitions=true", status: 400, contains: `"invalid_query"`},
+		{name: "takes no query", projectID: "source", token: testToken, query: "?unexpected=true", status: 400, contains: `"invalid_query"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := &projectTemplateCaptureHTTPStore{}
@@ -109,18 +103,20 @@ func TestProjectTemplateCaptureConfirmationRoutes(t *testing.T) {
 		status                                              int
 		draftOnly                                           bool
 	}{
-		{name: "legacy create", method: http.MethodPost, path: create, body: `{"name":"Template","projectId":"source"}`, operation: "create", contains: `"id":"new-template"`, status: 201},
+		{name: "missing create hash", method: http.MethodPost, path: create, body: `{"name":"Template","projectId":"source"}`, contains: `"invalid_template_capture_preview"`, status: 400},
+		{name: "empty project on create", method: http.MethodPost, path: create, body: `{"name":"Template","spaceId":"production","draftOnly":true,"projectId":""}`, contains: `"invalid_json"`, status: 400},
 		{name: "confirmed create", method: http.MethodPost, path: create, body: `{"name":"Template","projectId":"source"` + confirmation + `}`, operation: "create", hash: templateCaptureTestHash, contains: `"id":"new-template"`, status: 201},
 		{name: "confirmed draft capture", method: http.MethodPost, path: create, body: `{"name":"Template","projectId":"source","draftOnly":true` + confirmation + `}`, operation: "create", hash: templateCaptureTestHash, contains: `"id":"new-template"`, status: 201, draftOnly: true},
-		{name: "retired independent mode", method: http.MethodPost, path: create, body: `{"name":"Template","projectId":"source","independentDefinitions":true}`, contains: `"invalid_json"`, status: 400},
-		{name: "capture inherits home space", method: http.MethodPost, path: create, body: `{"name":"Template","projectId":"source","spaceId":"override","draftOnly":true}`, contains: `"invalid_template_source"`, status: 400},
+		{name: "unknown capture field", method: http.MethodPost, path: create, body: `{"name":"Template","projectId":"source","unexpected":true` + confirmation + `}`, contains: `"invalid_json"`, status: 400},
+		{name: "capture inherits home space", method: http.MethodPost, path: create, body: `{"name":"Template","projectId":"source","spaceId":"override","draftOnly":true` + confirmation + `}`, contains: `"invalid_template_source"`, status: 400},
 		{name: "stale create", method: http.MethodPost, path: create, body: `{"name":"Template","projectId":"source"` + stale + `}`, operation: "create", hash: staleHash, contains: `"stale_template_capture_preview"`, status: 409},
-		{name: "unpaired create", method: http.MethodPost, path: create, body: `{"name":"Template","spaceId":"production","draftOnly":true` + confirmation + `}`, operation: "create", hash: templateCaptureTestHash, draftOnly: true, contains: `"invalid_template_capture_preview"`, status: 400},
+		{name: "unpaired create", method: http.MethodPost, path: create, body: `{"name":"Template","spaceId":"production","draftOnly":true` + confirmation + `}`, contains: `"invalid_template_capture_preview"`, status: 400},
 		{name: "malformed create hash", method: http.MethodPost, path: create, body: `{"name":"Template","projectId":"source","capturePreviewHash":""}`, contains: `"invalid_json"`, status: 400},
-		{name: "legacy draft", method: http.MethodPut, path: draft, body: `{"name":"Template","draftRevision":1,"projectId":"source"}`, operation: "save", contains: `"sourceProjectConfigRevision":8`, status: 200},
+		{name: "missing draft hash", method: http.MethodPut, path: draft, body: `{"name":"Template","draftRevision":1,"projectId":"source"}`, contains: `"invalid_template_capture_preview"`, status: 400},
+		{name: "empty project on draft", method: http.MethodPut, path: draft, body: `{"name":"Template","draftRevision":1,"projectId":""}`, contains: `"invalid_json"`, status: 400},
 		{name: "confirmed draft", method: http.MethodPut, path: draft, body: `{"name":"Template","draftRevision":1,"projectId":"source"` + confirmation + `}`, operation: "save", hash: templateCaptureTestHash, contains: `"sourceProjectConfigRevision":8`, status: 200},
 		{name: "stale draft", method: http.MethodPut, path: draft, body: `{"name":"Template","draftRevision":1,"projectId":"source"` + stale + `}`, operation: "save", hash: staleHash, contains: `"stale_template_capture_preview"`, status: 409},
-		{name: "unpaired draft", method: http.MethodPut, path: draft, body: `{"name":"Template","draftRevision":1` + confirmation + `}`, operation: "save", hash: templateCaptureTestHash, contains: `"invalid_template_capture_preview"`, status: 400},
+		{name: "unpaired draft", method: http.MethodPut, path: draft, body: `{"name":"Template","draftRevision":1` + confirmation + `}`, contains: `"invalid_template_capture_preview"`, status: 400},
 		{name: "uppercase draft hash", method: http.MethodPut, path: draft, body: `{"name":"Template","draftRevision":1,"projectId":"source","capturePreviewHash":"` + strings.ToUpper(templateCaptureTestHash) + `"}`, contains: `"invalid_json"`, status: 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

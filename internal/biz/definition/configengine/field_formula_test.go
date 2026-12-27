@@ -111,16 +111,16 @@ func TestFieldFormulaAutomationReferences(t *testing.T) {
 	action := AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{plain.ID: json.RawMessage(`1`)}}
 	check := func(candidate AutomationTrigger, conditions []AutomationCondition, writes AutomationAction, want string) {
 		t.Helper()
-		if err := ValidateAutomationReferences(map[string]Type{kind.ID: kind}, nil, candidate, conditions, writes); formulaTestErrCode(err) != want {
+		if err := ValidateAutomationRuleReferences(map[string]Type{kind.ID: kind}, nil, candidate, "all", conditions, []AutomationAction{writes}); formulaTestErrCode(err) != want {
 			t.Fatalf("rule validation: got %v, want %q", err, want)
 		}
-		preset := AutomationTemplate{ID: "rule", Name: "更新报价", Trigger: candidate, Conditions: conditions, Action: writes}
+		preset := AutomationTemplate{ID: "rule", Name: "更新报价", Trigger: candidate, Conditions: conditions, Actions: []AutomationAction{writes}}
 		if err := ValidateAutomationTemplates([]AutomationTemplate{preset}, []Type{kind}, nil); formulaTestErrCode(err) != want {
 			t.Fatalf("template validation: got %v, want %q", err, want)
 		}
 	}
 	check(trigger, nil, action, "")
-	check(trigger, []AutomationCondition{{FieldID: derived.ID, Equals: json.RawMessage(`1`)}}, action, "invalid_automation_definition")
+	check(trigger, []AutomationCondition{{FieldID: derived.ID, Operator: "eq", Value: json.RawMessage(`1`)}}, action, "invalid_automation_definition")
 	check(trigger, nil, AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{derived.ID: json.RawMessage(`null`)}}, "invalid_automation_definition")
 	trigger.FieldID = derived.ID
 	check(trigger, nil, action, "invalid_automation_definition")

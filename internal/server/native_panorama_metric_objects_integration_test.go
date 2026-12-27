@@ -141,9 +141,9 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 	intakeOnly.Filter = &viewsmodel.RecordQueryFilter{FieldID: "name", Operator: "eq", Value: json.RawMessage(`"受理"`)}
 	intakeOnly.Search = "出货验收 A"
 	assertTotal(query(reader, intakeOnly), 1, "120", "1")
-	legacy := query(reader, viewsmodel.PanoramaMetricQueryInput{Object: "work_item", Measures: []viewsmodel.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}})
-	if len(legacy.Buckets) != 1 || legacy.Buckets[0].RowCount != 2 {
-		t.Fatalf("explicit legacy object expanded a work item: %+v", legacy)
+	workItems := query(reader, viewsmodel.PanoramaMetricQueryInput{Object: "work_item", Measures: []viewsmodel.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}})
+	if len(workItems.Buckets) != 1 || workItems.Buckets[0].RowCount != 2 {
+		t.Fatalf("work item query expanded a work item: %+v", workItems)
 	}
 	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, viewsmodel.PanoramaMetricQueryInput{Object: "node",
 		Measures: []viewsmodel.PanoramaMetricMeasure{{ID: "wrong", Operation: "sum", ColumnID: "evidence"}},
@@ -287,7 +287,8 @@ func TestPanoramaMetricObjectsOnPostgres(t *testing.T) {
 		t.Fatalf("expected a paginated allocation drilldown: %+v", baselinePage)
 	}
 	calendar, err := repo.Planning.UpdateTenantWorkCalendar(ctx, identityTestSubject(t, admin), admin.RequestID, planningfixture.TenantWorkCalendar{
-		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-16", Working: false}},
+		StandardDailyMinutes: 480,
+		WorkingWeekdays:      []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-16", Working: false}},
 	})
 	must(t, err)
 	assertAllocated(query(reader, window), "117", "8", "2")

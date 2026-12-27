@@ -33,7 +33,7 @@ func TestAutomationAssignmentGrantOnPostgres(t *testing.T) {
 	installationID := credential.Installation.ID
 	put := func(actor authz.Subject, role string, assign bool) (openplatformbiz.ApplicationProjectGrant, error) {
 		return service.PutApplicationProjectGrant(ctx, actor, "grant", installationID, projectID,
-			openplatformbiz.SetApplicationProjectGrantInput{Role: role, AutomationAssign: &assign})
+			openplatformbiz.SetApplicationProjectGrantInput{Role: role, AutomationAssign: assign})
 	}
 	installation, err := authz.NewInstallationSubject(tenantID, app.ID, installationID)
 	mustOpenPlatform(t, err)
@@ -87,7 +87,7 @@ func TestAutomationAssignmentGrantOnPostgres(t *testing.T) {
 			t.Fatalf("got %d grant audits, want %d", count, audits)
 		}
 	}
-	_, err = service.SetApplicationProjectGrant(ctx, owner, "old", installationID, projectID, "editor")
+	_, err = service.PutApplicationProjectGrant(ctx, owner, "initial", installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	mustOpenPlatform(t, err)
 	check(false, 0, 1)
 	grant, err := put(owner, "editor", true)
@@ -96,8 +96,6 @@ func TestAutomationAssignmentGrantOnPostgres(t *testing.T) {
 		t.Fatal("explicit assignment grant missing from response")
 	}
 	_, err = put(owner, "editor", true)
-	mustOpenPlatform(t, err)
-	_, err = service.SetApplicationProjectGrant(ctx, owner, "repeat", installationID, projectID, "editor")
 	mustOpenPlatform(t, err)
 	check(true, 1, 2)
 
@@ -108,15 +106,21 @@ func TestAutomationAssignmentGrantOnPostgres(t *testing.T) {
 	}
 	execOpenPlatform(t, ctx, conn, `ALTER TABLE application_management_audit DROP CONSTRAINT reject_assignment`)
 	check(true, 1, 2)
+	grant, err = service.PutApplicationProjectGrant(ctx, owner, "omit", installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
+	mustOpenPlatform(t, err)
+	if grant.AutomationAssign {
+		t.Fatal("omission did not revoke the assignment grant")
+	}
+	check(false, 0, 3)
 	_, err = put(owner, "editor", false)
 	mustOpenPlatform(t, err)
 	check(false, 0, 3)
 	_, err = put(owner, "editor", true)
 	mustOpenPlatform(t, err)
 	check(true, 3, 4)
-	_, err = service.SetApplicationProjectGrant(ctx, owner, "downgrade", installationID, projectID, "viewer")
+	_, err = service.PutApplicationProjectGrant(ctx, owner, "downgrade", installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	mustOpenPlatform(t, err)
-	_, err = service.SetApplicationProjectGrant(ctx, owner, "upgrade", installationID, projectID, "editor")
+	_, err = service.PutApplicationProjectGrant(ctx, owner, "upgrade", installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	mustOpenPlatform(t, err)
 	check(false, 0, 6)
 }

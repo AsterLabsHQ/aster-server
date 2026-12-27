@@ -12,8 +12,8 @@ import (
 
 func TestWorkflowMigrationPreservesRequiredApprovals(t *testing.T) {
 	for _, node := range []configmodel.ProjectWorkflowNode{
-		{ID: "unanimous", Name: "会签", Completion: "all"},
-		{ID: "restricted", Name: "指定负责人审批", Completion: "any", Restricted: true},
+		{ID: "unanimous", Name: "会签", Completion: "all", AssigneeMode: nodeAssigneeModeRoleLinked},
+		{ID: "restricted", Name: "指定负责人审批", Completion: "any", AssigneeMode: nodeAssigneeModeRoleLinked, Restricted: true},
 	} {
 		t.Run(node.ID, func(t *testing.T) {
 			err := validateRecordWorkflowMigrationCompletion(recordFlowSnapshot{}, node, nil)
@@ -24,7 +24,7 @@ func TestWorkflowMigrationPreservesRequiredApprovals(t *testing.T) {
 		})
 	}
 
-	source := configmodel.ProjectWorkflowNode{ID: "review", Completion: "any"}
+	source := configmodel.ProjectWorkflowNode{ID: "review", Completion: "any", AssigneeMode: nodeAssigneeModeRoleLinked}
 	target := source
 	target.Restricted = true
 	if compatibleRecordWorkflowMigrationApproval(recordFlowSnapshot{}, recordFlowSnapshot{}, source, target, configmodel.RecordNodeAttempt{}) {
@@ -33,7 +33,7 @@ func TestWorkflowMigrationPreservesRequiredApprovals(t *testing.T) {
 }
 
 func TestWorkflowMigrationRestartsReviewedIndependentNodeAssignees(t *testing.T) {
-	linked := configmodel.ProjectWorkflowNode{ID: "review", Completion: "all", RoleIDs: []string{"reviewer"}}
+	linked := configmodel.ProjectWorkflowNode{ID: "review", Completion: "all", AssigneeMode: nodeAssigneeModeRoleLinked, RoleIDs: []string{"reviewer"}}
 	snapshot := recordFlowSnapshot{Roles: []configmodel.ProjectRoleDefinition{{ID: "reviewer", Multiple: true}}}
 	for _, mode := range []string{workitemmodel.NodeAssigneeModeRoleLinked, workitemmodel.NodeAssigneeModeDirect, workitemmodel.NodeAssigneeModeRoleScope} {
 		t.Run(mode, func(t *testing.T) {
@@ -66,7 +66,7 @@ func TestWorkflowMigrationKeepsConclusionsConsistent(t *testing.T) {
 		FallbackOptionID: "go",
 		RequirePass:      true,
 	}
-	review := configmodel.ProjectWorkflowNode{ID: "review", Name: "评审", Completion: "any", Conclusion: conclusion}
+	review := configmodel.ProjectWorkflowNode{ID: "review", Name: "评审", Completion: "any", AssigneeMode: nodeAssigneeModeRoleLinked, Conclusion: conclusion}
 	changed := review
 	cloned := *conclusion
 	cloned.Options = slices.Clone(conclusion.Options[:2])

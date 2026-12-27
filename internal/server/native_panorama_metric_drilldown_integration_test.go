@@ -119,7 +119,7 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 			if slices.EqualFunc(bucket.Keys, keys, func(a, b *string) bool {
 				return a == b || (a != nil && b != nil && *a == *b)
 			}) {
-				if bucket.RowCount != count || bucket.Key != nil {
+				if bucket.RowCount != count {
 					t.Fatalf("incorrect multi-bucket projection: %+v", bucket)
 				}
 				return bucket
@@ -146,9 +146,9 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	result, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, fourDimensions)
 	must(t, err)
 	findBucket(result, fourKeys, 1)
-	mixed := input
-	mixed.Dimension = &input.Dimensions[0]
-	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, mixed)
+	duplicate := input
+	duplicate.Dimensions = []viewsmodel.PanoramaMetricDimension{input.Dimensions[0], input.Dimensions[0]}
+	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, duplicate)
 	requireViewStatus(t, err, http.StatusBadRequest)
 
 	adHoc := metricsfixture.PanoramaMetricDrilldownInput{Query: metricsQueryInput(input), Keys: firstKey, MeasureID: "count", ViewRevision: readPanoramaQueryRevision(t, repo, reader, view.ID, input), Limit: 1}
@@ -212,36 +212,31 @@ func TestPanoramaMetricDrilldownOnPostgres(t *testing.T) {
 	must(t, err)
 	assertItems(page.Items, map[string]string{c.RecordID: "0"})
 
-	legacy := input
-	legacy.Dimensions = nil
-	legacy.Dimension = &viewsmodel.PanoramaMetricDimension{Kind: "column", ColumnID: "effort"}
-	legacy.Filter = &viewsmodel.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"待处理"`)}
-	legacyResult, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, legacy)
+	single := input
+	single.Dimensions = []viewsmodel.PanoramaMetricDimension{{Kind: "column", ColumnID: "effort"}}
+	single.Filter = &viewsmodel.RecordQueryFilter{FieldID: "phase", Operator: "eq", Value: json.RawMessage(`"待处理"`)}
+	singleResult, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, single)
 	must(t, err)
-	if !slices.ContainsFunc(legacyResult.Buckets, func(bucket metricsfixture.PanoramaMetricBucket) bool {
-		return bucket.Key != nil && *bucket.Key == "2.25" && bucket.Keys == nil
-	}) {
-		t.Fatalf("legacy scalar key changed when adding multi-dimensional grouping: %+v", legacyResult)
-	}
-	legacyDrill := metricsfixture.PanoramaMetricDrilldownInput{Query: metricsQueryInput(legacy), Keys: []*string{keyValue("2.25")}, MeasureID: "sum", ViewRevision: legacyResult.ViewRevision}
-	page, err = repo.Metrics.DrilldownPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, legacyDrill)
+	findBucket(singleResult, []*string{keyValue("2.25")}, 1)
+	singleDrill := metricsfixture.PanoramaMetricDrilldownInput{Query: metricsQueryInput(single), Keys: []*string{keyValue("2.25")}, MeasureID: "sum", ViewRevision: singleResult.ViewRevision}
+	page, err = repo.Metrics.DrilldownPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, singleDrill)
 	must(t, err)
 	assertItems(page.Items, map[string]string{a.RecordID: "2.25"})
-	legacy.Dimension = &viewsmodel.PanoramaMetricDimension{Kind: "column", ColumnID: "phase"}
-	legacyDrill.Query = metricsQueryInput(legacy)
-	legacyDrill.ViewRevision = readPanoramaQueryRevision(t, repo, reader, view.ID, legacy)
-	legacyDrill.Keys, legacyDrill.MeasureID, legacyDrill.Limit = []*string{keyValue("待处理")}, "count", 1
+	single.Dimensions = []viewsmodel.PanoramaMetricDimension{{Kind: "column", ColumnID: "phase"}}
+	singleDrill.Query = metricsQueryInput(single)
+	singleDrill.ViewRevision = readPanoramaQueryRevision(t, repo, reader, view.ID, single)
+	singleDrill.Keys, singleDrill.MeasureID, singleDrill.Limit = []*string{keyValue("待处理")}, "count", 1
 	allSources := make([]metricsfixture.PanoramaMetricDrilldownItem, 0, 5)
 	for range 5 {
-		page, err := repo.Metrics.DrilldownPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, legacyDrill)
+		page, err := repo.Metrics.DrilldownPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, singleDrill)
 		must(t, err)
 		if len(page.Items) != 1 {
 			t.Fatalf("cross-project tie did not page exactly one row: %+v", page)
 		}
 		allSources = append(allSources, page.Items...)
-		legacyDrill.Cursor = page.NextCursor
+		singleDrill.Cursor = page.NextCursor
 	}
-	if legacyDrill.Cursor != "" {
+	if singleDrill.Cursor != "" {
 		t.Fatal("cross-project tie returned an extra page")
 	}
 	assertItems(allSources, map[string]string{a.RecordID: "1", b.RecordID: "1", c.RecordID: "1", e.RecordID: "1", f.RecordID: "1"})

@@ -72,7 +72,7 @@ func TestProjectPermissionPreviewLiveGrantsOnPostgres(t *testing.T) {
 	config, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(owner), project.ID, projectContent(config))
 	must(t, err)
 	const confidentialValue = "confidential-preview-evidence"
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "待复核缺陷", AssigneeIDs: []string{"zhou", "lin", "chen"},
 		RoleAssignments: map[string][]string{"qa": {"zhou"}}, Values: map[string]json.RawMessage{"evidence": json.RawMessage("\"" + confidentialValue + "\"")},
 	}, "")

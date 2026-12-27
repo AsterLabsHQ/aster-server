@@ -710,10 +710,13 @@ CREATE FUNCTION project_customer_record_import_event(scope_tenant text, scope_pr
       AND event_payload #> '{resource,type}' = '"record_import"'::jsonb
       AND event_payload->'data' = jsonb_build_object(
           'importId', s.id::text,
+          'mode', s.mode,
           'typeId', s.type_id,
           'status', s.status,
           'totalRows', s.total_rows,
           'createdRows', s.created_rows,
+          'updatedRows', s.updated_rows,
+          'unchangedRows', s.unchanged_rows,
           'failedRows', s.failed_rows,
           'skippedRows', s.skipped_rows)
       AND project_public_record_type_allows(kind.visibility, kind.read_group_ids)
@@ -1677,7 +1680,8 @@ CREATE TABLE automation_rule_revisions (
     trigger jsonb NOT NULL,
     trigger_event_type text GENERATED ALWAYS AS ((trigger ->> 'eventType'::text)) STORED NOT NULL,
     conditions jsonb NOT NULL,
-    action jsonb NOT NULL,
+    condition_match text DEFAULT 'all' NOT NULL,
+    actions jsonb NOT NULL,
     start_position bigint NOT NULL,
     created_by_member_id text NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
@@ -1689,7 +1693,10 @@ CREATE TABLE automation_rule_revisions (
     schedule_generation bigint,
     schedule_active_since timestamp with time zone,
     schedule_generation_key bigint GENERATED ALWAYS AS (COALESCE(schedule_generation, 0)) STORED NOT NULL,
-    CONSTRAINT automation_rule_revisions_action_check CHECK ((jsonb_typeof(action) = 'object'::text)),
+    CONSTRAINT automation_rule_revisions_condition_match_check CHECK (condition_match IN ('all', 'any')),
+    CONSTRAINT automation_rule_revisions_actions_check CHECK (
+        jsonb_typeof(actions) = 'array' AND jsonb_array_length(actions) BETWEEN 1 AND 10
+        AND NOT jsonb_path_exists(actions, '$[*] ? (@.type() != "object")')),
     CONSTRAINT automation_rule_revisions_authorization_id_check CHECK ((authorization_id > 0)),
     CONSTRAINT automation_rule_revisions_collection_check CHECK ((((trigger_event_type <> 'automation.collection_scheduled'::text) AND ((trigger -> 'collection'::text) IS NULL) AND (collection_generation IS NULL) AND (collection_active_since IS NULL)) OR ((trigger_event_type = 'automation.collection_scheduled'::text) AND ((jsonb_typeof((trigger -> 'collection'::text)) = 'object'::text) IS TRUE) AND (collection_generation IS NOT NULL) AND ((collection_generation >= 1) AND (collection_generation <= revision)) AND (((collection_active_since IS NULL) AND (NOT enabled)) OR ((collection_active_since IS NOT NULL) AND isfinite(collection_active_since)))))),
     CONSTRAINT automation_rule_revisions_conditions_check CHECK ((jsonb_typeof(conditions) = 'array'::text)),
@@ -1700,12 +1707,13 @@ CREATE TABLE automation_rule_revisions (
         (trigger_event_type = 'automation.recurring_scheduled'
             AND jsonb_typeof(trigger->'schedule') IS NOT DISTINCT FROM 'object'
             AND NOT (trigger ?| ARRAY['typeId','fieldId','statusId','nodeId','nodeIds','workflowId','deadline','dwell','collection'])
-            AND conditions = '[]'::jsonb AND action->>'kind' IS NOT DISTINCT FROM 'send_metric_digest'
+            AND conditions = '[]'::jsonb AND condition_match = 'all'
+            AND jsonb_array_length(actions) = 1 AND actions->0->>'kind' IS NOT DISTINCT FROM 'send_metric_digest'
             AND schedule_generation IS NOT NULL AND schedule_generation BETWEEN 1 AND revision
             AND (schedule_active_since IS NOT NULL OR NOT enabled)
             AND (schedule_active_since IS NULL OR isfinite(schedule_active_since)))
         OR (trigger_event_type <> 'automation.recurring_scheduled' AND NOT (trigger ? 'schedule')
-            AND action->>'kind' IS DISTINCT FROM 'send_metric_digest'
+            AND NOT (actions @> '[{"kind":"send_metric_digest"}]'::jsonb)
             AND schedule_generation IS NULL AND schedule_active_since IS NULL)),
     CONSTRAINT automation_rule_revisions_start_position_check CHECK ((start_position >= 0)),
     CONSTRAINT automation_rule_revisions_trigger_check CHECK ((jsonb_typeof(trigger) = 'object'::text)),
@@ -2618,7 +2626,9 @@ CREATE TABLE panorama_views (
     CONSTRAINT panorama_view_timestamp_order CHECK ((updated_at >= created_at)),
     CONSTRAINT panorama_views_access_mode CHECK (((access_mode = ANY (ARRAY['space'::text, 'restricted'::text])) AND ((visibility = 'shared'::text) OR (access_mode = 'space'::text)) AND (NOT (settings ? 'access'::text)))),
     CONSTRAINT panorama_views_check CHECK (((jsonb_typeof(settings) = 'object'::text) AND (NOT ((settings ->> 'spaceId'::text) IS DISTINCT FROM space_id)) AND (NOT ((settings ->> 'visibility'::text) IS DISTINCT FROM visibility)))),
-    CONSTRAINT panorama_views_fixed_scope_shape CHECK (((NOT (settings ? 'records'::text)) AND ((NOT (settings ? 'scope'::text)) OR ((settings -> 'scope'::text) = '"fixed"'::jsonb)))),
+    CONSTRAINT panorama_views_fixed_scope_shape CHECK (
+        NOT settings ? 'records' AND settings ? 'scope' AND settings->'scope' IN ('"condition"'::jsonb, '"fixed"'::jsonb)
+    ),
     CONSTRAINT panorama_views_revision_check CHECK ((revision > 0)),
     CONSTRAINT panorama_views_visibility_check CHECK ((visibility = ANY (ARRAY['private'::text, 'shared'::text])))
 );
@@ -2871,7 +2881,14 @@ CREATE TABLE project_views (
     CONSTRAINT project_view_timestamp_order CHECK ((updated_at >= created_at)),
     CONSTRAINT project_views_access_mode CHECK (((access_mode = ANY (ARRAY['project'::text, 'restricted'::text])) AND ((visibility = 'shared'::text) OR (access_mode = 'project'::text)) AND (NOT (settings ? 'access'::text)))),
     CONSTRAINT project_views_check CHECK (((jsonb_typeof(settings) = 'object'::text) AND (settings ? 'visibility'::text) AND (NOT ((settings ->> 'visibility'::text) IS DISTINCT FROM visibility)))),
-    CONSTRAINT project_views_fixed_scope_shape CHECK (((NOT (settings ? 'recordIds'::text)) AND ((NOT (settings ? 'scope'::text)) OR (((settings -> 'scope'::text) = '"fixed"'::jsonb) AND (NOT (jsonb_typeof((settings -> 'typeId'::text)) IS DISTINCT FROM 'string'::text)) AND (length((settings ->> 'typeId'::text)) > 0))))),
+    CONSTRAINT project_views_fixed_scope_shape CHECK (
+        NOT settings ? 'recordIds' AND settings ? 'scope' AND (
+            settings->'scope' = '"condition"'::jsonb OR (
+                settings->'scope' = '"fixed"'::jsonb AND jsonb_typeof(settings->'typeId') IS NOT DISTINCT FROM 'string'
+                AND length(settings->>'typeId') > 0
+            )
+        )
+    ),
     CONSTRAINT project_views_criteria_audience CHECK (CASE WHEN visibility = 'shared' THEN
         COALESCE(jsonb_typeof(settings->'criteriaAudience') = 'string' AND settings->>'criteriaAudience' IN ('view_readers', 'project_administrators'), false)
         ELSE NOT (settings ? 'criteriaAudience') END),
@@ -2898,7 +2915,7 @@ CREATE TABLE record_followers (
 CREATE INDEX record_followers_by_member ON record_followers (tenant_id, member_id, project_id, record_id);
 
 CREATE TABLE record_comments (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    id uuid NOT NULL,
     tenant_id text NOT NULL,
     project_id text NOT NULL,
     record_id uuid NOT NULL,
@@ -2909,6 +2926,7 @@ CREATE TABLE record_comments (
     updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     deleted_at timestamp with time zone,
     deleted_by_member_id text,
+    CONSTRAINT record_comments_id_check CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
     CONSTRAINT record_comments_body_check CHECK (((octet_length(body) >= 1) AND (octet_length(body) <= 16000))),
     CONSTRAINT record_comments_check CHECK ((updated_at >= created_at)),
     CONSTRAINT record_comments_check1 CHECK (((deleted_at IS NOT NULL) OR (deleted_by_member_id IS NULL))),
@@ -3475,48 +3493,6 @@ CREATE VIEW runtime_table_write_policy AS
     update_column
    FROM ( VALUES ('account_credential_audit_events'::name,NULL::name), ('agent_audits'::name,NULL::name), ('agent_configs'::name,NULL::name), ('agent_receipts'::name,NULL::name), ('agent_run_activities'::name,NULL::name), ('agent_usage'::name,NULL::name), ('application_management_audit'::name,NULL::name), ('audit_events'::name,NULL::name), ('automation_rule_revisions'::name,NULL::name), ('cross_space_event_authorizations'::name,NULL::name), ('event_outbox'::name,'cross_space_authorizations_captured'::name), ('project_config_revisions'::name,NULL::name), ('project_record_flows'::name,NULL::name), ('project_template_lifecycle_audit'::name,NULL::name), ('project_template_revisions'::name,NULL::name), ('record_node_personal_plan_revisions'::name,NULL::name), ('record_plan_revisions'::name,NULL::name), ('record_workflow_migrations'::name,NULL::name), ('space_audit_events'::name,NULL::name), ('space_event_outbox'::name,NULL::name), ('tenant_member_audit_events'::name,NULL::name), ('tenant_organization_directory_events'::name,NULL::name), ('tenant_permission_group_events'::name,NULL::name), ('tenant_planning_team_events'::name,NULL::name), ('tenant_work_calendar_revisions'::name,NULL::name), ('user_account_audit_events'::name,NULL::name)) policy(relation_name, update_column);
 
-CREATE VIEW runtime_schema_status WITH (security_barrier='true', security_invoker='false') AS
- WITH ledger AS (
-         SELECT CASE WHEN count(*) = 1 THEN max(checksum) FILTER (WHERE name = '0001_baseline.sql') END AS baseline_checksum,
-            (array_agg(DISTINCT schema_migrations.tableoid))[1] AS relation_oid
-           FROM schema_migrations
-        ), app_schema AS (
-         SELECT namespace.oid,
-            relation.relowner
-           FROM ((ledger ledger_1
-             JOIN pg_class relation ON ((relation.oid = ledger_1.relation_oid)))
-             JOIN pg_namespace namespace ON ((namespace.oid = relation.relnamespace)))
-          WHERE (namespace.nspname = CURRENT_SCHEMA)
-        )
- SELECT baseline_checksum,
-    (EXISTS ( SELECT
-           FROM app_schema
-          WHERE (((pg_get_userbyid(app_schema.relowner) = CURRENT_USER) OR (NOT (EXISTS ( SELECT
-                   FROM (pg_auth_members membership
-                     JOIN pg_roles runtime ON ((runtime.oid = membership.member)))
-                  WHERE (runtime.rolname = CURRENT_USER))))) AND (NOT (EXISTS ( SELECT
-                   FROM runtime_table_write_policy policy
-                  WHERE (NOT (EXISTS ( SELECT
-                           FROM pg_class relation
-                          WHERE ((relation.relnamespace = app_schema.oid) AND (relation.relname = policy.relation_name) AND (relation.relkind = ANY (ARRAY['r'::"char", 'p'::"char"]))))))))) AND (NOT (EXISTS ( SELECT
-                   FROM (pg_class relation
-                     LEFT JOIN runtime_table_write_policy policy ON ((policy.relation_name = relation.relname)))
-                  WHERE ((relation.relnamespace = app_schema.oid) AND (relation.oid <> ledger.relation_oid) AND (relation.relkind = ANY (ARRAY['r'::"char", 'p'::"char", 'v'::"char", 'm'::"char", 'S'::"char", 'f'::"char"])) AND ((relation.relowner <> app_schema.relowner) OR ((to_regclass(format('%I'::text, relation.relname)))::oid IS DISTINCT FROM relation.oid) OR (NOT
-                        CASE
-                            WHEN (relation.relkind = ANY (ARRAY['v'::"char", 'm'::"char"])) THEN has_table_privilege(CURRENT_USER, relation.oid, 'SELECT'::text)
-                            WHEN (relation.relkind = 'S'::"char") THEN has_sequence_privilege(CURRENT_USER, relation.oid, 'USAGE'::text)
-                            WHEN (relation.relkind = 'f'::"char") THEN false
-                            WHEN (policy.relation_name IS NOT NULL) THEN (has_table_privilege(CURRENT_USER, relation.oid, 'SELECT'::text) AND has_table_privilege(CURRENT_USER, relation.oid, 'INSERT'::text) AND ((policy.update_column IS NULL) OR (EXISTS ( SELECT
-                               FROM pg_attribute attribute
-                              WHERE ((attribute.attrelid = relation.oid) AND (attribute.attnum > 0) AND (NOT attribute.attisdropped) AND (attribute.attname = policy.update_column) AND has_column_privilege(CURRENT_USER, relation.oid, attribute.attnum, 'UPDATE'::text))))) AND ((pg_get_userbyid(app_schema.relowner) = CURRENT_USER) OR ((NOT has_table_privilege(CURRENT_USER, relation.oid, 'UPDATE, DELETE, TRUNCATE, TRIGGER, MAINTAIN, SELECT WITH GRANT OPTION, INSERT WITH GRANT OPTION'::text)) AND (NOT has_any_column_privilege(CURRENT_USER, relation.oid, 'SELECT WITH GRANT OPTION, INSERT WITH GRANT OPTION, UPDATE WITH GRANT OPTION'::text)) AND (NOT (EXISTS ( SELECT
-                               FROM pg_attribute attribute
-                              WHERE ((attribute.attrelid = relation.oid) AND (attribute.attnum > 0) AND (NOT attribute.attisdropped) AND (attribute.attname IS DISTINCT FROM policy.update_column) AND has_column_privilege(CURRENT_USER, relation.oid, attribute.attnum, 'UPDATE'::text))))))))
-                            ELSE (has_table_privilege(CURRENT_USER, relation.oid, 'SELECT'::text) AND has_table_privilege(CURRENT_USER, relation.oid, 'INSERT'::text) AND has_table_privilege(CURRENT_USER, relation.oid, 'UPDATE'::text) AND has_table_privilege(CURRENT_USER, relation.oid, 'DELETE'::text))
-                        END)))))) AND (NOT (EXISTS ( SELECT
-                   FROM pg_proc routine
-                  WHERE ((routine.pronamespace = app_schema.oid) AND ((NOT pg_function_is_visible(routine.oid)) OR (NOT has_function_privilege(CURRENT_USER, routine.oid, 'EXECUTE'::text)))))))))) AS privileges_ready
-   FROM ledger;
-
 CREATE TABLE space_access_policies (
     tenant_id text NOT NULL,
     space_id text NOT NULL,
@@ -3642,8 +3618,8 @@ CREATE TABLE tenant_members (
     kind text DEFAULT 'human'::text NOT NULL,
     user_id uuid,
     disabled_at timestamp with time zone,
-    created_at timestamp with time zone DEFAULT clock_timestamp(),
-    updated_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
     name text,
     employee_no text,
     job_title text,
@@ -3651,7 +3627,7 @@ CREATE TABLE tenant_members (
     work_email text,
     work_phone text,
     revision bigint DEFAULT 1 NOT NULL,
-    joined_at timestamp with time zone,
+    joined_at timestamp with time zone NOT NULL,
     left_at timestamp with time zone,
     last_login_at timestamp with time zone,
     status text GENERATED ALWAYS AS (
@@ -3665,7 +3641,7 @@ END) STORED,
     CONSTRAINT tenant_members_account_matches_kind CHECK (((kind = 'human'::text) = (user_id IS NOT NULL))),
     CONSTRAINT tenant_members_agent_name CHECK (((kind = 'human'::text) OR (name IS NOT NULL))),
     CONSTRAINT tenant_members_kind_check CHECK ((kind = ANY (ARRAY['human'::text, 'agent'::text]))),
-    CONSTRAINT tenant_members_departure_order CHECK (((left_at IS NULL) OR ((disabled_at IS NOT NULL) AND (left_at >= disabled_at) AND ((joined_at IS NULL) OR (left_at >= joined_at))))),
+    CONSTRAINT tenant_members_departure_order CHECK (((left_at IS NULL) OR ((disabled_at IS NOT NULL) AND (left_at >= disabled_at) AND (left_at >= joined_at)))),
     CONSTRAINT tenant_members_name_check CHECK (name = btrim(name) AND char_length(name) BETWEEN 1 AND 120),
     CONSTRAINT tenant_members_profile_text CHECK (((employee_no = btrim(employee_no)) AND ((char_length(employee_no) >= 1) AND (char_length(employee_no) <= 80)) AND (job_title = btrim(job_title)) AND ((char_length(job_title) >= 1) AND (char_length(job_title) <= 120)) AND (employment_type = btrim(employment_type)) AND ((char_length(employment_type) >= 1) AND (char_length(employment_type) <= 80)) AND (work_email = btrim(work_email)) AND ((char_length(work_email) >= 1) AND (char_length(work_email) <= 254)) AND (work_phone = btrim(work_phone)) AND ((char_length(work_phone) >= 1) AND (char_length(work_phone) <= 40)))),
     CONSTRAINT tenant_members_revision_check CHECK ((revision > 0)),
@@ -3916,7 +3892,6 @@ END),
     CONSTRAINT tenant_work_calendar_revisions_settings_check CHECK (((jsonb_typeof(settings) = 'object'::text) AND (NOT (jsonb_typeof((settings -> 'workingWeekdays'::text)) IS DISTINCT FROM 'array'::text)) AND (NOT (jsonb_typeof((settings -> 'rules'::text)) IS DISTINCT FROM 'array'::text)))),
     CONSTRAINT tenant_work_calendar_standard_daily_minutes_check CHECK (
 CASE
-    WHEN (NOT (settings ? 'standardDailyMinutes'::text)) THEN true
     WHEN ((jsonb_typeof((settings -> 'standardDailyMinutes'::text)) = 'number'::text) AND (((settings ->> 'standardDailyMinutes'::text) COLLATE "C") ~ '^[1-9][0-9]{0,3}$'::text)) THEN ((((settings ->> 'standardDailyMinutes'::text))::integer >= 1) AND (((settings ->> 'standardDailyMinutes'::text))::integer <= 1440))
     ELSE false
 END)
@@ -3926,12 +3901,13 @@ CREATE TABLE tenants (
     id text NOT NULL,
     name text NOT NULL,
     slug text NOT NULL,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
     runtime_lock boolean CHECK (runtime_lock IS NULL),
     CONSTRAINT tenants_slug_check CHECK ((slug COLLATE "C") ~ '^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
-        AND slug NOT IN ('account', 'api', 'www', 'admin')),
+        AND slug NOT IN ('account', 'api', 'www', 'admin', 'static', 'assets', 'cdn', 'mail', 'smtp',
+            'app', 'login', 'sso', 'auth', 'status', 'help', 'docs', 'support', 'platform', 'system', 'root')),
     CONSTRAINT tenants_timestamp_order CHECK ((updated_at >= created_at))
 );
 
@@ -6560,6 +6536,7 @@ CREATE TABLE record_import_sessions (
     project_id text NOT NULL,
     id uuid NOT NULL,
     type_id text NOT NULL,
+    mode text NOT NULL DEFAULT 'create',
     source_format text NOT NULL DEFAULT 'ones',
     file_format text NOT NULL,
     file_name text NOT NULL,
@@ -6572,6 +6549,8 @@ CREATE TABLE record_import_sessions (
     valid_rows integer NOT NULL DEFAULT 0,
     error_rows integer NOT NULL DEFAULT 0,
     created_rows integer NOT NULL DEFAULT 0,
+    updated_rows integer NOT NULL DEFAULT 0,
+    unchanged_rows integer NOT NULL DEFAULT 0,
     failed_rows integer NOT NULL DEFAULT 0,
     skipped_rows integer NOT NULL DEFAULT 0,
     preview_hash text,
@@ -6613,11 +6592,13 @@ CREATE TABLE record_import_sessions (
     CONSTRAINT record_import_sessions_columns_check CHECK (jsonb_typeof(columns) = 'array'),
     CONSTRAINT record_import_sessions_mapping_revision_check CHECK (mapping_revision > 0),
     CONSTRAINT record_import_sessions_status_check CHECK (status IN ('pending', 'running', 'succeeded', 'partially_succeeded', 'failed', 'canceled')),
+    CONSTRAINT record_import_sessions_mode_check CHECK (mode IN ('create', 'update')),
     CONSTRAINT record_import_sessions_counts_check CHECK (
         total_rows >= 0 AND total_rows <= 5000
         AND valid_rows >= 0 AND error_rows >= 0
-        AND created_rows >= 0 AND failed_rows >= 0 AND skipped_rows >= 0
-        AND created_rows + failed_rows + skipped_rows <= total_rows
+        AND created_rows >= 0 AND updated_rows >= 0 AND unchanged_rows >= 0
+        AND failed_rows >= 0 AND skipped_rows >= 0
+        AND created_rows + updated_rows + unchanged_rows + failed_rows + skipped_rows <= total_rows
     ),
     CONSTRAINT record_import_sessions_actor_check CHECK (
         (actor_member_id IS NOT NULL AND actor_application_id IS NULL AND actor_installation_id IS NULL)
@@ -6687,7 +6668,6 @@ CREATE TABLE record_import_rows (
     CONSTRAINT record_import_rows_raw_cells_check CHECK (jsonb_typeof(raw_cells) = 'array'),
     CONSTRAINT record_import_rows_preview_errors_check CHECK (preview_errors IS NULL OR jsonb_typeof(preview_errors) = 'array'),
     CONSTRAINT record_import_rows_parent_row_check CHECK (parent_row_number IS NULL OR (parent_row_number > 0 AND parent_row_number <> row_number)),
-    CONSTRAINT record_import_rows_status_check CHECK (execution_status IN ('pending', 'created', 'failed', 'skipped')),
     CONSTRAINT record_import_rows_created_record_check CHECK (execution_status = 'created' OR created_record_id IS NULL)
 );
 

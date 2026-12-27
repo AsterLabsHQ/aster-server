@@ -43,7 +43,7 @@ func TestPlanScheduleHiddenLocalGraphDoesNotAffectEditorOnPostgres(t *testing.T)
 	const day = "2026-12-07"
 	create := func(kind, ownerID, title string) workitemmodel.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: kind, OwnerID: ownerID, Title: title,
 			Schedule: &workitemmodel.Schedule{StartDate: day, DueDate: day},
 		}, "")

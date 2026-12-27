@@ -2,7 +2,6 @@ package workitem
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -336,12 +335,11 @@ func (s *Service) CreateRecordComment(ctx context.Context, actor workitembiz.Act
 		}
 	}
 	input.Body, input.MentionMemberIDs = body, mentions
-	digest := input.RequestDigest(recordID)
-	receiptScope := newIdempotencyReceiptScope(actor, projectID, createRecordCommentOperation, idempotencyKey)
-	receiptScope.recordID = recordID
+	receiptScope := workitemmodel.NewIdempotencyReceiptScope(actor, projectID, createRecordCommentOperation, idempotencyKey)
+	receiptScope.RecordID = recordID
 	var result workitembiz.RecordComment
 	err = s.writeRecordComment(ctx, actor, projectID, recordID, func(access recordAccess) error {
-		result, _, err = s.insertRecordComment(ctx, access, recordID, input, receiptScope, digest)
+		result, _, err = s.insertRecordComment(ctx, access, recordID, input, receiptScope)
 		return err
 	})
 	if err != nil {
@@ -353,21 +351,22 @@ func (s *Service) CreateRecordComment(ctx context.Context, actor workitembiz.Act
 // insertRecordComment writes the comment once for each idempotency key. The
 // second result is false when an earlier request already wrote it.
 func (s *Service) insertRecordComment(ctx context.Context, access recordAccess, recordID string, input workitembiz.CreateRecordCommentInput,
-	receiptScope idempotencyReceiptScope, digest [sha256.Size]byte,
+	receiptScope workitemmodel.IdempotencyReceiptScope,
 ) (workitembiz.RecordComment, bool, error) {
 	none := workitembiz.RecordComment{}
+	digest := input.RequestDigest(recordID)
 	tx, actor, projectID := access.tx, access.actor, access.projectID
-	if receiptScope.key != "" {
+	if receiptScope.Key != "" {
 		receipt, err := lookupIdempotencyReceipt(ctx, tx, receiptScope)
 		if err != nil {
 			return none, false, err
 		}
 		if receipt != nil {
-			if err := receipt.requireHash(digest, idempotencyConflictMessage); err != nil {
+			if err := receipt.RequireHash(digest, idempotencyConflictMessage); err != nil {
 				return none, false, err
 			}
 			var previous recordCommentCreateReceipt
-			if err := json.Unmarshal(receipt.response, &previous); err != nil {
+			if err := json.Unmarshal(receipt.Response, &previous); err != nil {
 				return none, false, err
 			}
 			comment, err := access.findRecordComment(ctx, recordID, previous.CommentID)
@@ -391,10 +390,14 @@ func (s *Service) insertRecordComment(ctx context.Context, access recordAccess, 
 	if err != nil {
 		return none, false, err
 	}
+	id, err := newSystemID()
+	if err != nil {
+		return none, false, err
+	}
 	result, err := scanRecordComment(tx.QueryRowContext(ctx, `INSERT INTO record_comments
-		(tenant_id,project_id,record_id,author_member_id,body,parent_comment_id)
-		VALUES ($1,$2,$3::uuid,$4,$5,NULLIF($6,'')::uuid)
-		RETURNING `+recordCommentWriteColumns, actor.TenantID(), projectID, recordID, actor.MemberID(), input.Body, input.ParentCommentID))
+		(tenant_id,project_id,record_id,author_member_id,body,parent_comment_id,id)
+		VALUES ($1,$2,$3::uuid,$4,$5,NULLIF($6,'')::uuid,$7::uuid)
+		RETURNING `+recordCommentWriteColumns, actor.TenantID(), projectID, recordID, actor.MemberID(), input.Body, input.ParentCommentID, id))
 	if err != nil {
 		return none, false, err
 	}
@@ -421,7 +424,7 @@ func (s *Service) insertRecordComment(ctx context.Context, access recordAccess, 
 	if err := s.appendRecordCommentMentionEvent(ctx, access, recordID, mentionEvent); err != nil {
 		return none, false, err
 	}
-	if receiptScope.key != "" {
+	if receiptScope.Key != "" {
 		if err := saveIdempotencyReceipt(ctx, tx, receiptScope, digest, recordCommentCreateReceipt{CommentID: result.ID}); err != nil {
 			return none, false, err
 		}

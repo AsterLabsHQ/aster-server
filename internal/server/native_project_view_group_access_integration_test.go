@@ -197,11 +197,11 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	_, err = viewsReader.View(ctx, collaborator, project.ID, typeView.ID)
 	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
 
-	priorClient := viewsmodel.ViewAccessInput{Revision: updated.Revision, ViewAccessSettings: viewsmodel.ViewAccessSettings{Mode: "restricted", Grants: []viewsmodel.ViewAccessGrant{}}}
-	policy, err := repo.Views.UpdateProjectViewAccess(ctx, viewFixtureActor(t, admin), project.ID, view.ID, priorClient)
+	membersOnlyChange := viewsmodel.ViewAccessInput{Revision: updated.Revision, ViewAccessSettings: viewsmodel.ViewAccessSettings{Mode: "restricted", Grants: []viewsmodel.ViewAccessGrant{}, GroupGrants: settings.GroupGrants}}
+	policy, err := repo.Views.UpdateProjectViewAccess(ctx, viewFixtureActor(t, admin), project.ID, view.ID, membersOnlyChange)
 	must(t, err)
 	if len(policy.GroupGrants) != 2 || len(policy.Grants) != 0 {
-		t.Fatalf("omitting group grants lost existing permissions: %+v", policy)
+		t.Fatalf("explicit group permissions did not round-trip: %+v", policy)
 	}
 	assertAccess(collaborator, true)
 	t.Run("write waits for group revocation and rechecks membership", func(t *testing.T) {
@@ -286,7 +286,7 @@ func TestProjectViewGroupAccessOnPostgres(t *testing.T) {
 	assertHidden(collaborator)
 	policy, err = repo.Views.ProjectViewAccess(ctx, viewFixtureActor(t, admin), project.ID, view.ID)
 	must(t, err)
-	if len(policy.GroupGrants) != 2 || policy.Revision != priorClient.Revision+1 {
+	if len(policy.GroupGrants) != 2 || policy.Revision != membersOnlyChange.Revision+1 {
 		t.Fatalf("group lifecycle changed the view's saved policy: %+v", policy)
 	}
 	cleared, err := repo.Views.UpdateProjectViewAccess(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewsmodel.ViewAccessInput{

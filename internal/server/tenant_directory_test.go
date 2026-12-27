@@ -28,7 +28,8 @@ type tenantDirectoryResponseStore struct {
 }
 
 func (s *tenantDirectoryResponseStore) TenantMembers(_ context.Context, actor authz.Subject) ([]identitybiz.TenantMember, error) {
-	return []identitybiz.TenantMember{{ID: "old-member", TenantID: actor.TenantID(), Kind: identitydata.MemberKindAgent, Name: "Legacy", Active: true, Status: "active", Revision: 1}}, nil
+	return []identitybiz.TenantMember{{ID: "agent-member", TenantID: actor.TenantID(), Kind: identitydata.MemberKindAgent, Name: "Agent", Active: true, Status: "active", Revision: 1,
+		CreatedAt: s.createdAt, UpdatedAt: s.createdAt, JoinedAt: s.createdAt}}, nil
 }
 
 func (s *tenantDirectoryResponseStore) TenantMember(_ context.Context, actor authz.Subject, memberID string) (identitybiz.TenantMember, error) {
@@ -38,7 +39,7 @@ func (s *tenantDirectoryResponseStore) TenantMember(_ context.Context, actor aut
 	}
 	return identitybiz.TenantMember{
 		ID: memberID, TenantID: actor.TenantID(), Kind: identitydata.MemberKindHuman, Name: "New", Active: true, Status: "active", Revision: 1,
-		CreatedAt: &s.createdAt, UpdatedAt: &s.createdAt, JoinedAt: &s.createdAt, Profile: &identitybiz.TenantMemberProfile{},
+		CreatedAt: s.createdAt, UpdatedAt: s.createdAt, JoinedAt: s.createdAt, Profile: &identitybiz.TenantMemberProfile{},
 	}, nil
 }
 
@@ -53,7 +54,7 @@ func (s *tenantDirectoryResponseStore) SetTenantMemberActive(ctx context.Context
 	member, err := s.TenantMember(ctx, actor, memberID)
 	if err == nil && !active {
 		disabledAt := s.createdAt.Add(time.Hour)
-		member.Active, member.UpdatedAt, member.DisabledAt = false, &disabledAt, &disabledAt
+		member.Active, member.UpdatedAt, member.DisabledAt = false, disabledAt, &disabledAt
 		member.Status, member.Revision = "suspended", 2
 	}
 	member.Profile = nil
@@ -102,11 +103,11 @@ func TestTenantMemberDirectoryResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(listed.Items) != 1 || !reflect.DeepEqual(listed.Items[0], map[string]any{
-		"id": "old-member", "tenantId": "tenant", "kind": "agent", "name": "Legacy", "active": true, "tenantAdmin": false, "tenantRole": "",
+		"id": "agent-member", "tenantId": "tenant", "kind": "agent", "name": "Agent", "active": true, "tenantAdmin": false, "tenantRole": "",
 		"status": "active", "revision": float64(1), "login": nil, "loginActivated": false,
-		"createdAt": nil, "updatedAt": nil, "joinedAt": nil, "disabledAt": nil, "leftAt": nil, "lastLoginAt": nil,
+		"createdAt": "2026-11-28T01:02:03Z", "updatedAt": "2026-11-28T01:02:03Z", "joinedAt": "2026-11-28T01:02:03Z", "disabledAt": nil, "leftAt": nil, "lastLoginAt": nil,
 	}) {
-		t.Fatalf("unexpected legacy member JSON: %#v", listed.Items)
+		t.Fatalf("unexpected agent member JSON: %#v", listed.Items)
 	}
 	const detailPath = directory + "/new-member"
 	created := send(http.MethodPost, directory, `{"kind":"human","name":"New","nickname":"N","login":"private-login"}`, true, http.StatusCreated)

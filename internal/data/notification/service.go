@@ -24,7 +24,7 @@ type (
 	ChannelDelivery          = notificationmodel.ChannelDelivery
 )
 
-// ChannelCollaborators supply authority and data owned by legacy packages.
+// ChannelCollaborators supply authority and data owned by other domains.
 // Each receives the domain's current transaction so checks and writes share locks.
 type ChannelCollaborators struct {
 	Inbox                InboxCollaborators

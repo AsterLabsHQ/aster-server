@@ -2,6 +2,7 @@ package automation_test
 
 import (
 	"encoding/json"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"testing"
 
@@ -48,20 +49,22 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 	application := issueEventTestPrincipal(t, world, credential, nil)
 	input := automationmodel.AutomationRuleInput{Name: "自动关闭验收事项", InstallationID: credential.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.status_changed", TypeID: kind},
-		Action:  automationmodel.AutomationAction{Kind: "transition_status", WorkflowID: workflow, FromStatusID: "review", ToStatusID: "closed"},
+		Actions: []automationmodel.AutomationAction{{Kind: "transition_status", WorkflowID: workflow, FromStatusID: "review", ToStatusID: "closed"}},
 	}
 	bad := input
-	bad.Action.FromStatusID = "open"
+	bad.Actions = []automationmodel.AutomationAction{input.Actions[0].Clone()}
+	bad.Actions[0].FromStatusID = "open"
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, bad)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 	rule, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, input)
 	must(t, err)
-	if !rule.Enabled || rule.Action.Kind != input.Action.Kind || rule.Action.WorkflowID != workflow || rule.Action.FromStatusID != "review" || rule.Action.ToStatusID != "closed" {
+	if !rule.Enabled || len(rule.Actions) != 1 || rule.Actions[0].Kind != input.Actions[0].Kind ||
+		rule.Actions[0].WorkflowID != workflow || rule.Actions[0].FromStatusID != "review" || rule.Actions[0].ToStatusID != "closed" {
 		t.Fatalf("rule did not preserve its configured edge: %+v", rule)
 	}
 	create := func(name, flowID string) workitemmodel.Record {
 		t.Helper()
-		row, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: name, WorkflowID: flowID}, "")
+		row, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: name, WorkflowID: flowID}, "")
 		must(t, err)
 		return row
 	}
@@ -120,7 +123,7 @@ func TestAutomationStatusTransitionOnPostgres(t *testing.T) {
 	} {
 		preview, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationmodel.AutomationPreviewInput{EventID: trial.eventID})
 		must(t, err)
-		if preview.Status != trial.status || preview.ReasonCode != trial.reason || preview.SourceRecordID != trial.recordID || preview.ActionKind != input.Action.Kind {
+		if preview.Status != trial.status || preview.ReasonCode != trial.reason || preview.SourceRecordID != trial.recordID || preview.ActionKind != input.Actions[0].Kind {
 			t.Fatalf("unexpected preview for %s: %+v", trial.recordID, preview)
 		}
 	}
@@ -240,7 +243,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 		_, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, typeID, automationmodel.AutomationRuleInput{Name: "关闭 " + typeID,
 			InstallationID: credential.Installation.ID, Enabled: true,
 			Trigger: automationmodel.AutomationTrigger{EventType: "work_item.updated", TypeID: typeID},
-			Action:  automationmodel.AutomationAction{Kind: "transition_status", WorkflowID: flowID, FromStatusID: "open", ToStatusID: "closed"},
+			Actions: []automationmodel.AutomationAction{{Kind: "transition_status", WorkflowID: flowID, FromStatusID: "open", ToStatusID: "closed"}},
 		})
 		must(t, err)
 	}
@@ -250,7 +253,7 @@ func TestAutomationStatusTransitionGuardsOnPostgres(t *testing.T) {
 		if typeID == "role-issue" {
 			input.RoleAssignments = map[string][]string{"approver": {admin.MemberID}}
 		}
-		row, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, "")
+		row, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, input, "")
 		must(t, err)
 		return row
 	}
@@ -351,16 +354,16 @@ func TestAutomationStatusTransitionDeliverableCausationOnPostgres(t *testing.T) 
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, transitionRule, automationmodel.AutomationRuleInput{
 		Name: "自动关闭已生成凭证", InstallationID: credential.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: evidenceKind},
-		Action:  automationmodel.AutomationAction{Kind: "transition_status", WorkflowID: evidenceFlow, FromStatusID: "open", ToStatusID: "closed"},
+		Actions: []automationmodel.AutomationAction{{Kind: "transition_status", WorkflowID: evidenceFlow, FromStatusID: "open", ToStatusID: "closed"}},
 	})
 	must(t, err)
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, downstreamRule, automationmodel.AutomationRuleInput{
 		Name: "独立完成评审后建立后续事项", InstallationID: credential.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.node_completed", TypeID: reviewKind, WorkflowID: reviewFlow, NodeID: proofNode},
-		Action:  automationmodel.AutomationAction{Kind: "create_record", TypeID: reviewKind, Title: "后续评审"},
+		Actions: []automationmodel.AutomationAction{{Kind: "create_record", TypeID: reviewKind, Title: "后续评审"}},
 	})
 	must(t, err)
-	source, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: reviewKind, Title: "需凭证验证的评审"}, "")
+	source, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: reviewKind, Title: "需凭证验证的评审"}, "")
 	must(t, err)
 	plan, err := world.Planning.RecordPlan(ctx, planningmodel.Actor{Subject: actorSubject(admin)}, project.ID, source.ID)
 	must(t, err)
@@ -471,12 +474,12 @@ func TestAutomationConditionsAllOperatorsOnPostgres(t *testing.T) {
 	} {
 		_, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "bad-cond", automationmodel.AutomationRuleInput{
 			Name: "非法条件", InstallationID: credential.Installation.ID, Enabled: true, Trigger: trigger,
-			Conditions: []automationmodel.AutomationCondition{bad}, Action: markAction,
+			Conditions: []automationmodel.AutomationCondition{bad}, Actions: []automationmodel.AutomationAction{markAction},
 		})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 	}
 
-	matchingItem, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	matchingItem, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "story", Title: "命中事项", AssigneeIDs: []string{assignee.MemberID},
 		Schedule: &workitemmodel.Schedule{StartDate: "2026-05-01", DueDate: "2026-05-20"},
 		Values: map[string]json.RawMessage{
@@ -493,7 +496,7 @@ func TestAutomationConditionsAllOperatorsOnPostgres(t *testing.T) {
 		},
 	}, "")
 	must(t, err)
-	nonMatchingItem, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	nonMatchingItem, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "story", Title: "未命中事项",
 		Schedule: &workitemmodel.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-30"},
 		Values: map[string]json.RawMessage{
@@ -519,38 +522,37 @@ func TestAutomationConditionsAllOperatorsOnPostgres(t *testing.T) {
 	matchEvent := statusAutomationEventID(t, db, admin, project, matchingItem, "work_item.created")
 
 	for i, tc := range []struct {
-		name           string
-		match          string
-		conditions     []automationmodel.AutomationCondition
-		expectSentinel bool
-		skipMiss       bool
+		name       string
+		match      string
+		conditions []automationmodel.AutomationCondition
+		skipMiss   bool
 	}{
-		{"legacy equals", "all", []automationmodel.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage(`"high"`)}}, false, false},
-		{"not_equals", "all", []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "ne", Value: json.RawMessage(`"low"`)}}, true, false},
-		{"any_of select", "all", []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "any_of", Value: json.RawMessage(`["high","crit"]`)}}, true, false},
-		{"none_of multi_select", "all", []automationmodel.AutomationCondition{{FieldID: "labels", Operator: "none_of", Value: json.RawMessage(`["ui"]`)}}, true, false},
-		{"any_of tags", "all", []automationmodel.AutomationCondition{{FieldID: "tags", Operator: "any_of", Value: json.RawMessage(`["p0"]`)}}, true, false},
-		{"any_of member", "all", []automationmodel.AutomationCondition{{FieldID: "owner", Operator: "any_of", Value: json.RawMessage(`["` + assignee.MemberID + `"]`)}}, true, false},
-		{"none_of multi_member", "all", []automationmodel.AutomationCondition{{FieldID: "reviewers", Operator: "none_of", Value: json.RawMessage(`["` + assignee.MemberID + `"]`)}}, true, false},
-		{"greater number", "all", []automationmodel.AutomationCondition{{FieldID: "points", Operator: "gt", Value: json.RawMessage(`10`)}}, true, false},
-		{"less percentage", "all", []automationmodel.AutomationCondition{{FieldID: "progress", Operator: "lt", Value: json.RawMessage(`50`)}}, true, false},
-		{"less date", "all", []automationmodel.AutomationCondition{{FieldID: "target", Operator: "lt", Value: json.RawMessage(`"2026-06-01"`)}}, true, false},
-		{"greater date", "all", []automationmodel.AutomationCondition{{FieldID: "target", Operator: "gt", Value: json.RawMessage(`"2026-05-01"`)}}, true, true},
-		{"contains text special", "all", []automationmodel.AutomationCondition{{FieldID: "summary", Operator: "contains", Value: json.RawMessage(`"100% _timeout_ \\a.*b"`)}}, true, false},
-		{"is_empty", "all", []automationmodel.AutomationCondition{{FieldID: "marker", Operator: "is_empty"}}, true, false},
-		{"is_set", "all", []automationmodel.AutomationCondition{{FieldID: "owner", Operator: "is_set"}}, true, false},
-		{"property status equals", "all", []automationmodel.AutomationCondition{{Property: "status", Operator: "eq", Value: json.RawMessage(`"open"`)}}, true, false},
-		{"property type equals", "all", []automationmodel.AutomationCondition{{Property: "type", Operator: "eq", Value: json.RawMessage(`"story"`)}}, true, true},
-		{"property assignee any_of", "all", []automationmodel.AutomationCondition{{Property: "assignee", Operator: "any_of", Value: json.RawMessage(`["` + assignee.MemberID + `"]`)}}, true, false},
-		{"property due_date less", "all", []automationmodel.AutomationCondition{{Property: "due_date", Operator: "lt", Value: json.RawMessage(`"2026-06-01"`)}}, true, false},
+		{"eq select", "all", []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"high"`)}}, false},
+		{"not_equals", "all", []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "ne", Value: json.RawMessage(`"low"`)}}, false},
+		{"any_of select", "all", []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "any_of", Value: json.RawMessage(`["high","crit"]`)}}, false},
+		{"none_of multi_select", "all", []automationmodel.AutomationCondition{{FieldID: "labels", Operator: "none_of", Value: json.RawMessage(`["ui"]`)}}, false},
+		{"any_of tags", "all", []automationmodel.AutomationCondition{{FieldID: "tags", Operator: "any_of", Value: json.RawMessage(`["p0"]`)}}, false},
+		{"any_of member", "all", []automationmodel.AutomationCondition{{FieldID: "owner", Operator: "any_of", Value: json.RawMessage(`["` + assignee.MemberID + `"]`)}}, false},
+		{"none_of multi_member", "all", []automationmodel.AutomationCondition{{FieldID: "reviewers", Operator: "none_of", Value: json.RawMessage(`["` + assignee.MemberID + `"]`)}}, false},
+		{"greater number", "all", []automationmodel.AutomationCondition{{FieldID: "points", Operator: "gt", Value: json.RawMessage(`10`)}}, false},
+		{"less percentage", "all", []automationmodel.AutomationCondition{{FieldID: "progress", Operator: "lt", Value: json.RawMessage(`50`)}}, false},
+		{"less date", "all", []automationmodel.AutomationCondition{{FieldID: "target", Operator: "lt", Value: json.RawMessage(`"2026-06-01"`)}}, false},
+		{"greater date", "all", []automationmodel.AutomationCondition{{FieldID: "target", Operator: "gt", Value: json.RawMessage(`"2026-05-01"`)}}, true},
+		{"contains text special", "all", []automationmodel.AutomationCondition{{FieldID: "summary", Operator: "contains", Value: json.RawMessage(`"100% _timeout_ \\a.*b"`)}}, false},
+		{"is_empty", "all", []automationmodel.AutomationCondition{{FieldID: "marker", Operator: "is_empty"}}, false},
+		{"is_set", "all", []automationmodel.AutomationCondition{{FieldID: "owner", Operator: "is_set"}}, false},
+		{"property status equals", "all", []automationmodel.AutomationCondition{{Property: "status", Operator: "eq", Value: json.RawMessage(`"open"`)}}, false},
+		{"property type equals", "all", []automationmodel.AutomationCondition{{Property: "type", Operator: "eq", Value: json.RawMessage(`"story"`)}}, true},
+		{"property assignee any_of", "all", []automationmodel.AutomationCondition{{Property: "assignee", Operator: "any_of", Value: json.RawMessage(`["` + assignee.MemberID + `"]`)}}, false},
+		{"property due_date less", "all", []automationmodel.AutomationCondition{{Property: "due_date", Operator: "lt", Value: json.RawMessage(`"2026-06-01"`)}}, false},
 		{"conditionMatch any", "any", []automationmodel.AutomationCondition{
 			{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"crit"`)},
 			{FieldID: "points", Operator: "gt", Value: json.RawMessage(`10`)},
-		}, true, false},
-		{"conditionMatch any legacy equals", "any", []automationmodel.AutomationCondition{
-			{FieldID: "priority", Equals: json.RawMessage(`"high"`)},
-		}, true, false},
-		{"conditionMatch any empty", "any", nil, true, true},
+		}, false},
+		{"conditionMatch any single predicate", "any", []automationmodel.AutomationCondition{
+			{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"high"`)},
+		}, false},
+		{"conditionMatch any empty", "any", []automationmodel.AutomationCondition{}, true},
 	} {
 		ruleID := "cond-op-" + string(rune('a'+i))
 		_, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationmodel.AutomationRuleInput{
@@ -558,16 +560,16 @@ func TestAutomationConditionsAllOperatorsOnPostgres(t *testing.T) {
 			Trigger: trigger, ConditionMatch: tc.match, Conditions: tc.conditions, Actions: []automationmodel.AutomationAction{markAction},
 		})
 		must(t, err)
-		var storedKind string
-		must(t, db.QueryRowContext(ctx, `SELECT action->>'kind' FROM automation_rule_revisions
+		storedConditions, err := json.Marshal(tc.conditions)
+		must(t, err)
+		var matches bool
+		must(t, db.QueryRowContext(ctx, `SELECT condition_match = $4 AND conditions = $5::jsonb
+			AND jsonb_array_length(actions) = 1 AND actions->0->>'kind' = 'set_fields'
+			FROM automation_rule_revisions
 			WHERE (tenant_id, project_id, rule_id, revision) = ($1, $2, $3, 1)`,
-			admin.TenantID, project.ID, ruleID).Scan(&storedKind))
-		wantKind := "set_fields"
-		if tc.expectSentinel {
-			wantKind = "multi_step"
-		}
-		if storedKind != wantKind {
-			t.Fatalf("%s stored legacy action kind=%q, want %q", tc.name, storedKind, wantKind)
+			admin.TenantID, project.ID, ruleID, tc.match, string(storedConditions)).Scan(&matches))
+		if !matches {
+			t.Fatalf("%s did not persist its conditions, match mode and action list", tc.name)
 		}
 		hit, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationmodel.AutomationPreviewInput{EventID: matchEvent})
 		must(t, err)
@@ -631,30 +633,28 @@ func TestAutomationConditionsAllOperatorsOnPostgres(t *testing.T) {
 		t.Fatalf("type none_of unexpectedly matched story: %+v", typeMiss)
 	}
 
-	// Simulate a pre-migration stored rule row (actions IS NULL, old equals JSON) and verify read + execution.
-	const legacyRuleID = "legacy-stored-rule"
-	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, legacyRuleID, automationmodel.AutomationRuleInput{
-		Name: "旧规则行", InstallationID: credential.Installation.ID, Enabled: true, Trigger: trigger,
-		Conditions: []automationmodel.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage(`"high"`)}}, Action: markAction,
+	const ruleID = "default-equality"
+	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationmodel.AutomationRuleInput{
+		Name: "优先级匹配", InstallationID: credential.Installation.ID, Enabled: true, Trigger: trigger,
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"high"`)}},
+		Actions:    []automationmodel.AutomationAction{markAction},
 	})
 	must(t, err)
-	_, err = db.ExecContext(ctx, `UPDATE automation_rule_revisions SET actions = NULL
-		WHERE (tenant_id, project_id, rule_id) = ($1, $2, $3)`, admin.TenantID, project.ID, legacyRuleID)
+	loaded, err := world.Automation.GetAutomationRule(ctx, automationActor(admin), project.ID, ruleID)
 	must(t, err)
-	loaded, err := world.Automation.GetAutomationRule(ctx, automationActor(admin), project.ID, legacyRuleID)
-	must(t, err)
-	if loaded.ConditionMatch != "all" || loaded.Action.Kind != "set_fields" || len(loaded.Actions) != 1 || loaded.Actions[0].Kind != "set_fields" {
-		t.Fatalf("legacy stored rule did not hydrate cleanly: %+v", loaded)
+	if loaded.ConditionMatch != "all" || len(loaded.Actions) != 1 || loaded.Actions[0].Kind != "set_fields" ||
+		len(loaded.Conditions) != 1 || loaded.Conditions[0].Operator != "eq" || string(loaded.Conditions[0].Value) != `"high"` {
+		t.Fatalf("unexpected stored rule: %+v", loaded)
 	}
-	legacyRecord, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
-		TypeID: "story", Title: "旧规则触发事项", Values: map[string]json.RawMessage{"priority": json.RawMessage(`"high"`)},
+	record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "story", Title: "高优先级事项", Values: map[string]json.RawMessage{"priority": json.RawMessage(`"high"`)},
 	}, "")
 	must(t, err)
 	drainAutomation(t, ctx, world)
-	afterLegacy, err := world.WorkItems.Record(ctx, workItemActor(admin), project.ID, legacyRecord.ID)
+	after, err := world.WorkItems.Record(ctx, workItemActor(admin), project.ID, record.ID)
 	must(t, err)
-	if string(afterLegacy.Values["marker"]) != `"hit"` {
-		t.Fatalf("legacy stored rule did not execute: %+v", afterLegacy.Values)
+	if string(after.Values["marker"]) != `"hit"` {
+		t.Fatalf("stored rule did not execute: %+v", after.Values)
 	}
 }
 
@@ -727,7 +727,7 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 	chainRule, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, chainRuleID, automationmodel.AutomationRuleInput{
 		Name: "三步依赖链", InstallationID: credential.Installation.ID, Enabled: true,
 		Trigger:    automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "story"},
-		Conditions: []automationmodel.AutomationCondition{{FieldID: "tag", Equals: json.RawMessage(`"chain"`)}},
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "tag", Operator: "eq", Value: json.RawMessage(`"chain"`)}},
 		Actions: []automationmodel.AutomationAction{
 			{Kind: "set_fields", Values: map[string]json.RawMessage{"note": json.RawMessage(`"自动补齐说明"`)}},
 			{Kind: "transition_status", WorkflowID: "flow", FromStatusID: "open", ToStatusID: "closed"},
@@ -735,18 +735,12 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	if !chainRule.Action.IsZero() || len(chainRule.Actions) != 3 {
-		t.Fatalf("multi-step rule should expose actions and zero legacy action: %+v", chainRule)
+	if len(chainRule.Actions) != 3 || chainRule.Actions[0].Kind != "set_fields" ||
+		chainRule.Actions[1].Kind != "transition_status" || chainRule.Actions[2].Kind != "set_dates" {
+		t.Fatalf("rule did not preserve action order: %+v", chainRule)
 	}
-	// Legacy client sending singular action must not silently drop steps of a multi-step rule.
-	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, chainRuleID, automationmodel.AutomationRuleInput{
-		ExpectedRevision: chainRule.Revision, Name: "旧客户端回写", InstallationID: credential.Installation.ID, Enabled: true,
-		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "story"},
-		Action:  automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"tag": json.RawMessage(`"single"`)}},
-	})
-	requireDomainError(t, err, http.StatusConflict, "automation_multi_step_requires_actions")
 
-	chainItem, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	chainItem, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "story", Title: "三步流转事项", Values: map[string]json.RawMessage{"tag": json.RawMessage(`"chain"`)},
 	}, "")
 	must(t, err)
@@ -785,7 +779,7 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, rollbackRuleID, automationmodel.AutomationRuleInput{
 		Name: "失败整体回滚", InstallationID: credential.Installation.ID, Enabled: true,
 		Trigger:    automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "story"},
-		Conditions: []automationmodel.AutomationCondition{{FieldID: "tag", Equals: json.RawMessage(`"rollback"`)}},
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "tag", Operator: "eq", Value: json.RawMessage(`"rollback"`)}},
 		Actions: []automationmodel.AutomationAction{
 			{Kind: "create_record", TypeID: "followup", Title: "不应创建的跟进"},
 			{Kind: "set_fields", Values: map[string]json.RawMessage{"note": json.RawMessage(`"不应保留"`)}},
@@ -797,7 +791,7 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	rollbackItem, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	rollbackItem, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "story", Title: "排期冲突回滚", AssigneeIDs: []string{assignee.MemberID},
 		Schedule: &workitemmodel.Schedule{StartDate: "2026-06-10"},
 		Values:   map[string]json.RawMessage{"tag": json.RawMessage(`"rollback"`)},
@@ -843,7 +837,7 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, createAndEditID, automationmodel.AutomationRuleInput{
 		Name: "新建后更新源事项", InstallationID: credential.Installation.ID, Enabled: true,
 		Trigger:    automationmodel.AutomationTrigger{EventType: "work_item.updated", TypeID: "story"},
-		Conditions: []automationmodel.AutomationCondition{{FieldID: "tag", Equals: json.RawMessage(`"spawn"`)}},
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "tag", Operator: "eq", Value: json.RawMessage(`"spawn"`)}},
 		Actions: []automationmodel.AutomationAction{
 			{Kind: "create_record", TypeID: "followup", Title: "自动跟进"},
 			{Kind: "set_fields", Values: map[string]json.RawMessage{"note": json.RawMessage(`"已建立跟进"`)}},
@@ -851,7 +845,7 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	spawnItem, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	spawnItem, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "story", Title: "源事项",
 	}, "")
 	must(t, err)
@@ -884,28 +878,12 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 		t.Fatalf("multi-step run did not share one causation run id across steps: count=%d distinct=%d", auditCount, distinctRuns)
 	}
 
-	// Verify run list with both legacy (steps IS NULL) and new runs without relying on ordering.
-	_, err = db.ExecContext(ctx, `INSERT INTO automation_runs
-		(tenant_id, project_id, id, rule_id, rule_revision, trigger_position, status, source_record_id, scheduled_for)
-		VALUES ($1, $2, 'legacy-run-no-steps', $3, 1, 1, 'succeeded', $4, TIMESTAMPTZ '2026-01-01T00:00:00Z')`,
-		admin.TenantID, project.ID, createAndEditID, spawnItem.ID)
-	must(t, err)
-	mixedRuns, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, createAndEditID, automationmodel.RecordPageQuery{})
-	must(t, err)
-	stepsByID := make(map[string]int, len(mixedRuns.Items))
-	for _, run := range mixedRuns.Items {
-		stepsByID[run.ID] = len(run.Steps)
-	}
-	if len(mixedRuns.Items) != 2 || stepsByID[spawnRuns.Items[0].ID] != 3 || stepsByID["legacy-run-no-steps"] != 0 {
-		t.Fatalf("run list did not distinguish runs with and without stored steps: %+v", mixedRuns.Items)
-	}
-
 	// 4. Hidden required transition field cannot be satisfied by a value the installation may not read.
 	const hiddenTransitionRuleID = "hidden-transition-form"
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, hiddenTransitionRuleID, automationmodel.AutomationRuleInput{
 		Name: "受限表单流转", InstallationID: credential.Installation.ID, Enabled: true,
 		Trigger:    automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "story"},
-		Conditions: []automationmodel.AutomationCondition{{FieldID: "tag", Equals: json.RawMessage(`"secret-check"`)}},
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "tag", Operator: "eq", Value: json.RawMessage(`"secret-check"`)}},
 		Actions: []automationmodel.AutomationAction{
 			{Kind: "transition_status", WorkflowID: "guarded", FromStatusID: "open", ToStatusID: "closed"},
 		},
@@ -922,7 +900,7 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 		}
 	}
 	publishAutomationProjectDefinition(t, world, admin, project.ID, nextDef)
-	secretItem, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	secretItem, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "story", WorkflowID: "guarded", Title: "含受限审批值",
 		Values: map[string]json.RawMessage{
 			"tag":    json.RawMessage(`"secret-check"`),
@@ -942,9 +920,9 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 	}
 
 	// 5. Reduced installation grant blocks execution and preview.
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "viewer")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	must(t, err)
-	reducedItem, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	reducedItem, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "story", Title: "降权后事项", Values: map[string]json.RawMessage{"tag": json.RawMessage(`"chain"`)},
 	}, "")
 	must(t, err)

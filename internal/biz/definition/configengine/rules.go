@@ -250,7 +250,7 @@ func NormalizeNodeAssigneeDefaults(node *ProjectWorkflowNode) error {
 		return nil
 	}
 	if node.Completion == AutomaticNodeCompletion || node.ResourceID != "" ||
-		EffectiveNodeAssigneeMode(*node) == NodeAssigneeModeRoleLinked {
+		node.AssigneeMode == NodeAssigneeModeRoleLinked {
 		return invalid("invalid_node_assignee_defaults", "只有独立分配负责人的节点可以配置默认人员")
 	}
 	if (defaults.Mode != NodeAssigneeDefaultsFirstMatch && defaults.Mode != NodeAssigneeDefaultsUnion) ||
@@ -281,7 +281,7 @@ func NormalizeNodeAssigneeDefaults(node *ProjectWorkflowNode) error {
 }
 
 func validateNodeAssigneeDefaultSource(node ProjectWorkflowNode, bindingKey string, roleIDs []string) error {
-	if EffectiveNodeAssigneeMode(node) == NodeAssigneeModeDirect {
+	if node.AssigneeMode == NodeAssigneeModeDirect {
 		if configIdentifier.MatchString(bindingKey) && len(roleIDs) == 0 {
 			return nil
 		}

@@ -54,7 +54,7 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 		Name: "个人审批视图", Visibility: "private", TypeID: "issue", Mode: "list", BusinessLineFilter: portable,
 	})
 	must(t, err)
-	template, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(admin), configmodel.CreateTemplateInput{Name: "复用共享审批视图", ProjectID: project.ID})
+	template, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(admin), configmodel.CreateTemplateInput{Name: "复用共享审批视图", ProjectID: project.ID})
 	must(t, err)
 	published, err := repo.Definition.TemplateRelease(ctx, definitionActorForTest(admin), template.ID, template.Revision)
 	must(t, err)
@@ -90,7 +90,7 @@ func TestBusinessLineViewFilterSurvivesTemplateImportOnPostgres(t *testing.T) {
 		t.Fatalf("destination did not adopt the view as its own configurable shared view: %+v", views)
 	}
 	for _, line := range []string{"local-department", "child-department", "source-line", ""} {
-		_, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), newProject.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "目标事项", BusinessLineID: line}, "")
+		_, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), newProject.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "目标事项", BusinessLineID: line}, "")
 		must(t, err)
 	}
 	hits, err := repo.WorkItemQuery.QueryRecords(ctx, workItemQueryCaller(admin), newProject.ID, workitemqueryfixture.RecordQueryInput{ViewID: views[0].ID})

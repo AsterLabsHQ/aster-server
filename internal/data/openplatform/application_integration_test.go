@@ -122,19 +122,19 @@ func TestApplicationLifecycleAndGrantRevocationOnPostgres(t *testing.T) {
 	requireOpenPlatformError(t, err, http.StatusConflict, "application_already_installed")
 	_, err = service.ApplicationProjectGrants(ctx, foreignAdmin, installationID)
 	requireOpenPlatformError(t, err, http.StatusNotFound, "application_installation_not_found")
-	_, err = service.SetApplicationProjectGrant(ctx, projectEditor, requestID, installationID, projectID, "viewer")
+	_, err = service.PutApplicationProjectGrant(ctx, projectEditor, requestID, installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	requireOpenPlatformError(t, err, http.StatusForbidden, "project_admin_required")
-	_, err = service.SetApplicationProjectGrant(ctx, projectAdmin, requestID, installationID, projectID, "viewer")
+	_, err = service.PutApplicationProjectGrant(ctx, projectAdmin, requestID, installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	requireOpenPlatformError(t, err, http.StatusForbidden, "tenant_admin_required")
-	_, err = service.SetApplicationProjectGrant(ctx, inactiveAdmin, requestID, installationID, projectID, "viewer")
+	_, err = service.PutApplicationProjectGrant(ctx, inactiveAdmin, requestID, installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	requireOpenPlatformError(t, err, http.StatusForbidden, "tenant_admin_required")
 
-	grant, err := service.SetApplicationProjectGrant(ctx, owner, requestID, installationID, projectID, "viewer")
+	grant, err := service.PutApplicationProjectGrant(ctx, owner, requestID, installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	mustOpenPlatform(t, err)
 	if grant.Role != "viewer" || grant.ProjectID != projectID || grant.InstallationID != installationID {
 		t.Fatalf("unexpected project authorization: %+v", grant)
 	}
-	_, err = service.SetApplicationProjectGrant(ctx, owner, requestID, installationID, projectID, "viewer")
+	_, err = service.PutApplicationProjectGrant(ctx, owner, requestID, installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	mustOpenPlatform(t, err)
 	var grantAuditCount int
 	mustOpenPlatform(t, conn.QueryRowContext(ctx, `SELECT count(*) FROM application_management_audit
@@ -195,7 +195,7 @@ func TestApplicationLifecycleAndGrantRevocationOnPostgres(t *testing.T) {
 	if len(grants) != 0 {
 		t.Fatal("removed grant is still listed")
 	}
-	_, err = service.SetApplicationProjectGrant(ctx, owner, requestID, installationID, projectID, "editor")
+	_, err = service.PutApplicationProjectGrant(ctx, owner, requestID, installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	mustOpenPlatform(t, err)
 	nextEpoch := currentEpoch(t)
 	if nextEpoch <= epoch {

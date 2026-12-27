@@ -311,6 +311,7 @@ func TestRecordCommentValidationAndErrors(t *testing.T) {
 		{http.MethodDelete, recordReactionPath, `{}`, "unexpected_request_body"},
 		{http.MethodGet, recordCommentListPath + "/" + strings.ToUpper(recordCommentTestID), "", "invalid_identifier"},
 		{http.MethodGet, recordCommentListPath + "/00000000-0000-0000-0000-000000000000", "", "invalid_identifier"},
+		{http.MethodGet, recordCommentListPath + "/59ab53bd-c262-4beb-84c1-029115a1a74f", "", "invalid_identifier"},
 		{http.MethodPost, recordCommentListPath, `{}`, "invalid_record_comment_body"},
 		{http.MethodPost, recordCommentListPath, `{"body":" \t\n "}`, "invalid_record_comment_body"},
 		{http.MethodPost, recordCommentListPath, `{"body":"x\u0000"}`, "invalid_record_comment_body"},

@@ -54,7 +54,7 @@ func TestMetricChartPivotFromSQLKeepsSparseGroupsAndDrilldown(t *testing.T) {
 		if cost != "" {
 			values["cost"] = json.RawMessage(cost)
 		}
-		item, err := workItems.CreateRecord(ctx, workItemOwner, project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: title, Values: values}, "")
+		item, err := workItems.CreateWorkItem(ctx, workItemOwner, project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: title, Values: values}, "")
 		must(t, err)
 		return item
 	}

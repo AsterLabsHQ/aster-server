@@ -73,7 +73,7 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	}
 	create := func(title, raw string) workitemmodel.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "purchase", Title: title,
+		item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "purchase", Title: title,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}}, Values: fieldValue(raw)}, "")
 		must(t, err)
 		return item
@@ -339,7 +339,7 @@ func TestUpdateRecordFieldGroupOnPostgres(t *testing.T) {
 		must(t, err)
 	}
 
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "purchase", Title: "采购单",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID, editor.MemberID}},
 		Values: map[string]json.RawMessage{
@@ -472,7 +472,7 @@ func TestUpdateRecordFieldGroupOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "required_field")
 
 	// Disabled option retained in another group stays valid; adding a new disabled option is rejected.
-	optItem, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+	optItem, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "purchase", Title: "含旧档位采购单",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
 		Values: map[string]json.RawMessage{

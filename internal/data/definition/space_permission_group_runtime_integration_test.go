@@ -85,7 +85,7 @@ func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
 	checkProject := func(project definitionmodel.Project, allowed bool) {
 		t.Helper()
 		for _, typeID := range []string{"restricted", "conditional"} {
-			row, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: "范围测试"}, "")
+			row, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: "范围测试"}, "")
 			must(t, err)
 			points, err := repo.WorkItemQuery.QueryRecords(ctx, workItemQueryCaller(member), project.ID, workitemqueryfixture.RecordQueryInput{})
 			must(t, err)
@@ -93,14 +93,14 @@ func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
 				t.Fatalf("row listed outside effective scope: project=%s type=%s found=%t allowed=%t", project.Name, typeID, found, allowed)
 			}
 		}
-		row, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, recordInput, "")
+		row, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, recordInput, "")
 		must(t, err)
 		visible, err := repo.WorkItems.Record(ctx, workItemActor(member), project.ID, row.ID)
 		must(t, err)
 		if _, hasPrivate := visible.Values["private"]; hasPrivate != allowed {
 			t.Fatalf("unexpected field disclosure for %s: %+v", project.Name, visible.Values)
 		}
-		_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(member), project.ID, recordInput, "")
+		_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(member), project.ID, recordInput, "")
 		if allowed {
 			must(t, err)
 		} else {
@@ -118,7 +118,7 @@ func TestSpacePermissionGroupRuntimeOnPostgres(t *testing.T) {
 		_, err = db.ExecContext(ctx, `UPDATE entity_types SET read_group_ids = ARRAY[$3::text,$4::text]
 			WHERE (tenant_id, project_id, id) = ($1,$2,'restricted')`, admin.TenantID, inside.ID, groupID, foreignID)
 		must(t, err)
-		row, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), inside.ID, workitemmodel.CreateWorkItemInput{TypeID: "restricted", Title: "锁边界"}, "")
+		row, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), inside.ID, workitemmodel.CreateWorkItemInput{TypeID: "restricted", Title: "锁边界"}, "")
 		must(t, err)
 
 		tx, err := db.BeginTx(ctx, nil)

@@ -200,7 +200,7 @@ func replayDefinitionSimulation(contents projectTemplateContents, input Template
 		projected := projectRecordNodeFlow(record, flow, nodeState)
 		projectSimulatedReviewElementBindings(&projected.NodeFlow, definition, workflowID)
 		for i, definition := range flow.NodeFlow.Nodes {
-			mode := EffectiveNodeAssigneeMode(definition)
+			mode := definition.AssigneeMode
 			if mode == NodeAssigneeModeDirect || mode == NodeAssigneeModeRoleScope {
 				projected.Nodes[i].AssigneeMode = mode
 				projected.Nodes[i].AssigneeIDs = slices.Sorted(slices.Values(nodeAssignees[definition.ID]))

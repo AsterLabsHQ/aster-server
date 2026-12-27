@@ -69,16 +69,17 @@ func TestRecordedSprintReport(t *testing.T) {
 	}
 }
 
-func TestRecordedSprintReportMissingStart(t *testing.T) {
+func TestRecordedSprintReportUsesSprintStart(t *testing.T) {
 	closed := time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
+	started := closed.AddDate(0, 0, -5)
 	early := closed.AddDate(0, 0, -3)
 	late := closed.AddDate(0, 0, -1)
-	report := SprintReport{Sprint: SprintSummary{State: SprintStateCompleted, StartedAt: &closed, CompletedAt: &closed}}
+	report := SprintReport{Sprint: SprintSummary{State: SprintStateCompleted, StartedAt: &started, CompletedAt: &closed}}
 	report.AddRecordedItems([]SprintScopeEntry{
 		{AddedAt: late, Item: SprintReportItem{ID: "a"}},
 		{AddedAt: early, Item: SprintReportItem{ID: "b", RemovedAt: &late}},
 	})
-	if report.Sprint.StartedAt == nil || !report.Sprint.StartedAt.Equal(early) || report.Committed.ItemCount != 0 {
-		t.Fatalf("earliest visible stay = %+v, committed = %+v", report.Sprint, report.Committed)
+	if report.Sprint.StartedAt == nil || !report.Sprint.StartedAt.Equal(started) || report.Committed.ItemCount != 0 {
+		t.Fatalf("reported start = %+v, committed = %+v", report.Sprint, report.Committed)
 	}
 }

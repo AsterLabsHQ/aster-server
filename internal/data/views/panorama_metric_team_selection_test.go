@@ -23,9 +23,9 @@ func TestPanoramaMetricTeamSelection(t *testing.T) {
 
 		unfiltered := normalized
 		unfiltered.TeamIDs = nil
-		legacy, err := encodeMetricChartQuery(unfiltered, nil)
-		if err != nil || strings.Contains(string(legacy), "teamIds") {
-			t.Fatalf("unfiltered chart changed its persisted query: %s, %v", legacy, err)
+		encoded, err := encodeMetricChartQuery(unfiltered, nil)
+		if err != nil || strings.Contains(string(encoded), "teamIds") {
+			t.Fatalf("unfiltered chart changed its persisted query: %s, %v", encoded, err)
 		}
 	}
 	for _, test := range []struct {

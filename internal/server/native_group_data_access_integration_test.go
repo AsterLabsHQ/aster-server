@@ -282,7 +282,7 @@ func exerciseAuthorizedTemplatePreview(t *testing.T, repo *projectfixture.World,
 	}}
 	_, err := repo.Definition.PublishConfig(ctx, definitionActorForAPITest(t, admin), projectID, projectContent(config))
 	must(t, err)
-	saved, err := repo.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, admin), configmodel.CreateTemplateInput{ProjectID: projectID, Name: "按组预览的发布模板"})
+	saved, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForAPITest(t, admin), configmodel.CreateTemplateInput{ProjectID: projectID, Name: "按组预览的发布模板"})
 	must(t, err)
 	preview, err := repo.Definition.TemplateRelease(ctx, definitionActorForAPITest(t, denied), saved.ID, saved.Revision)
 	must(t, err)

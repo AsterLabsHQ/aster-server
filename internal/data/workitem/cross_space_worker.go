@@ -1116,7 +1116,7 @@ func captureCrossSpaceNodeSyncSnapshot(ctx context.Context, tx *sql.Tx, tenantID
 }
 
 func pinnedCrossSpaceNodeSyncAssignment(node configmodel.ProjectWorkflowNode, roles []configmodel.ProjectRoleDefinition) crossspacemodel.CrossSpaceNodeSyncAssignment {
-	assignment := crossspacemodel.CrossSpaceNodeSyncAssignment{Mode: effectiveNodeAssigneeMode(node), Milestone: node.Milestone}
+	assignment := crossspacemodel.CrossSpaceNodeSyncAssignment{Mode: node.AssigneeMode, Milestone: node.Milestone}
 	for _, role := range roles {
 		if slices.Contains(node.RoleIDs, role.ID) {
 			assignment.Roles = append(assignment.Roles, crossspacemodel.CrossSpaceNodeSyncAssignmentRole{ID: role.ID, Multiple: role.Multiple})

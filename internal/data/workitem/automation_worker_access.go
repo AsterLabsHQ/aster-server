@@ -29,7 +29,7 @@ func LoadAutomationWorkerSourceTx(ctx context.Context, tx *sql.Tx, actor automat
 		return automationmodel.WorkerSource{}, err
 	}
 	if sharedProject {
-		writesFields := slices.ContainsFunc(rule.EffectiveActions(), func(action automationmodel.AutomationAction) bool {
+		writesFields := slices.ContainsFunc(rule.Actions, func(action automationmodel.AutomationAction) bool {
 			return action.Kind == "set_fields"
 		})
 		if err := lockSharedAutomationWorkerSource(ctx, access, sourceID, writesFields); err != nil {
@@ -140,7 +140,7 @@ func LoadAutomationCollectionPreviewAudienceTx(ctx context.Context, tx *sql.Tx, 
 				return nil, err
 			}
 			var notificationAction automationmodel.AutomationAction
-			for _, action := range rule.EffectiveActions() {
+			for _, action := range rule.Actions {
 				if action.Kind == automationSendNotification {
 					notificationAction = action
 					break

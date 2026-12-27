@@ -74,7 +74,9 @@ func (s *panoramaMetricsHTTPStore) ResolveApplicationToken(ctx context.Context, 
 
 func (s *panoramaMetricsHTTPStore) QueryPanoramaMetrics(_ context.Context, caller metricsquery.Caller, viewID string, input metricsquery.PanoramaMetricQueryInput) (metricsquery.PanoramaMetricResult, error) {
 	s.actor, s.viewID, s.adHoc = metricsCallerPrincipal(caller), viewID, &input
-	return samplePanoramaMetricResult(), metricsTestErr(s.adHocError)
+	result := samplePanoramaMetricResult()
+	result.Buckets[0].Keys = make([]*string, len(input.Dimensions))
+	return result, metricsTestErr(s.adHocError)
 }
 
 func (s *panoramaMetricsHTTPStore) DrilldownPanoramaMetrics(context.Context, metricsquery.Caller, string, metricsquery.PanoramaMetricDrilldownInput) (metricsquery.PanoramaMetricDrilldownPage, error) {
@@ -194,6 +196,9 @@ func (s *panoramaMetricsHTTPStore) QueryPanoramaMetricChart(ctx context.Context,
 		return metricsquery.PanoramaMetricResult{}, errs.Conflict("metric_chart_unavailable", "")
 	}
 	result := samplePanoramaMetricResult()
+	if chart.Query != nil {
+		result.Buckets[0].Keys = make([]*string, len(chart.Query.Dimensions))
+	}
 	result.ChartRevision = chart.Revision
 	result.Pivot = s.pivot
 	return result, nil
@@ -204,7 +209,7 @@ const testPanoramaMetricReadRevision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 func samplePanoramaMetricResult() metricsquery.PanoramaMetricResult {
 	count, total := "1", "9007199254740993.01"
 	return metricsquery.PanoramaMetricResult{ViewRevision: testPanoramaMetricReadRevision, Buckets: []metricsquery.PanoramaMetricBucket{{
-		RowCount: 1, Values: map[string]*string{"count": &count, "effort": &total, "missing": nil},
+		Keys: []*string{}, RowCount: 1, Values: map[string]*string{"count": &count, "effort": &total, "missing": nil},
 	}}}
 }
 
@@ -251,15 +256,15 @@ func TestPanoramaMetricQueryTransport(t *testing.T) {
 		`{"measures":[{"id":"amt","operation":"median","columnId":"money"}]}`,
 		`{"measures":[` + testPanoramaCountMeasure + `,{"id":"count","operation":"min","columnId":"amt"}]}`,
 		`{"measures":[` + strings.Repeat(testPanoramaCountMeasure+`,`, 8) + testPanoramaCountMeasure + `]}`,
-		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"project","columnId":""}}`,
-		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"project","granularity":"week"}}`,
-		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"column"}}`,
-		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"column","columnId":"due","granularity":"year"}}`,
-		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"column","columnId":"a","ColumnId":"b"}}`,
-		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"property"}}`,
-		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"property","property":"completed_at"}}`,
-		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"property","property":"created_at","columnId":"due"}}`,
-		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"space"}}`,
+		`{"measures":[` + testPanoramaCountMeasure + `],"dimensions":[{"kind":"project","columnId":""}]}`,
+		`{"measures":[` + testPanoramaCountMeasure + `],"dimensions":[{"kind":"project","granularity":"week"}]}`,
+		`{"measures":[` + testPanoramaCountMeasure + `],"dimensions":[{"kind":"column"}]}`,
+		`{"measures":[` + testPanoramaCountMeasure + `],"dimensions":[{"kind":"column","columnId":"due","granularity":"year"}]}`,
+		`{"measures":[` + testPanoramaCountMeasure + `],"dimensions":[{"kind":"column","columnId":"a","ColumnId":"b"}]}`,
+		`{"measures":[` + testPanoramaCountMeasure + `],"dimensions":[{"kind":"property"}]}`,
+		`{"measures":[` + testPanoramaCountMeasure + `],"dimensions":[{"kind":"property","property":"completed_at"}]}`,
+		`{"measures":[` + testPanoramaCountMeasure + `],"dimensions":[{"kind":"property","property":"created_at","columnId":"due"}]}`,
+		`{"measures":[` + testPanoramaCountMeasure + `],"dimensions":[{"kind":"space"}]}`,
 		`{"measures":[` + testPanoramaCountMeasure + `],"sortColumnId":"amt"}`,
 		`{"measures":[` + testPanoramaCountMeasure + `],"search":false}`,
 		`{"measures":[` + testPanoramaCountMeasure + `],"filter":{"fieldId":"effort","FieldId":"budget","operator":"is_set"}}`,
@@ -271,15 +276,15 @@ func TestPanoramaMetricQueryTransport(t *testing.T) {
 	if data.adHoc != nil {
 		t.Fatal("invalid or unauthorized metric query reached the store")
 	}
-	const valid = `{"search":"completion","filter":{"fieldId":"effort","operator":"gte","value":9007199254740993.01},"dimension":{"kind":"column","columnId":"status"},"measures":[` + testPanoramaCountMeasure + `,{"id":"effort","operation":"sum","columnId":"effort"},{"id":"missing","operation":"avg","columnId":"estimate"}]}`
+	const valid = `{"search":"completion","filter":{"fieldId":"effort","operator":"gte","value":9007199254740993.01},"dimensions":[{"kind":"column","columnId":"status"}],"measures":[` + testPanoramaCountMeasure + `,{"id":"effort","operation":"sum","columnId":"effort"},{"id":"missing","operation":"avg","columnId":"estimate"}]}`
 	result := sendPanoramaMetricRequest(t, server, http.MethodPost, path, valid, testToken, http.StatusOK)
 	input := data.adHoc
-	if data.actor.MemberID != "member" || data.viewID != "portfolio" || input == nil || input.Search != "completion" || input.Dimension == nil ||
-		input.Dimension.Kind != "column" || input.Dimension.ColumnID != "status" || input.Filter == nil || string(input.Filter.Value) != "9007199254740993.01" ||
+	if data.actor.MemberID != "member" || data.viewID != "portfolio" || input == nil || input.Search != "completion" || len(input.Dimensions) != 1 ||
+		input.Dimensions[0].Kind != "column" || input.Dimensions[0].ColumnID != "status" || input.Filter == nil || string(input.Filter.Value) != "9007199254740993.01" ||
 		len(input.Measures) != 3 || input.Measures[1].Operation != "sum" || input.Measures[1].ColumnID != "effort" {
 		t.Fatalf("ad hoc metric input changed in transport: %+v", data.adHoc)
 	}
-	for _, fragment := range []string{`"viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"`, `"key":null`, `"rowCount":1`, `"count":"1"`, `"effort":"9007199254740993.01"`, `"missing":null`} {
+	for _, fragment := range []string{`"viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"`, `"keys":[null]`, `"rowCount":1`, `"count":"1"`, `"effort":"9007199254740993.01"`, `"missing":null`} {
 		if !strings.Contains(result.Body.String(), fragment) {
 			t.Fatalf("metric result omitted %s: %s", fragment, result.Body)
 		}
@@ -287,10 +292,10 @@ func TestPanoramaMetricQueryTransport(t *testing.T) {
 	if strings.Contains(result.Body.String(), `"chartRevision"`) {
 		t.Fatalf("ad hoc aggregate exposed a saved chart revision: %s", result.Body)
 	}
-	const dateBucket = `{"dimension":{"kind":"property","property":"created_at","granularity":"week"},"measures":[` + testPanoramaCountMeasure + `]}`
+	const dateBucket = `{"dimensions":[{"kind":"property","property":"created_at","granularity":"week"}],"measures":[` + testPanoramaCountMeasure + `]}`
 	sendPanoramaMetricRequest(t, server, http.MethodPost, path, dateBucket, testToken, http.StatusOK)
-	if data.adHoc == nil || data.adHoc.Dimension == nil || data.adHoc.Dimension.Kind != "property" ||
-		data.adHoc.Dimension.Property != "created_at" || data.adHoc.Dimension.Granularity != "week" {
+	if data.adHoc == nil || len(data.adHoc.Dimensions) != 1 || data.adHoc.Dimensions[0].Kind != "property" ||
+		data.adHoc.Dimensions[0].Property != "created_at" || data.adHoc.Dimensions[0].Granularity != "week" {
 		t.Fatalf("date bucket dimension changed in transport: %+v", data.adHoc)
 	}
 }
@@ -555,16 +560,16 @@ func TestPanoramaMetricObjectTransport(t *testing.T) {
 	}
 	sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, testPanoramaCountQuery, testToken, http.StatusOK)
 	if data.adHoc == nil || data.adHoc.Object != "" {
-		t.Fatalf("legacy work item request changed before store normalization: %+v", data.adHoc)
+		t.Fatalf("omitted object changed before store normalization: %+v", data.adHoc)
 	}
 	sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, `{"object":"work_item","measures":[`+testPanoramaCountMeasure+`]}`, testToken, http.StatusOK)
 	if data.adHoc.Object != "work_item" {
 		t.Fatalf("explicit work item request did not reach storage: %+v", data.adHoc)
 	}
-	const nodeQuery = `{"object":"node","search":"Parent title","filter":{"fieldId":"name","operator":"contains","value":"Review"},"dimension":{"kind":"column","columnId":"status"},"measures":[{"id":"minutes","operation":"sum","columnId":"estimatedMinutes"}]}`
+	const nodeQuery = `{"object":"node","search":"Parent title","filter":{"fieldId":"name","operator":"contains","value":"Review"},"dimensions":[{"kind":"column","columnId":"status"}],"measures":[{"id":"minutes","operation":"sum","columnId":"estimatedMinutes"}]}`
 	sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, nodeQuery, testToken, http.StatusOK)
 	if data.adHoc.Object != "node" || data.adHoc.Search != "Parent title" || data.adHoc.Filter == nil || data.adHoc.Filter.FieldID != "name" ||
-		data.adHoc.Dimension == nil || data.adHoc.Dimension.ColumnID != "status" || data.adHoc.Measures[0].ColumnID != "estimatedMinutes" {
+		len(data.adHoc.Dimensions) != 1 || data.adHoc.Dimensions[0].ColumnID != "status" || data.adHoc.Measures[0].ColumnID != "estimatedMinutes" {
 		t.Fatalf("node metric selection changed in transport: %+v", data.adHoc)
 	}
 	sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"Review nodes","display":{"type":"table"},"query":`+nodeQuery+`}`, testToken, http.StatusCreated)
@@ -599,9 +604,9 @@ func TestPanoramaMetricObjectTransport(t *testing.T) {
 		child.Object.EstimatedMinutes != nil || strings.Contains(childResponse.Body.String(), `"estimatedMinutes"`) {
 		t.Fatalf("unexpected projected subtask or missing estimate: %s", childResponse.Body)
 	}
-	legacy := sendPanoramaMetricRequest(t, server, http.MethodPost, drilldown, `{"keys":[],"measureId":"count","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":`+testPanoramaCountQuery+`}`, testToken, http.StatusOK)
-	if strings.Contains(legacy.Body.String(), `"object"`) {
-		t.Fatalf("legacy work item drilldown gained an object projection: %s", legacy.Body)
+	workItems := sendPanoramaMetricRequest(t, server, http.MethodPost, drilldown, `{"keys":[],"measureId":"count","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","query":`+testPanoramaCountQuery+`}`, testToken, http.StatusOK)
+	if strings.Contains(workItems.Body.String(), `"object"`) {
+		t.Fatalf("work item drilldown included an expanded object: %s", workItems.Body)
 	}
 }
 
@@ -748,7 +753,7 @@ func TestPanoramaMetricContributorTransport(t *testing.T) {
 	const drill = testPanoramaMetricView + "/metrics:drilldown"
 	const dates = `{"startDate":"2024-02-29","endDate":"2024-03-01"}`
 	const nodeQuery = `{"object":"node_contributor","actualDateRange":` + dates +
-		`,"dimension":{"kind":"column","columnId":"memberId"},"measures":[` + testPanoramaCountMeasure + `]}`
+		`,"dimensions":[{"kind":"column","columnId":"memberId"}],"measures":[` + testPanoramaCountMeasure + `]}`
 	for _, query := range []string{
 		strings.Replace(nodeQuery, `"node_contributor"`, `"Node_contributor"`, 1),
 		strings.Replace(nodeQuery, dates, `null`, 1),
@@ -770,7 +775,7 @@ func TestPanoramaMetricContributorTransport(t *testing.T) {
 	}
 	data.adHocError = nil
 	sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, nodeQuery, testToken, http.StatusOK)
-	if data.adHoc == nil || data.adHoc.Object != "node_contributor" || data.adHoc.Dimension == nil || data.adHoc.Dimension.ColumnID != "memberId" ||
+	if data.adHoc == nil || data.adHoc.Object != "node_contributor" || len(data.adHoc.Dimensions) != 1 || data.adHoc.Dimensions[0].ColumnID != "memberId" ||
 		data.adHoc.ActualDateRange == nil || data.adHoc.ActualDateRange.StartDate != "2024-02-29" || data.adHoc.ActualDateRange.EndDate != "2024-03-01" ||
 		len(data.adHoc.Measures) != 1 || data.adHoc.Measures[0].Operation != "count" {
 		t.Fatalf("count-only query lost contributor grouping or dates: %+v", data.adHoc)
@@ -914,7 +919,7 @@ func testPanoramaMetricScheduledTransport(t *testing.T, kind, objectID, memberID
 	const drill = testPanoramaMetricView + "/metrics:drilldown"
 	const dates = `{"startDate":"2026-01-05","endDate":"2026-01-05"}`
 	query := `{"object":"` + kind + `","dateRange":` + dates +
-		`,"dimension":{"kind":"column","columnId":"memberId"},"measures":[{"id":"capacity","operation":"sum","columnId":"allocatedMinutes"}]}`
+		`,"dimensions":[{"kind":"column","columnId":"memberId"}],"measures":[{"id":"capacity","operation":"sum","columnId":"allocatedMinutes"}]}`
 	selected := `{"keys":["` + memberID + `"],"measureId":"capacity","viewRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"`
 	sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, query, oauthTestAccessToken, http.StatusForbidden)
 	for _, invalid := range []string{
@@ -947,7 +952,7 @@ func testPanoramaMetricScheduledTransport(t *testing.T, kind, objectID, memberID
 	sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, query, testToken, http.StatusOK)
 	if input := data.adHoc; input == nil || input.Object != kind || input.ActualDateRange != nil ||
 		input.DateRange == nil || input.DateRange.StartDate != "2026-01-05" || input.DateRange.EndDate != "2026-01-05" ||
-		input.Dimension == nil || input.Dimension.ColumnID != "memberId" || len(input.Measures) != 1 || input.Measures[0].ColumnID != "allocatedMinutes" {
+		len(input.Dimensions) != 1 || input.Dimensions[0].ColumnID != "memberId" || len(input.Measures) != 1 || input.Measures[0].ColumnID != "allocatedMinutes" {
 		t.Fatalf("personal plan query lost its selection, measures or planned dates: %+v", input)
 	}
 	created := sendPanoramaMetricRequest(t, server, http.MethodPost, charts, `{"name":"My planned time","display":{"type":"table"},"query":`+query+`}`, testToken, http.StatusCreated)

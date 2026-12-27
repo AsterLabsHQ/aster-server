@@ -24,7 +24,8 @@ func TestAuthorizationSavedViewScopedSettingsWriteOnPostgres(t *testing.T) {
 	}
 	collection := "/open/v1/projects/" + world.project.ID + "/views"
 	created := configurationHTTPDecode[viewsmodel.ProjectViewSettings](world.http, http.MethodPost, collection, world.owner, viewsmodel.ViewInput{
-		Name: "Collaborator saves scoped settings", Visibility: "shared", TypeID: "ticket-world", Mode: "list", CriteriaAudience: "project_administrators",
+		Name: "Collaborator saves scoped settings", Visibility: "shared", TypeID: "ticket-world", Mode: "board", CriteriaAudience: "project_administrators",
+		Board:  &viewsmodel.ProjectBoardViewSettings{ColumnLimits: []viewsmodel.BoardColumnLimit{{StatusID: "queued", Limit: 4}}},
 		Filter: criteria(priorNote), Columns: &[]string{visibleColumn, hiddenColumn},
 		Access: &viewsmodel.ViewAccessSettings{Mode: "project", Grants: []viewsmodel.ViewAccessGrant{{MemberID: world.editor.MemberID, Role: "collaborator"}}},
 	}, http.StatusCreated)
@@ -60,13 +61,27 @@ func TestAuthorizationSavedViewScopedSettingsWriteOnPostgres(t *testing.T) {
 		t.Fatalf("full criteria replacement did not use the explicit authorization gate: %s", denied)
 	}
 	edit.ReplaceCriteria = false
+	if editor.Board == nil || !slices.Equal(editor.Board.ColumnLimits, created.Board.ColumnLimits) {
+		t.Fatalf("missing visible limits: %+v", editor.Board)
+	}
+	for _, actor := range []string{world.reader, world.owner} {
+		restricted := edit
+		if actor == world.owner {
+			restricted.ViewInput, restricted.Revision = changed.ViewInput, changed.Revision
+		}
+		restricted.Board = nil
+		denied := world.http.request(http.MethodPut, path, actor, restricted, http.StatusForbidden)
+		if !bytes.Contains(denied, []byte("project_view_criteria_forbidden")) {
+			t.Fatalf("scoped board clear bypassed the authorization gate: %s", denied)
+		}
+	}
 	edit.Name = "Renamed with the original visible token"
 	saved := configurationHTTPDecode[viewsmodel.ProjectViewSettings](world.http, http.MethodPut, path, world.reader, edit, http.StatusOK)
 	if saved.Name != edit.Name || saved.Revision == editor.Revision {
 		t.Fatalf("visible rename did not advance scoped settings: %+v", saved)
 	}
 	owner := configurationHTTPDecode[viewsmodel.ProjectViewSettings](world.http, http.MethodGet, path, world.owner, nil, http.StatusOK)
-	if owner.Name != edit.Name || owner.Columns == nil || !slices.Equal(*owner.Columns, []string{visibleColumn, hiddenColumn}) ||
+	if owner.Name != edit.Name || owner.Board == nil || !slices.Equal(owner.Board.ColumnLimits, created.Board.ColumnLimits) || owner.Columns == nil || !slices.Equal(*owner.Columns, []string{visibleColumn, hiddenColumn}) ||
 		owner.Filter == nil || len(owner.Filter.All) != 2 || !bytes.Equal(owner.Filter.All[1].Value, authzWorldResult(json.Marshal(nextNote)).require(t)) {
 		t.Fatalf("scoped update replaced hidden columns or changed the stored query: %+v", owner)
 	}

@@ -3,6 +3,7 @@ package server_test
 import (
 	"bytes"
 	"encoding/json"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -30,9 +31,9 @@ func TestProjectAutomationTemplateActivationOnPostgres(t *testing.T) {
 	must(t, err)
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
-	preset := automationmodel.AutomationTemplate{ID: "collect-bugs", Name: "收集缺陷",
+	preset := automationmodel.AutomationTemplate{ID: "collect-bugs", Name: "收集缺陷", ConditionMatch: "all",
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
-		Action:  automationmodel.AutomationAction{Kind: "create_record", TypeID: "requirement", Title: "缺陷跟进需求"}}
+		Actions: []automationmodel.AutomationAction{{Kind: "create_record", TypeID: "requirement", Title: "缺陷跟进需求"}}}
 	config.AutomationTemplates = []automationmodel.AutomationTemplate{preset}
 	config, err = world.Definition.PublishConfig(ctx, definitionActorForAPITest(t, admin), project.ID, projectContent(config))
 	must(t, err)
@@ -52,7 +53,7 @@ func TestProjectAutomationTemplateActivationOnPostgres(t *testing.T) {
 		must(t, err)
 		id := credential.Installation.ID
 		if role != "" {
-			_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, id, project.ID, role)
+			_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, id, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: role})
 			must(t, err)
 		}
 		return id
@@ -91,7 +92,7 @@ func TestProjectAutomationTemplateActivationOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusForbidden, "automation_authority_unavailable")
 	}
 
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "启用前的缺陷"}, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "启用前的缺陷"}, "")
 	must(t, err)
 	drainAutomation(t, ctx, world)
 	rules, err := world.Automation.ListAutomationRules(ctx, automationActorForAPITest(t, admin), project.ID)
@@ -130,7 +131,7 @@ func TestProjectAutomationTemplateActivationOnPostgres(t *testing.T) {
 		t.Fatalf("expected one private activation event, got %d", activationEvents)
 	}
 
-	newBug, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "启用后的缺陷"}, "")
+	newBug, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "启用后的缺陷"}, "")
 	must(t, err)
 	drainAutomation(t, ctx, world)
 	runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, first.rule.ID, automationmodel.RecordPageQuery{})

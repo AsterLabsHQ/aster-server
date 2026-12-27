@@ -413,7 +413,7 @@ func panoramaWorkloadTimelineFingerprints(subject authz.Subject, hostID string, 
 ) (string, panoramaquery.ReadRevision, error) {
 	requested.Limit, requested.Cursor = 0, ""
 	effective.Limit, effective.Cursor, effective.UseViewDefaults = 0, "", false
-	scopeJSON, err := json.Marshal([]any{"panorama_workload_scope_v2", subject.TenantID(), subject.MemberID(), hostID, requested})
+	scopeJSON, err := json.Marshal([]any{"panorama_workload_scope", subject.TenantID(), subject.MemberID(), hostID, requested})
 	if err != nil {
 		return "", "", err
 	}
@@ -439,7 +439,7 @@ func panoramaWorkloadTimelineFingerprints(subject authz.Subject, hostID string, 
 		}
 		return cmp.Compare(a.Source.TypeID, b.Source.TypeID)
 	})
-	state, err := json.Marshal([]any{"panorama_workload_read_v2", subject.TenantID(), subject.MemberID(), hostID, effective, authorized})
+	state, err := json.Marshal([]any{"panorama_workload_read", subject.TenantID(), subject.MemberID(), hostID, effective, authorized})
 	if err != nil {
 		return "", "", err
 	}

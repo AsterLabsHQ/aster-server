@@ -19,12 +19,16 @@ func TestCommentRecipientRecheckAfterEditAndDeletion(t *testing.T) {
 	tx, err := db.BeginTx(ctx, nil)
 	mustNotification(t, err)
 	defer tx.Rollback()
-	var reply string
-	mustNotification(t, tx.QueryRowContext(ctx, `WITH root AS (
-		INSERT INTO record_comments (tenant_id,project_id,record_id,author_member_id,body)
-		VALUES ($1,$2,$3,'lin','讨论') RETURNING id
-	) INSERT INTO record_comments (tenant_id,project_id,record_id,author_member_id,body,parent_comment_id)
-		SELECT $1,$2,$3,'producer','回复',id FROM root RETURNING id::text`, tenant, project, record).Scan(&reply))
+	root, err := platformid.NewString()
+	mustNotification(t, err)
+	reply, err := platformid.NewString()
+	mustNotification(t, err)
+	_, err = tx.ExecContext(ctx, `WITH root AS (
+		INSERT INTO record_comments (tenant_id,project_id,record_id,id,author_member_id,body)
+		VALUES ($1,$2,$3,$4,'lin','讨论') RETURNING id
+	) INSERT INTO record_comments (tenant_id,project_id,record_id,id,author_member_id,body,parent_comment_id)
+		SELECT $1,$2,$3,$5,'producer','回复',id FROM root`, tenant, project, record, root, reply)
+	mustNotification(t, err)
 	_, err = tx.ExecContext(ctx, `INSERT INTO record_followers (tenant_id,project_id,record_id,member_id)
 		VALUES ($1,$2,$3,'zhou') ON CONFLICT DO NOTHING`, tenant, project, record)
 	mustNotification(t, err)

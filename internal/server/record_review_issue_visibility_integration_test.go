@@ -34,7 +34,7 @@ func TestReviewIssueEventAndHistoryPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 	credential, err := repo.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformbiz.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, "viewer")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	must(t, err)
 	subscriber := issueReviewSubscriber(t, repo.OpenPlatform, credential, nil)
 	config := projectfixture.ReviewElementDefinition()

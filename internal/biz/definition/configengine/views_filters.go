@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"reflect"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -702,7 +701,7 @@ func RecordFilterOperand(filter RecordQueryFilter, field RecordFilterField) (kin
 func NormalizeViewScope(input *ViewInput) error {
 	switch input.Scope {
 	case "", ViewScopeCondition:
-		input.Scope = ""
+		input.Scope = ViewScopeCondition
 	case ViewScopeFixed:
 		if input.TypeID == "" {
 			return invalid("invalid_fixed_view_type", "请为固定范围视图选择工作项类型")
@@ -1248,22 +1247,6 @@ func normalizeBoardSettings(input *ViewInput) error {
 
 func statusBoard(input ViewInput) bool {
 	return input.Mode == "board" && input.GroupFieldID == "" && (input.GroupBy == nil || input.GroupBy.Property == "status")
-}
-
-// Older clients omit the board, so it goes when the edit leaves the board that it describes.
-// Scoped editors may only echo their projection.
-func ResolveBoardEdit(stored, visible SavedView, edit viewsmodel.ProjectViewEditInput, fullCriteria bool) (*viewsmodel.ProjectBoardViewSettings, error) {
-	kept := statusBoard(edit.ViewInput) && edit.TypeID == stored.TypeID
-	if !edit.BoardSpecified && (kept || stored.Board == nil) {
-		return stored.Board, nil
-	}
-	if fullCriteria && (stored.CriteriaAudience != ProjectViewCriteriaAdmins || edit.ReplaceCriteria) {
-		return edit.Board, nil
-	}
-	if !edit.BoardSpecified || !reflect.DeepEqual(edit.Board, visible.Board) {
-		return nil, forbidden("project_view_criteria_forbidden", "当前成员不能替换此视图的部分设置")
-	}
-	return stored.Board, nil
 }
 
 // ProjectSavedViewBoard hides settings without mutating the saved criteria.

@@ -48,11 +48,6 @@ func (report *SprintReport) AddRecordedItems(entries []SprintScopeEntry) {
 		first, last := entries[i], entries[j-1]
 		i = j
 
-		// Older sprints can lack a start event. A visible stay proves they had started.
-		if !first.AddedAt.IsZero() && (report.Sprint.StartedAt == nil || first.AddedAt.Before(*report.Sprint.StartedAt)) {
-			at := first.AddedAt.UTC()
-			report.Sprint.StartedAt = &at
-		}
 		item := last.Item
 		var entryEstimate int64
 		if first.Initial {

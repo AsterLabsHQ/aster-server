@@ -41,7 +41,7 @@ func TestDevelopmentLinksOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(typeID, title string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: title}, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: title}, "")
 		must(t, err)
 		return record
 	}

@@ -45,9 +45,7 @@ type InstallationExecution struct {
 	RuleID               string
 	RuleRevision         int64
 	SourceTypeID         string
-	ActionJSON           []byte
 	ActionsJSON          []byte
-	UsedRuns             map[string]bool
 	UsedSteps            map[string]map[int]bool
 }
 

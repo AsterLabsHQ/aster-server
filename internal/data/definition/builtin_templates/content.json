@@ -56,15 +56,18 @@
         "typeId": "shot",
         "workflowId": "shot-node-flow"
       },
+      "conditionMatch": "all",
       "conditions": [],
-      "action": {
-        "kind": "send_notification",
-        "recipients": [{ "kind": "trigger_node_assignees" }],
-        "notificationTemplate": {
-          "title": "待处理节点：{{node}}",
-          "paragraphs": ["{{workItem.title}} 已流转至你负责的节点。"]
+      "actions": [
+        {
+          "kind": "send_notification",
+          "recipients": [{ "kind": "trigger_node_assignees" }],
+          "notificationTemplate": {
+            "title": "待处理节点：{{node}}",
+            "paragraphs": ["{{workItem.title}} 已流转至你负责的节点。"]
+          }
         }
-      }
+      ]
     },
     {
       "id": "notify-added-assignees",
@@ -73,15 +76,18 @@
         "eventType": "work_item.assignees_changed",
         "typeId": "shot"
       },
+      "conditionMatch": "all",
       "conditions": [],
-      "action": {
-        "kind": "send_notification",
-        "recipients": [{ "kind": "record_assignees", "addedOnly": true }],
-        "notificationTemplate": {
-          "title": "你被设为镜头负责人",
-          "paragraphs": ["你是 {{workItem.title}} 的新增负责人。"]
+      "actions": [
+        {
+          "kind": "send_notification",
+          "recipients": [{ "kind": "record_assignees", "addedOnly": true }],
+          "notificationTemplate": {
+            "title": "你被设为镜头负责人",
+            "paragraphs": ["你是 {{workItem.title}} 的新增负责人。"]
+          }
         }
-      }
+      ]
     },
     {
       "id": "remind-node-assignees",
@@ -98,15 +104,18 @@
           "timeZone": "Asia/Shanghai"
         }
       },
+      "conditionMatch": "all",
       "conditions": [],
-      "action": {
-        "kind": "send_notification",
-        "recipients": [{ "kind": "trigger_node_assignees" }],
-        "notificationTemplate": {
-          "title": "节点即将到期：{{node}}",
-          "paragraphs": ["{{workItem.title}} 的该节点计划于明天截止。"]
+      "actions": [
+        {
+          "kind": "send_notification",
+          "recipients": [{ "kind": "trigger_node_assignees" }],
+          "notificationTemplate": {
+            "title": "节点即将到期：{{node}}",
+            "paragraphs": ["{{workItem.title}} 的该节点计划于明天截止。"]
+          }
         }
-      }
+      ]
     }
   ],
   "definition": {
@@ -303,8 +312,8 @@
           "inProgressStatusId": "in_progress",
           "completedStatusId": "done",
           "nodes": [
-            { "id": "produce", "name": "镜头制作", "completion": "any", "roleIds": ["shot-producer"] },
-            { "id": "review", "name": "成片审核", "completion": "any", "roleIds": ["shot-reviewer"], "returnToNodeIds": ["produce"] }
+            { "id": "produce", "name": "镜头制作", "completion": "any", "assigneeMode": "role_linked", "defaultScheduleMode": "node_total", "roleIds": ["shot-producer"] },
+            { "id": "review", "name": "成片审核", "completion": "any", "assigneeMode": "role_linked", "defaultScheduleMode": "node_total", "roleIds": ["shot-reviewer"], "returnToNodeIds": ["produce"] }
           ],
           "edges": [{ "from": "produce", "to": "review" }]
         }

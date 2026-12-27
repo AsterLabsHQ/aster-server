@@ -34,7 +34,7 @@ func TestReviewElementWorkflowPinOnPostgres(t *testing.T) {
 	must(t, err)
 	projectConfig, err := repo.Definition.Config(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "接口发布",
+	parent, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "接口发布",
 		RoleAssignments: map[string][]string{"pm": {admin.MemberID}}}, "")
 	must(t, err)
 	generated := func() planningmodel.RecordPlanGeneratedDeliverable {

@@ -47,7 +47,7 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(project, title, workflow string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project, workitemmodel.CreateWorkItemInput{Title: title, TypeID: "bug", WorkflowID: workflow}, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project, workitemmodel.CreateWorkItemInput{Title: title, TypeID: "bug", WorkflowID: workflow}, "")
 		must(t, err)
 		return record
 	}
@@ -184,7 +184,7 @@ func TestCrossSpaceRecordLinksOnPostgres(t *testing.T) {
 	app := issueEventTestPrincipal(t, world, credential, nil)
 	_, err = crossSpace.ListCrossSpaceLinkCandidates(ctx, crossSpaceActor(app), source.ID, anchor.ID, query)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 	appPage, err := crossSpace.ListCrossSpaceRecordLinks(ctx, crossSpaceActor(app), source.ID, anchor.ID, crossspacemodel.CrossSpaceLinkQueryInput{})
 	must(t, err)

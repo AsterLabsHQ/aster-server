@@ -30,8 +30,8 @@ func (h *Handler) ReplaceSpaceAccessPolicy(ctx kratoshttp.Context, actor definit
 	if !ok {
 		return nil
 	}
-	if input.ExpectedRevision < 0 || len(input.ApproverMemberIDs) > 50 || !h.hooks.ValidIdentifiers(input.ApproverMemberIDs) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_space_access_policy", "supply a nonnegative revision and up to 50 distinct approver member IDs")
+	if input.ExpectedRevision < 1 || len(input.ApproverMemberIDs) > 50 || !h.hooks.ValidIdentifiers(input.ApproverMemberIDs) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_space_access_policy", "supply a positive revision and up to 50 distinct approver member IDs")
 	}
 	seen := make(map[string]struct{}, len(input.ApproverMemberIDs))
 	for _, id := range input.ApproverMemberIDs {

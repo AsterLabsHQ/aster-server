@@ -102,7 +102,7 @@ func TestPlanProjectTemplateImportRewritesProjectPartReferences(t *testing.T) {
 	}
 	rule := merged.config.AutomationTemplates[0]
 	if rule.Trigger.FieldID != "evidence" || rule.Conditions[0].FieldID != "evidence" ||
-		rule.Action.TypeID != "deliverable" || string(rule.Action.Values[categoryID]) != `"normal"` || string(rule.Action.Values["task-notes"]) != `"queued"` {
+		len(rule.Actions) != 1 || rule.Actions[0].TypeID != "deliverable" || string(rule.Actions[0].Values[categoryID]) != `"normal"` || string(rule.Actions[0].Values["task-notes"]) != `"queued"` {
 		t.Fatalf("automation references: %+v", rule)
 	}
 
@@ -176,11 +176,11 @@ func projectTemplateImportPlanFixture(t *testing.T) projectTemplateContents {
 				InputFieldIDs: []string{"category"}, Values: map[string]json.RawMessage{"category": json.RawMessage(`"normal"`)},
 				InitialLinks: []TaskTemplateInitialLink{{RelationID: "delivers", Direction: "reverse"}}},
 		}}}
-	contents.config.AutomationTemplates = []AutomationTemplate{{ID: "auto-task", Name: "生成交付项",
+	contents.config.AutomationTemplates = []AutomationTemplate{{ID: "auto-task", Name: "生成交付项", ConditionMatch: "all",
 		Trigger:    AutomationTrigger{EventType: "work_item.updated", TypeID: "request", FieldID: "evidence"},
-		Conditions: []AutomationCondition{{FieldID: "evidence", Equals: json.RawMessage(`"verified"`)}},
-		Action: AutomationAction{Kind: "create_record", TypeID: "deliverable", Title: "交付任务",
-			Values: map[string]json.RawMessage{"category": json.RawMessage(`"normal"`), "task-notes": json.RawMessage(`"queued"`)}},
+		Conditions: []AutomationCondition{{FieldID: "evidence", Operator: "eq", Value: json.RawMessage(`"verified"`)}},
+		Actions: []AutomationAction{{Kind: "create_record", TypeID: "deliverable", Title: "交付任务",
+			Values: map[string]json.RawMessage{"category": json.RawMessage(`"normal"`), "task-notes": json.RawMessage(`"queued"`)}}},
 	}}
 	return contents
 }

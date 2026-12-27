@@ -38,10 +38,10 @@ func TestAutomationGeneratedPlanDeliverableAuthorizationOnPostgres(t *testing.T)
 	_, err = repo.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationmodel.AutomationRuleInput{
 		Name: "创建受限交付件的母项", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "trigger"},
-		Action:  automationmodel.AutomationAction{Kind: "create_record", TypeID: "delivery", Title: "自动化母项"},
+		Actions: []automationmodel.AutomationAction{{Kind: "create_record", TypeID: "delivery", Title: "自动化母项"}},
 	})
 	must(t, err)
-	source, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "trigger", Title: "开始自动化"}, "")
+	source, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "trigger", Title: "开始自动化"}, "")
 	must(t, err)
 	history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(admin), project.ID, source.ID, workitemmodel.RecordPageQuery{})
 	must(t, err)

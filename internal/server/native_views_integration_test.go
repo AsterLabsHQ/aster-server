@@ -130,7 +130,7 @@ func TestPrivateAndSharedSavedViewsOnPostgres(t *testing.T) {
 		}
 	})
 	must(t, err)
-	// An older editor can rename the board after publication without losing its empty column.
+	// Renaming the board with its full settings retains the historical column.
 	current, err := viewsReader.View(ctx, admin, project.ID, board.ID)
 	must(t, err)
 	if current.Stale || current.Board == nil || current.Board.SwimlaneBy == nil ||
@@ -138,7 +138,7 @@ func TestPrivateAndSharedSavedViewsOnPostgres(t *testing.T) {
 		t.Fatalf("historical board settings changed: %+v", current)
 	}
 	edit := viewsmodel.ProjectViewEditInput{ViewInput: current.ViewInput, Revision: current.SettingsRevision, ReplaceCriteria: true}
-	edit.Board, edit.Name = nil, "新版评审看板"
+	edit.Name = "新版评审看板"
 	path := "/open/v1/projects/" + project.ID + "/views/" + board.ID
 	_, err = viewsReader.do(ctx, admin, http.MethodPut, path, edit)
 	must(t, err)
@@ -149,7 +149,7 @@ func TestPrivateAndSharedSavedViewsOnPostgres(t *testing.T) {
 	must(t, err)
 	if renamed.Name != edit.Name || renamed.Board == nil || renamed.Board.SwimlaneBy == nil ||
 		*renamed.Board.SwimlaneBy != *current.Board.SwimlaneBy || !slices.Equal(renamed.Board.ColumnLimits, limits) {
-		t.Fatalf("omitted settings or a stale edit changed the board: %+v", renamed)
+		t.Fatalf("a rename or a stale edit changed the board: %+v", renamed)
 	}
 	group := workitemquery.RecordGroupInput{Query: &workitemquery.RecordQueryInput{ViewID: board.ID}, GroupBy: workitemquery.RecordGroupBy{Property: "status"}}
 	_, err = repo.WorkItemQuery.GroupRecords(ctx, viewFixtureWorkItemCaller(t, viewer), project.ID, group)
@@ -160,13 +160,13 @@ func TestPrivateAndSharedSavedViewsOnPostgres(t *testing.T) {
 		!slices.Equal(counts.ColumnLimits, []workitemquery.RecordColumnLimit{{StatusID: "review", Limit: 2}}) {
 		t.Fatalf("unexpected one-dimensional board: %+v", counts)
 	}
-	edit.Revision = renamed.SettingsRevision
+	edit.Revision, edit.Board = renamed.SettingsRevision, nil
 	_, err = viewsReader.do(ctx, admin, http.MethodPut, path, edit)
 	must(t, err)
 	cleared, err := viewsReader.View(ctx, admin, project.ID, board.ID)
 	must(t, err)
 	if cleared.Board != nil || cleared.SettingsRevision == renamed.SettingsRevision {
-		t.Fatalf("explicitly clearing the board failed: %+v", cleared)
+		t.Fatalf("omitting the board did not clear it: %+v", cleared)
 	}
 	must(t, repo.Views.DeleteView(ctx, viewFixtureActor(t, admin), project.ID, board.ID, cleared.LifecycleRevision))
 	adminViews, err = viewsReader.Views(ctx, admin, project.ID)
@@ -596,7 +596,7 @@ func TestViewQuickFiltersOnPostgres(t *testing.T) {
 	}
 
 	// Copy of view (via template capture -> new project) preserves quickFilters cleanly.
-	captured, err := repo.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, admin), configmodel.CreateTemplateInput{
+	captured, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForAPITest(t, admin), configmodel.CreateTemplateInput{
 		ProjectID: project.ID, Name: "快捷筛选模板回环",
 	})
 	must(t, err)

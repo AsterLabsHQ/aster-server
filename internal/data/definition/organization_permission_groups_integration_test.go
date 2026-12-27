@@ -163,7 +163,7 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	}
 	create := func(kind string, values map[string]json.RawMessage) workitemmodel.Record {
 		t.Helper()
-		row, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{Title: kind, TypeID: kind, Values: values}, "")
+		row, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{Title: kind, TypeID: kind, Values: values}, "")
 		must(t, err)
 		return row
 	}

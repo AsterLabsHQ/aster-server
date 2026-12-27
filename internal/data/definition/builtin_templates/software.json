@@ -56,15 +56,18 @@
         "typeId": "requirement",
         "workflowId": "requirement-node-flow"
       },
+      "conditionMatch": "all",
       "conditions": [],
-      "action": {
-        "kind": "send_notification",
-        "recipients": [{ "kind": "trigger_node_assignees" }],
-        "notificationTemplate": {
-          "title": "待处理节点：{{node}}",
-          "paragraphs": ["{{workItem.title}} 已流转至你负责的节点。"]
+      "actions": [
+        {
+          "kind": "send_notification",
+          "recipients": [{ "kind": "trigger_node_assignees" }],
+          "notificationTemplate": {
+            "title": "待处理节点：{{node}}",
+            "paragraphs": ["{{workItem.title}} 已流转至你负责的节点。"]
+          }
         }
-      }
+      ]
     },
     {
       "id": "notify-added-assignees",
@@ -73,15 +76,18 @@
         "eventType": "work_item.assignees_changed",
         "typeId": "requirement"
       },
+      "conditionMatch": "all",
       "conditions": [],
-      "action": {
-        "kind": "send_notification",
-        "recipients": [{ "kind": "record_assignees", "addedOnly": true }],
-        "notificationTemplate": {
-          "title": "你被设为需求负责人",
-          "paragraphs": ["你是 {{workItem.title}} 的新增负责人。"]
+      "actions": [
+        {
+          "kind": "send_notification",
+          "recipients": [{ "kind": "record_assignees", "addedOnly": true }],
+          "notificationTemplate": {
+            "title": "你被设为需求负责人",
+            "paragraphs": ["你是 {{workItem.title}} 的新增负责人。"]
+          }
         }
-      }
+      ]
     },
     {
       "id": "remind-node-assignees",
@@ -98,15 +104,18 @@
           "timeZone": "Asia/Shanghai"
         }
       },
+      "conditionMatch": "all",
       "conditions": [],
-      "action": {
-        "kind": "send_notification",
-        "recipients": [{ "kind": "trigger_node_assignees" }],
-        "notificationTemplate": {
-          "title": "节点即将到期：{{node}}",
-          "paragraphs": ["{{workItem.title}} 的该节点计划于明天截止。"]
+      "actions": [
+        {
+          "kind": "send_notification",
+          "recipients": [{ "kind": "trigger_node_assignees" }],
+          "notificationTemplate": {
+            "title": "节点即将到期：{{node}}",
+            "paragraphs": ["{{workItem.title}} 的该节点计划于明天截止。"]
+          }
         }
-      }
+      ]
     }
   ],
   "definition": {
@@ -389,8 +398,8 @@
           "inProgressStatusId": "development",
           "completedStatusId": "released",
           "nodes": [
-            { "id": "plan", "name": "需求评审", "completion": "any", "roleIds": ["requirement-planner"] },
-            { "id": "implement", "name": "实现与交付", "completion": "any", "roleIds": ["requirement-developer"], "returnToNodeIds": ["plan"] }
+            { "id": "plan", "name": "需求评审", "completion": "any", "assigneeMode": "role_linked", "defaultScheduleMode": "node_total", "roleIds": ["requirement-planner"] },
+            { "id": "implement", "name": "实现与交付", "completion": "any", "assigneeMode": "role_linked", "defaultScheduleMode": "node_total", "roleIds": ["requirement-developer"], "returnToNodeIds": ["plan"] }
           ],
           "edges": [{ "from": "plan", "to": "implement" }]
         }

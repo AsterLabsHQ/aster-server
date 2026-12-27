@@ -45,7 +45,7 @@ func TestProjectAccessDepartmentScopeOnPostgres(t *testing.T) {
 	must(t, err)
 	enabled := true
 	_, err = repo.UpdateProjectSettings(ctx, reviewer, project.ID, definitionbiz.UpdateProjectSettingsInput{
-		ExpectedName: project.Name, Name: project.Name, AccessRequestsEnabled: &enabled,
+		ExpectedName: project.Name, Name: project.Name, AccessRequestsEnabled: enabled,
 	})
 	must(t, err)
 	apply := definitionbiz.SubmitProjectAccessRequestInput{RequestedRole: "viewer"}

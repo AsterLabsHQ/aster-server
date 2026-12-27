@@ -33,7 +33,7 @@ func TestUpdateImportBindsRevisionAndResolvedLoginOnPostgres(t *testing.T) {
 	login("zhou", "import.reader")
 	create := func(title string) workitemmodel.Record {
 		t.Helper()
-		item, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		item, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "bug", Title: title,
 		}, "")
 		must(t, err)

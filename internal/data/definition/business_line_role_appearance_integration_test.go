@@ -113,7 +113,7 @@ func TestBusinessLineRoleAppearanceOnPostgres(t *testing.T) {
 
 	create := func(actor testworld.Actor, input workitemmodel.CreateWorkItemInput, key string) (workitemmodel.Record, error) {
 		input.TypeID, input.Title = "issue", "角色条件验收"
-		return repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, input, key)
+		return repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), project.ID, input, key)
 	}
 	_, err = create(editor, workitemmodel.CreateWorkItemInput{BusinessLineID: "target-line"}, "")
 	requireDomainError(t, err, http.StatusBadRequest, "create_form_required_role")

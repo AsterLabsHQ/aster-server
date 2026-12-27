@@ -238,7 +238,7 @@ func TestRecordNodeAttemptConfirmKeepsConclusion(t *testing.T) {
 func TestTemplateSimulationReplaysReviewConclusions(t *testing.T) {
 	flow := recordFlowSnapshot{InitialStatusID: "todo", NodeFlow: &ProjectNodeFlow{
 		StartNodeID: "review", InProgressStatusID: "doing", CompletedStatusID: "done",
-		Nodes: []ProjectWorkflowNode{{ID: "review", Completion: "all", RoleIDs: []string{"reviewer"}, Conclusion: reviewConclusion()}},
+		Nodes: []ProjectWorkflowNode{{ID: "review", Completion: "all", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"reviewer"}, Conclusion: reviewConclusion()}},
 	}}
 	record := Record{Revision: 1, Status: flow.InitialStatusID, Values: map[string]json.RawMessage{},
 		RoleAssignments: map[string][]string{"reviewer": {"ana", "ben"}}}

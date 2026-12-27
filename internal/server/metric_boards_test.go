@@ -126,7 +126,8 @@ func TestMetricBoardRoutesAndStrictBodies(t *testing.T) {
 		{http.MethodPost, project, `{"name":"Review","projectId":"elsewhere"}`},
 		{http.MethodPost, project, `{"name":"Review","access":{"mode":"space","grants":[]}}`},
 		{http.MethodPost, space, `{"name":"Review","filters":{"workItemTypes":[{"typeId":"issue"}]}}`},
-		{http.MethodPut, access, `{"mode":"space","grants":[]}`},
+		{http.MethodPut, access, `{"mode":"space","grants":[],"groupGrants":[]}`},
+		{http.MethodPut, access, `{"mode":"space","grants":[],"revision":2}`},
 		{http.MethodDelete, testMetricBoardPath + "?revision=1&revision=2", ""},
 		{http.MethodPost, testMetricBoardChartsPath, chartFields + `}`},
 		{http.MethodPost, testMetricBoardChartsPath, chartFields + `,"source":{"kind":"project","projectId":"delivery","viewId":"unused"}}`},
@@ -167,7 +168,7 @@ func TestMetricBoardRoutesAndStrictBodies(t *testing.T) {
 		strings.Contains(body, `"filters"`) {
 		t.Fatalf("application board detail lost the authorized scope projection: %s", body)
 	}
-	if body := send(http.MethodPut, access, `{"mode":"space","grants":[],"revision":2}`, testToken, http.StatusOK); data.boardRevision != 2 ||
+	if body := send(http.MethodPut, access, `{"mode":"space","grants":[],"groupGrants":[],"revision":2}`, testToken, http.StatusOK); data.boardRevision != 2 ||
 		!strings.Contains(body, `"revision":3`) {
 		t.Fatalf("board sharing lost current access revision: %s", body)
 	}

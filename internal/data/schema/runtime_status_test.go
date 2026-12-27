@@ -18,10 +18,8 @@ func TestRuntimeStatusSchemaPrefix(t *testing.T) {
 		row  string
 		want bool
 	}{
-		{"legacy baseline", 1, `{"baseline_checksum":"a"}`, true},
-		{"legacy wrong digest", 1, `{"baseline_checksum":"b"}`, false},
-		{"legacy behind", 2, `{"baseline_checksum":"a"}`, false},
-		{"legacy empty or extra rows", 1, `{"baseline_checksum":null}`, false},
+		{"missing ledger", 1, `{}`, false},
+		{"empty ledger", 1, `{"migrations":[],"min_compatible_version":0}`, false},
 		{"matching head", 2, `{"migrations":[` + first + "," + second + `],"min_compatible_version":2}`, true},
 		{"compatible future", 1, `{"migrations":[` + first + "," + second + `],"min_compatible_version":1}`, true},
 		{"future contract", 1, `{"migrations":[` + first + "," + second + `],"min_compatible_version":2}`, false},
@@ -31,8 +29,8 @@ func TestRuntimeStatusSchemaPrefix(t *testing.T) {
 		{"wrong version", 1, `{"migrations":[{"version":2,"name":"0001_baseline.sql","checksum":"a"}],"min_compatible_version":0}`, false},
 		{"renamed", 1, `{"migrations":[{"version":1,"name":"0001_other.sql","checksum":"a"}],"min_compatible_version":0}`, false},
 		{"different digest", 1, `{"migrations":[{"version":1,"name":"0001_baseline.sql","checksum":"b"}],"min_compatible_version":0}`, false},
-		{"missing floor", 1, `{"baseline_checksum":"a","migrations":[` + first + `]}`, false},
-		{"missing prefix", 1, `{"baseline_checksum":"a","min_compatible_version":0}`, false},
+		{"missing floor", 1, `{"migrations":[` + first + `]}`, false},
+		{"missing prefix", 1, `{"min_compatible_version":0}`, false},
 		{"invalid floor", 1, `{"migrations":[` + first + `],"min_compatible_version":-1}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -50,7 +48,7 @@ func TestRuntimeStatusSchemaPrefix(t *testing.T) {
 func TestRuntimeSchemaContractHint(t *testing.T) {
 	floor := int64(2)
 	status := runtimeStatus{Minimum: &floor}
-	err := status.checkSchema([]migration{{1, baselineName, baselineChecksum}})
+	err := status.checkSchema(knownMigrations[:1])
 	if err != RuntimeSchemaUpgradeRequired || RuntimeSchemaUpgradeRequired.StartupHint() != "Please upgrade the binary." ||
 		strings.Contains(err.Error(), "migrate") || strings.Contains(err.Error(), "rebuild") {
 		t.Fatalf("unexpected Contract hint: %v", err)
@@ -73,38 +71,33 @@ func TestRuntimeStatusActiveGrants(t *testing.T) {
 	for _, tc := range []struct {
 		name, login, checksum string
 		version, minimum      *int64
-		legacy                bool
 		want                  error
 	}{
-		{"legacy service", role, digest, nil, nil, true, nil},
-		{"legacy mismatch", role, "old", nil, nil, true, RuntimeSchemaBehind},
-		{"legacy shared", "aster_runtime", "", nil, nil, true, nil},
-		{"shared", "aster_runtime", releases["aster_runtime"].Checksum, &shared, &shared, false, nil},
-		{"wrong shared digest", "aster_runtime", digest, &shared, &shared, false, RuntimeSchemaBehind},
-		{"equal", role, digest, &own, &own, false, nil},
-		{"mismatch", role, "other", &own, &own, false, RuntimeSchemaBehind},
-		{"expand", role, "other", &ownNext, &own, false, nil},
-		{"grants floor", role, digest, &ownNext, &ownNext, false, RuntimeSchemaUpgradeRequired},
-		{"shared grants floor", "aster_runtime", releases["aster_runtime"].Checksum, &sharedNext, &sharedNext, false, RuntimeSchemaUpgradeRequired},
-		{"floor above installed version", role, digest, &own, &ownNext, false, RuntimeSchemaBehind},
-		{"behind", role, digest, &zero, &zero, false, RuntimeSchemaBehind},
-		{"desired only", role, digest, nil, nil, false, RuntimeSchemaBehind},
-		{"missing floor", role, digest, &ownNext, nil, false, RuntimeSchemaBehind},
-		{"missing checksum", role, "", &ownNext, &own, false, RuntimeSchemaBehind},
-		{"missing checksum before grants floor", role, "", &ownNext, &ownNext, false, RuntimeSchemaBehind},
-		{"shared missing checksum before grants floor", "aster_runtime", "", &sharedNext, &sharedNext, false, RuntimeSchemaBehind},
-		{"new role missing checksum before grants floor", "aster_relay_v2_runtime", "", &two, &one, false, RuntimeSchemaBehind},
-		{"new role v1", "aster_identity_api_runtime", "new", &one, &zero, false, nil},
-		{"new role ahead", "aster_identity_worker_runtime", "new", &two, &zero, false, nil},
-		{"new role requires v1", "aster_relay_v2_runtime", "new", &two, &one, false, RuntimeSchemaUpgradeRequired},
-		{"new role not installed", "aster_relay_v2_runtime", "new", &zero, &zero, false, RuntimeSchemaBehind},
-		{"new role on B2", "aster_identity_api_runtime", "new", nil, nil, true, RuntimeSchemaBehind},
+		{"shared", "aster_runtime", releases["aster_runtime"].Checksum, &shared, &shared, nil},
+		{"wrong shared digest", "aster_runtime", digest, &shared, &shared, RuntimeSchemaBehind},
+		{"equal", role, digest, &own, &own, nil},
+		{"mismatch", role, "other", &own, &own, RuntimeSchemaBehind},
+		{"expand", role, "other", &ownNext, &own, nil},
+		{"grants floor", role, digest, &ownNext, &ownNext, RuntimeSchemaUpgradeRequired},
+		{"shared grants floor", "aster_runtime", releases["aster_runtime"].Checksum, &sharedNext, &sharedNext, RuntimeSchemaUpgradeRequired},
+		{"floor above installed version", role, digest, &own, &ownNext, RuntimeSchemaBehind},
+		{"behind", role, digest, &zero, &zero, RuntimeSchemaBehind},
+		{"desired only", role, digest, nil, nil, RuntimeSchemaBehind},
+		{"shared without active grants", "aster_runtime", releases["aster_runtime"].Checksum, nil, nil, RuntimeSchemaBehind},
+		{"new role without active grants", "aster_identity_api_runtime", "new", nil, nil, RuntimeSchemaBehind},
+		{"missing floor", role, digest, &ownNext, nil, RuntimeSchemaBehind},
+		{"missing checksum", role, "", &ownNext, &own, RuntimeSchemaBehind},
+		{"missing checksum before grants floor", role, "", &ownNext, &ownNext, RuntimeSchemaBehind},
+		{"shared missing checksum before grants floor", "aster_runtime", "", &sharedNext, &sharedNext, RuntimeSchemaBehind},
+		{"new role missing checksum before grants floor", "aster_relay_v2_runtime", "", &two, &one, RuntimeSchemaBehind},
+		{"new role v1", "aster_identity_api_runtime", "new", &one, &zero, nil},
+		{"new role ahead", "aster_identity_worker_runtime", "new", &two, &zero, nil},
+		{"new role requires v1", "aster_relay_v2_runtime", "new", &two, &one, RuntimeSchemaUpgradeRequired},
+		{"new role not installed", "aster_relay_v2_runtime", "new", &zero, &zero, RuntimeSchemaBehind},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			status := runtimeStatus{Checksum: tc.checksum, GrantsVersion: tc.version, GrantsMinimum: tc.minimum}
-			if !tc.legacy {
-				status.Migrations = []migration{{1, baselineName, baselineChecksum}}
-				status.Active = embeddedGrants(role)
+			status := runtimeStatus{
+				Checksum: tc.checksum, GrantsVersion: tc.version, GrantsMinimum: tc.minimum, Active: embeddedGrants(tc.login),
 			}
 			if got := status.checkGrants(tc.login); !errors.Is(got, tc.want) {
 				t.Fatalf("checkGrants = %v, want %v", got, tc.want)
@@ -135,7 +128,7 @@ func TestRequiredActiveGrants(t *testing.T) {
 	one := int64(1)
 	own := currentGrantVersions()[role].Version
 	for _, version := range []int64{own, own + 1} {
-		s := runtimeStatus{Migrations: []migration{}, GrantsVersion: &version, GrantsMinimum: &one, Checksum: digest}
+		s := runtimeStatus{GrantsVersion: &version, GrantsMinimum: &one, Checksum: digest}
 		for _, change := range []func([]runtimeGrant) []runtimeGrant{
 			func(g []runtimeGrant) []runtimeGrant { return g[1:] },
 			func(g []runtimeGrant) []runtimeGrant { g[0].Permissions = "s"; return g },

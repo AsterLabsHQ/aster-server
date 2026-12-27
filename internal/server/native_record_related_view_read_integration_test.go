@@ -179,7 +179,7 @@ func TestRecordRelatedViewReadOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	const readScope = openplatformbiz.ApplicationScopeWorkItemsRead
 	credential := installViewFixtureApp(t, repo, admin, localProject, "多来源视图读取应用", "viewer", []string{readScope})
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, peerProject.ID, "viewer")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, peerProject.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	must(t, err)
 	app := issueViewFixtureApp(t, repo, credential, []string{readScope})
 	if appPage := read(app, "", 10); len(appPage.Items) != 1 || appPage.Items[0].RecordID != localLinked.ID ||

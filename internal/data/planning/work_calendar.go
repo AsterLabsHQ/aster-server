@@ -45,9 +45,7 @@ func loadTenantWorkCalendarTx(ctx context.Context, tx *sql.Tx, tenantID string) 
 	if err := json.Unmarshal(settings, &calendar); err != nil {
 		return planningbiz.TenantWorkCalendar{}, err
 	}
-	if calendar.StandardDailyMinutes == 0 {
-		calendar.StandardDailyMinutes = defaultTenantStandardDailyMinutes
-	}
+
 	calendar.Revision = revision
 	if calendar.HolidayRegion != "" {
 		calendar.Holidays, err = LoadRegionalHolidayLookupTx(ctx, tx, calendar.HolidayRegion)
@@ -103,9 +101,7 @@ func (s *Service) UpdateTenantWorkCalendar(ctx context.Context, subject authz.Su
 		if current.Revision != input.Revision {
 			return errs.Conflict("stale_work_calendar_revision", "组织工作日历已更新，请重新加载后再发布")
 		}
-		if input.StandardDailyMinutes == 0 {
-			input.StandardDailyMinutes = current.StandardDailyMinutes
-		}
+
 		limitChanged := false
 		switch limit := input.DailyWorkTimeLimitMinutes; {
 		case limit == nil:

@@ -122,7 +122,7 @@ func validateRecordTaskOwnerNode(ctx context.Context, access planAccess, parent 
 			return recordNodeTaskNotFound()
 		}
 		var explicit []string
-		if workitemmodel.EffectiveNodeAssigneeMode(node) != workitemmodel.NodeAssigneeModeRoleLinked {
+		if node.AssigneeMode != workitemmodel.NodeAssigneeModeRoleLinked {
 			sets, err := reader.LoadRecordNodeAssigneeSetsTx(ctx, access.tx, access.actor.TenantID(), access.projectID, parent.ID)
 			if err != nil {
 				return err

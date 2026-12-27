@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"encoding/json"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"slices"
 	"strings"
@@ -45,19 +46,20 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	const noticeMessage = "请核对交付材料。"
 	input := automationmodel.AutomationRuleInput{Name: "通知负责人", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: eventType, TypeID: "delivery"},
-		Action: automationmodel.AutomationAction{Kind: "send_notification",
+		Actions: []automationmodel.AutomationAction{{Kind: "send_notification",
 			Recipients:           []automationmodel.AutomationNotificationRecipient{{Kind: "record_assignees"}},
-			NotificationTemplate: &notificationmodel.NotificationTemplate{Title: "  " + noticeMessage + "  "}},
+			NotificationTemplate: &notificationmodel.NotificationTemplate{Title: "  " + noticeMessage + "  "}}},
 	}
 	incompatible := input
-	incompatible.Action.Title = "cannot-mix-action-fields"
+	incompatible.Actions = []automationmodel.AutomationAction{input.Actions[0].Clone()}
+	incompatible.Actions[0].Title = "cannot-mix-action-fields"
 	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, incompatible)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_automation_definition")
 	rule, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, input)
 	must(t, err)
-	if rule.Action.NotificationTemplate == nil || rule.Action.NotificationTemplate.Title != noticeMessage ||
-		len(rule.Action.Recipients) != 1 || rule.Action.Recipients[0].Kind != "record_assignees" {
-		t.Fatalf("rule failed to persist the notification action: %+v", rule.Action)
+	if len(rule.Actions) != 1 || rule.Actions[0].NotificationTemplate == nil || rule.Actions[0].NotificationTemplate.Title != noticeMessage ||
+		len(rule.Actions[0].Recipients) != 1 || rule.Actions[0].Recipients[0].Kind != "record_assignees" {
+		t.Fatalf("rule failed to persist the notification action: %+v", rule.Actions)
 	}
 
 	inbox := func(actor testworld.Actor) notificationfixture.MemberNotificationPage {
@@ -75,7 +77,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	create := func(title string, members ...string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: title, AssigneeIDs: members}, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: title, AssigneeIDs: members}, "")
 		must(t, err)
 		return record
 	}
@@ -182,14 +184,14 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 		}
 	}
 
-	template, err := world.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, admin), configmodel.CreateTemplateInput{Name: "交付通知模板", ProjectID: project.ID})
+	template, err := projectfixture.CaptureTemplate(ctx, world.Definition, definitionActorForAPITest(t, admin), configmodel.CreateTemplateInput{Name: "交付通知模板", ProjectID: project.ID})
 	must(t, err)
 	captured, err := world.Definition.TemplateRelease(ctx, definitionActorForAPITest(t, admin), template.ID, template.Revision)
 	must(t, err)
 	presets := captured.Configuration.AutomationTemplates
-	if len(presets) != 1 || presets[0].ID != ruleID || presets[0].Action.NotificationTemplate == nil ||
-		presets[0].Action.NotificationTemplate.Title != noticeMessage || len(presets[0].Action.Recipients) != 1 ||
-		presets[0].Action.Recipients[0].Kind != "record_assignees" {
+	if len(presets) != 1 || presets[0].ID != ruleID || len(presets[0].Actions) != 1 || presets[0].Actions[0].NotificationTemplate == nil ||
+		presets[0].Actions[0].NotificationTemplate.Title != noticeMessage || len(presets[0].Actions[0].Recipients) != 1 ||
+		presets[0].Actions[0].Recipients[0].Kind != "record_assignees" {
 		t.Fatalf("template capture lost the portable notification action: %+v", presets)
 	}
 	parts := []string{"automationTemplates"}
@@ -199,14 +201,14 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 	must(t, err)
 	reusedConfig, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), reused.ID)
 	must(t, err)
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, reused.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, reused.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 	activated, err := world.Automation.ActivateProjectAutomationTemplate(ctx, automationActorForAPITest(t, admin), reused.ID, ruleID,
 		automationmodel.ActivateProjectAutomationTemplateInput{ExpectedConfigRevision: reusedConfig.Revision, InstallationID: installation.Installation.ID})
 	must(t, err)
-	if len(activated.Action.Recipients) != 1 || activated.Action.Recipients[0].Kind != "record_assignees" ||
-		activated.Action.NotificationTemplate == nil || activated.Action.NotificationTemplate.Title != noticeMessage {
-		t.Fatalf("applying the template lost its notification semantics: %+v", activated.Action)
+	if len(activated.Actions) != 1 || len(activated.Actions[0].Recipients) != 1 || activated.Actions[0].Recipients[0].Kind != "record_assignees" ||
+		activated.Actions[0].NotificationTemplate == nil || activated.Actions[0].NotificationTemplate.Title != noticeMessage {
+		t.Fatalf("applying the template lost its notification semantics: %+v", activated.Actions)
 	}
 
 	blockedRecord := create("应用撤权前的未处理事件", zhou.MemberID)
@@ -275,13 +277,13 @@ func TestDeadlineAutomationNotificationOnPostgres(t *testing.T) {
 		Name: "到期提醒", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{TypeID: "delivery", EventType: "work_item.date_reached",
 			Deadline: &automationmodel.AutomationDeadline{Source: "planned_due_date", LocalTime: "12:00", TimeZone: "UTC"}},
-		Action: automationmodel.AutomationAction{Kind: "send_notification",
+		Actions: []automationmodel.AutomationAction{{Kind: "send_notification",
 			Recipients:           []automationmodel.AutomationNotificationRecipient{{Kind: "record_assignees"}},
-			NotificationTemplate: &notificationmodel.NotificationTemplate{Title: "今天到期，请确认。"}},
+			NotificationTemplate: &notificationmodel.NotificationTemplate{Title: "今天到期，请确认。"}}},
 	})
 	must(t, err)
 	when := time.Now().UTC().AddDate(0, 0, 4).Truncate(24 * time.Hour).Add(12 * time.Hour)
-	record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+	record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "有明确排期的交付项", AssigneeIDs: []string{recipient.MemberID},
 		Schedule: &workitemmodel.Schedule{DueDate: when.Format(time.DateOnly)},
 	}, "")

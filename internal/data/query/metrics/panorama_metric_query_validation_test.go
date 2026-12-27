@@ -16,9 +16,9 @@ import (
 func TestPanoramaMetricPersonalPlanQuery(t *testing.T) {
 	window := &PanoramaMetricDateRange{StartDate: "2026-01-05", EndDate: "2026-01-06"}
 	query := metricsquery.PanoramaMetricQueryInput{
-		Object:    panoramaMetricObjectNodePersonalPlan,
-		DateRange: window,
-		Dimension: &metricsquery.PanoramaMetricDimension{Kind: "column", ColumnID: panoramaMetricMemberID},
+		Object:     panoramaMetricObjectNodePersonalPlan,
+		DateRange:  window,
+		Dimensions: []metricsquery.PanoramaMetricDimension{{Kind: "column", ColumnID: panoramaMetricMemberID}},
 		Measures: []PanoramaMetricMeasure{
 			{ID: "nodes", Operation: "count", Filter: &RecordQueryFilter{FieldID: "status", Operator: "eq", Value: []byte(`"active"`)}},
 			{ID: "allocated", Operation: "sum", ColumnID: "allocatedMinutes"},
@@ -98,7 +98,7 @@ func TestPanoramaMetricDateDimensionValidation(t *testing.T) {
 		{Kind: "property", Property: "start_date", Granularity: "quarter"},
 		{Kind: "property", Property: "due_date", Granularity: "day"},
 	} {
-		input := metricsquery.PanoramaMetricQueryInput{Dimension: &dim, Measures: count}
+		input := metricsquery.PanoramaMetricQueryInput{Dimensions: []metricsquery.PanoramaMetricDimension{dim}, Measures: count}
 		normalized, err := configengine.NormalizePanoramaMetricQuery(input)
 		if err != nil {
 			t.Fatalf("configengine rejected valid date dimension %+v: %v", dim, err)
@@ -106,6 +106,9 @@ func TestPanoramaMetricDateDimensionValidation(t *testing.T) {
 		planNormalized, err := normalizePanoramaMetricQueryShape(input)
 		if err != nil {
 			t.Fatalf("plan rejected valid date dimension %+v: %v", dim, err)
+		}
+		if normalized.Object != "work_item" || planNormalized.Object != "work_item" {
+			t.Fatalf("omitted metric object must normalize to work_item: config=%q, plan=%q", normalized.Object, planNormalized.Object)
 		}
 		if _, _, err := resolvePanoramaMetricColumns(normalized, kinds); err != nil {
 			t.Fatalf("resolve rejected valid date dimension %+v: %v", dim, err)
@@ -117,12 +120,15 @@ func TestPanoramaMetricDateDimensionValidation(t *testing.T) {
 
 	// Invalid shapes rejected by both configengine and data normalization with 400 invalid_panorama_metric_query.
 	invalidShapes := []metricsquery.PanoramaMetricQueryInput{
-		{Dimension: &metricsquery.PanoramaMetricDimension{Kind: "project", Granularity: "week"}, Measures: count},
-		{Dimension: &metricsquery.PanoramaMetricDimension{Kind: "column", ColumnID: "due", Granularity: "year"}, Measures: count},
-		{Dimension: &metricsquery.PanoramaMetricDimension{Kind: "property", Property: "completed_at", Granularity: "month"}, Measures: count},
-		{Dimension: &metricsquery.PanoramaMetricDimension{Kind: "property", Property: "created_at", ColumnID: "due"}, Measures: count},
-		{Dimension: &metricsquery.PanoramaMetricDimension{Kind: "column", ColumnID: "due", Property: "created_at"}, Measures: count},
-		{Object: panoramaMetricObjectNode, Dimension: &metricsquery.PanoramaMetricDimension{Kind: "property", Property: "created_at", Granularity: "week"}, Measures: count},
+		{Dimensions: []metricsquery.PanoramaMetricDimension{}, Measures: count},
+		{Dimensions: []metricsquery.PanoramaMetricDimension{{Kind: "project"}, {Kind: "project"}}, Measures: count},
+		{Dimensions: []metricsquery.PanoramaMetricDimension{{Kind: "project"}, {Kind: "column", ColumnID: "phase"}, {Kind: "column", ColumnID: "due"}, {Kind: "column", ColumnID: "flag"}, {Kind: "column", ColumnID: "score"}}, Measures: count},
+		{Dimensions: []metricsquery.PanoramaMetricDimension{{Kind: "project", Granularity: "week"}}, Measures: count},
+		{Dimensions: []metricsquery.PanoramaMetricDimension{{Kind: "column", ColumnID: "due", Granularity: "year"}}, Measures: count},
+		{Dimensions: []metricsquery.PanoramaMetricDimension{{Kind: "property", Property: "completed_at", Granularity: "month"}}, Measures: count},
+		{Dimensions: []metricsquery.PanoramaMetricDimension{{Kind: "property", Property: "created_at", ColumnID: "due"}}, Measures: count},
+		{Dimensions: []metricsquery.PanoramaMetricDimension{{Kind: "column", ColumnID: "due", Property: "created_at"}}, Measures: count},
+		{Object: panoramaMetricObjectNode, Dimensions: []metricsquery.PanoramaMetricDimension{{Kind: "property", Property: "created_at", Granularity: "week"}}, Measures: count},
 	}
 	for _, input := range invalidShapes {
 		for _, check := range []func(metricsquery.PanoramaMetricQueryInput) (metricsquery.PanoramaMetricQueryInput, error){
@@ -132,7 +138,7 @@ func TestPanoramaMetricDateDimensionValidation(t *testing.T) {
 			_, err := check(input)
 			var problem *errs.Error
 			if !errors.As(err, &problem) || problem.Status != http.StatusBadRequest || problem.Code != "invalid_panorama_metric_query" {
-				t.Fatalf("invalid date dimension %+v returned %v; want 400 invalid_panorama_metric_query", input.Dimension, err)
+				t.Fatalf("invalid date dimension %+v returned %v; want 400 invalid_panorama_metric_query", input.Dimensions, err)
 			}
 		}
 	}
@@ -140,8 +146,8 @@ func TestPanoramaMetricDateDimensionValidation(t *testing.T) {
 	// Granularity on readable non-date columns returns 400 invalid_panorama_metric_query.
 	for _, columnID := range []string{"phase", "label", "score", "flag"} {
 		input := metricsquery.PanoramaMetricQueryInput{
-			Dimension: &metricsquery.PanoramaMetricDimension{Kind: "column", ColumnID: columnID, Granularity: "week"},
-			Measures:  count,
+			Dimensions: []metricsquery.PanoramaMetricDimension{{Kind: "column", ColumnID: columnID, Granularity: "week"}},
+			Measures:   count,
 		}
 		_, _, err := resolvePanoramaMetricColumns(input, kinds)
 		var problem *errs.Error
@@ -152,8 +158,8 @@ func TestPanoramaMetricDateDimensionValidation(t *testing.T) {
 
 	// Hidden or unknown columns keep returning 400 invalid_panorama_view_column even when granularity is set.
 	hidden := metricsquery.PanoramaMetricQueryInput{
-		Dimension: &metricsquery.PanoramaMetricDimension{Kind: "column", ColumnID: "secret_date", Granularity: "month"},
-		Measures:  count,
+		Dimensions: []metricsquery.PanoramaMetricDimension{{Kind: "column", ColumnID: "secret_date", Granularity: "month"}},
+		Measures:   count,
 	}
 	_, _, err := resolvePanoramaMetricColumns(hidden, kinds)
 	var problem *errs.Error

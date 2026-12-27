@@ -36,15 +36,17 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *projectfixtur
 	must(t, err)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(owner), source.ID, projectOnly.MemberID, "editor")
 	must(t, err)
-	_, err = repo.Definition.CreateTemplate(ctx, definitionActorForTest(editor), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "仅项目管理员"})
+	ownerPreview, err := repo.Definition.PreviewProjectTemplateCapture(ctx, definitionActorForTest(owner), source.ID)
+	must(t, err)
+	_, err = repo.Definition.CreateTemplate(ctx, definitionActorForTest(editor), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "仅项目管理员", CapturePreviewHash: ownerPreview.PreviewHash})
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
-	_, err = repo.Definition.CreateTemplate(ctx, definitionActorForTest(cloner), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "仅空间管理员"})
+	_, err = repo.Definition.CreateTemplate(ctx, definitionActorForTest(cloner), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "仅空间管理员", CapturePreviewHash: ownerPreview.PreviewHash})
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = repo.Definition.CreateTemplate(ctx, definitionActorForTest(projectOnly), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "项目编辑员"})
+	_, err = repo.Definition.CreateTemplate(ctx, definitionActorForTest(projectOnly), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "项目编辑员", CapturePreviewHash: ownerPreview.PreviewHash})
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(owner), source.ID, projectOnly.MemberID, "admin")
 	must(t, err)
-	_, err = repo.Definition.CreateTemplate(ctx, definitionActorForTest(projectOnly), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "无空间成员权限"})
+	_, err = repo.Definition.CreateTemplate(ctx, definitionActorForTest(projectOnly), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "无空间成员权限", CapturePreviewHash: ownerPreview.PreviewHash})
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
 
 	columns := []string{"evidence", "__status"}
@@ -67,10 +69,10 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *projectfixtur
 	}}}
 	sourceConfig, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(owner), source.ID, projectContent(sourceConfig))
 	must(t, err)
-	bug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "不可复制的项目数据", WorkflowID: "hotfix",
+	bug, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "不可复制的项目数据", WorkflowID: "hotfix",
 		AssigneeIDs: []string{editor.MemberID}, RoleAssignments: map[string][]string{"qa": {editor.MemberID}}}, "")
 	must(t, err)
-	requirement, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "已关联的来源记录",
+	requirement, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "已关联的来源记录",
 		Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)}}, "")
 	must(t, err)
 	_, err = repo.WorkItems.CreateLink(ctx, workItemActor(owner), source.ID, workitemmodel.CreateLinkInput{RelationID: "issue_requirement", SourceID: bug.ID, TargetID: requirement.ID})
@@ -88,7 +90,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *projectfixtur
 		DraftRevision: savedDefinition.DraftRevision,
 	})
 	must(t, err)
-	template, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(owner), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "空间模板", Description: "使用首个发布版本"})
+	template, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(owner), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "空间模板", Description: "使用首个发布版本"})
 	must(t, err)
 	if template.SpaceID != space.ID {
 		t.Fatalf("template lost pinned space metadata: %+v", template)
@@ -165,7 +167,7 @@ func exerciseSpaceProjectTemplates(t *testing.T, db *sql.DB, repo *projectfixtur
 	if len(projectRecords) != 0 || len(projectMembers) != 1 || projectMembers[0].ID != cloner.MemberID {
 		t.Fatalf("clone copied source project data or members: records=%+v members=%+v", projectRecords, projectMembers)
 	}
-	clonedRecord, err := repo.WorkItems.CreateRecord(ctx, workItemActor(cloner), clone.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "新项目中的缺陷", WorkflowID: "hotfix"}, "")
+	clonedRecord, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(cloner), clone.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "新项目中的缺陷", WorkflowID: "hotfix"}, "")
 	must(t, err)
 	if clonedRecord.WorkflowID != "hotfix" || clonedRecord.Status != "triage" ||
 		string(clonedRecord.Values["priority"]) != `"urgent"` || len(clonedRecord.FlowTransitions) != 1 || clonedRecord.FlowTransitions[0].Form == nil ||

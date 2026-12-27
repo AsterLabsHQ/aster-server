@@ -111,11 +111,9 @@ func validateWorkCalendarJSON(raw []byte) error {
 			return errors.New("holidayRegion must be a string")
 		}
 	}
-	if value, ok := fields["standardDailyMinutes"]; ok {
-		var minutes int
-		if json.Unmarshal(value, &minutes) != nil || minutes < 1 || minutes > 1440 {
-			return errors.New("standardDailyMinutes must be an integer between 1 and 1440")
-		}
+	var standard int
+	if json.Unmarshal(fields["standardDailyMinutes"], &standard) != nil || standard < 1 || standard > 1440 {
+		return errors.New("standardDailyMinutes must be an integer between 1 and 1440")
 	}
 	if value, ok := fields["dailyWorkTimeLimitMinutes"]; ok {
 		var minutes int

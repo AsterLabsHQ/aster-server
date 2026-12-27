@@ -14,7 +14,7 @@ func TestRecordWorkflowMigrationRequiresWorkTimeForNewCompletion(t *testing.T) {
 	now := time.Unix(1, 0).UTC()
 	const nodeID = "intake"
 	flow := func(requireWorkTime bool) recordFlowSnapshot {
-		node := configmodel.ProjectWorkflowNode{ID: nodeID, Completion: "any", RequireActualWorkTime: requireWorkTime}
+		node := configmodel.ProjectWorkflowNode{ID: nodeID, Completion: "any", AssigneeMode: nodeAssigneeModeRoleLinked, RequireActualWorkTime: requireWorkTime}
 		return recordFlowSnapshot{NodeFlow: &configmodel.ProjectNodeFlow{StartNodeID: nodeID, Nodes: []configmodel.ProjectWorkflowNode{node}}}
 	}
 	_, _, err := planRecordWorkflowMigrationNodes(nil, recordNodeState{}, flow(true), nil, nil, []string{nodeID}, now)

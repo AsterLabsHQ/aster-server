@@ -195,15 +195,15 @@ func TestCrossProjectPlanScheduleUsesIndependentDateRules(t *testing.T) {
 	requirePlanScheduleError(t, snapshot.requireLinkedScope(t.Context()), "record_plan_schedule_incomplete_scope")
 }
 
-func TestCrossProjectPlanScheduleDateRuleFingerprintCompatibility(t *testing.T) {
+func TestCrossProjectPlanScheduleDateRuleFingerprint(t *testing.T) {
 	snapshot := crossProjectPlanScheduleSnapshot{dateRules: []CrossProjectPlanDateRule{}}
-	legacy, err := snapshot.undoFence()
-	if err != nil || legacy != "5b293494c085e25434bbd434a30845cf6fca8e8512a368b9e687e66f30cbfb04" {
-		t.Fatalf("fingerprint changed before cross-project date rules exist: %s, %v", legacy, err)
+	empty, err := snapshot.undoFence()
+	if err != nil || empty == "" {
+		t.Fatalf("missing fingerprint for an empty rule set: %s, %v", empty, err)
 	}
 	snapshot.dateRules = []CrossProjectPlanDateRule{{ID: "rule", SourceDate: "finish", TargetDate: "start", OffsetWorkdays: -1}}
 	first, err := snapshot.undoFence()
-	if err != nil || first == legacy {
+	if err != nil || first == empty {
 		t.Fatalf("fingerprint did not include a date rule: %s, %v", first, err)
 	}
 	snapshot.dateRules[0].OffsetWorkdays = 0

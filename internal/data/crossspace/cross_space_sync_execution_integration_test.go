@@ -73,9 +73,9 @@ func TestCrossSpaceSyncRefillsNodeAssigneesOnPostgres(t *testing.T) {
 		Mappings: []crossspacemodel.CrossSpaceSyncFieldMapping{{SourceFieldID: "extended", TargetFieldID: "extended"}},
 	})
 	must(t, err)
-	from, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "来源"}, "")
+	from, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "来源"}, "")
 	must(t, err)
-	to, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "目标"}, "")
+	to, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "目标"}, "")
 	must(t, err)
 	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, from.ID, crossspacemodel.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: to.ID,
@@ -217,9 +217,9 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
-	from, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "来源项"}, "")
+	from, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "来源项"}, "")
 	must(t, err)
-	to, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "接收项",
+	to, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "接收项",
 		Values: map[string]json.RawMessage{"receive-note": json.RawMessage(`"seed"`), "evidence": json.RawMessage(`"unrelated"`)}}, "")
 	must(t, err)
 	connect := func() crossspacemodel.CrossSpaceRecordLink {
@@ -549,9 +549,9 @@ func TestCrossSpaceSyncSkipsTerminatedAndFrozenTargetOnPostgres(t *testing.T) {
 		Mappings: []crossspacemodel.CrossSpaceSyncFieldMapping{{SourceFieldID: "evidence", TargetFieldID: "evidence"}},
 	})
 	must(t, err)
-	from, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "源缺陷"}, "")
+	from, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "源缺陷"}, "")
 	must(t, err)
-	to, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{
+	to, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "目标缺陷", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"初始"`)},
 	}, "")
 	must(t, err)

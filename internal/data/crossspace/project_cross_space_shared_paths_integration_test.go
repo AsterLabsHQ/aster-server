@@ -117,10 +117,10 @@ func TestProjectCrossSpaceSharedPathsOnPostgres(t *testing.T) {
 	if got := read(admin); len(got) != 0 {
 		t.Fatalf("revoked relation remained an available path: %+v", got)
 	}
-	retained, err := set(admin, saved.Revision, nil)
+	retained, err := set(admin, saved.Revision, saved.Bindings[0].CandidateScope)
 	must(t, err)
 	if retained.Revision != saved.Revision || !reflect.DeepEqual(retained.Bindings[0].CandidateScope.SharedPath, &path) {
-		t.Fatalf("legacy save changed a revoked path: %+v", retained)
+		t.Fatalf("resaving changed a revoked path: %+v", retained)
 	}
 	updated, err := set(admin, retained.Revision, &crossspacemodel.CrossSpaceCandidateScope{TitleContains: "发布", SharedPath: &path})
 	must(t, err)

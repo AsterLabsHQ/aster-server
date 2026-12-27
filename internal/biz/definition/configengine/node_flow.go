@@ -54,22 +54,8 @@ const (
 	NodeConclusionRuleSourceElements = "elements"
 )
 
-func EffectiveNodeAssigneeMode(node ProjectWorkflowNode) string {
-	if node.AssigneeMode == "" {
-		return NodeAssigneeModeRoleLinked
-	}
-	return node.AssigneeMode
-}
-
-func EffectiveNodeScheduleMode(node ProjectWorkflowNode) string {
-	if node.DefaultScheduleMode == "" {
-		return NodeScheduleModeNodeTotal
-	}
-	return node.DefaultScheduleMode
-}
-
 func validateProjectNodeScheduleMode(node ProjectWorkflowNode) error {
-	switch EffectiveNodeScheduleMode(node) {
+	switch node.DefaultScheduleMode {
 	case NodeScheduleModeNodeTotal:
 		return nil
 	case NodeScheduleModePerPerson, NodeScheduleModeDynamic:
@@ -84,7 +70,7 @@ func validateProjectNodeScheduleMode(node ProjectWorkflowNode) error {
 
 func validateProjectMilestoneNode(node ProjectWorkflowNode) error {
 	if node.Milestone && ((node.Completion != "any" && node.Completion != "all") ||
-		node.BaseDurationWorkdays != nil || EffectiveNodeScheduleMode(node) != NodeScheduleModeNodeTotal) {
+		node.BaseDurationWorkdays != nil || node.DefaultScheduleMode != NodeScheduleModeNodeTotal) {
 		return invalid("invalid_project_node_milestone", "里程碑须由负责人确认，只设置截止日期，不能配置基准工期或按人排期")
 	}
 	return nil
@@ -92,8 +78,8 @@ func validateProjectMilestoneNode(node ProjectWorkflowNode) error {
 
 func ValidProjectAutomaticNode(node ProjectWorkflowNode) bool {
 	return node.Completion == AutomaticNodeCompletion && node.ResourceID == "" && node.FormID == "" && node.Conclusion == nil &&
-		!node.Restricted && !node.Milestone && EffectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked && node.AssigneeDefaults == nil &&
-		EffectiveNodeScheduleMode(node) == NodeScheduleModeNodeTotal && len(node.RoleIDs) == 0 && node.CompletionTips == ""
+		!node.Restricted && !node.Milestone && node.AssigneeMode == NodeAssigneeModeRoleLinked && node.AssigneeDefaults == nil &&
+		node.DefaultScheduleMode == NodeScheduleModeNodeTotal && len(node.RoleIDs) == 0 && node.CompletionTips == ""
 }
 
 func validateProjectNodePlanDeliverables(node ProjectWorkflowNode) error {
@@ -119,7 +105,7 @@ func invalidProjectAutomaticNode() error {
 }
 
 func validateProjectNodeAssigneeMode(node ProjectWorkflowNode, publishing bool) error {
-	mode := EffectiveNodeAssigneeMode(node)
+	mode := node.AssigneeMode
 	switch mode {
 	case NodeAssigneeModeRoleLinked, NodeAssigneeModeDirect, NodeAssigneeModeRoleScope:
 	default:
@@ -171,12 +157,8 @@ func NormalizeProjectNodeFlowDraft(flow *ProjectNodeFlow) error {
 		if node.Completion == "" {
 			node.Completion = "any"
 		}
-		if node.AssigneeMode == NodeAssigneeModeRoleLinked {
-			node.AssigneeMode = ""
-		}
-		if node.DefaultScheduleMode == NodeScheduleModeNodeTotal {
-			node.DefaultScheduleMode = ""
-		}
+		node.AssigneeMode = cmp.Or(node.AssigneeMode, NodeAssigneeModeRoleLinked)
+		node.DefaultScheduleMode = cmp.Or(node.DefaultScheduleMode, NodeScheduleModeNodeTotal)
 		if !configIdentifier.MatchString(node.ID) || seen[node.ID] || !configText(node.Name, 120) ||
 			!validDefinitionIDs(node.RoleIDs, 80) || !validDefinitionIDs(node.ReturnToNodeIDs, 50) ||
 			(node.ResourceID != "" && !configIdentifier.MatchString(node.ResourceID)) ||

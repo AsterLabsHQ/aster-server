@@ -118,7 +118,7 @@ func normalizeMetricDrilldown[V metricsquery.MetricViewRevision](input *metricsq
 }
 
 func normalizePanoramaMetricBucketKeys(plan metricPlan, keys []*string) ([]*string, error) {
-	dimensions := metricDimensions(plan.input)
+	dimensions := plan.input.Dimensions
 	if len(keys) != len(dimensions) {
 		return nil, invalidPanoramaMetricDrilldown("分组键的数量须与全部分组维度一致")
 	}
@@ -215,7 +215,7 @@ func queryMetricDrilldown[V metricsquery.MetricViewRevision](
 		return metricsquery.MetricDrilldownPage[V]{}, err
 	}
 	scope := recordQueryChecksum(scopeJSON)
-	position, err := decodeMetricOperationCursor(input.Cursor, scope, state, plan.input.Object == "")
+	position, err := decodeMetricOperationCursor(input.Cursor, scope, state, plan.input.Object == panoramaMetricObjectWorkItem)
 	if err != nil {
 		return metricsquery.MetricDrilldownPage[V]{}, err
 	}
@@ -231,7 +231,7 @@ func queryMetricDrilldown[V metricsquery.MetricViewRevision](
 		return page, nil
 	}
 	formula := measure.Operation == panoramaMetricFormulaOperation
-	if plan.input.Object != "" {
+	if plan.input.Object != panoramaMetricObjectWorkItem {
 		return drilldownMetricObjects(ctx, tx, caller, calendar, plan, page, keys, baseMeasures, formula, position, input.Limit, scope, state)
 	}
 
@@ -311,7 +311,7 @@ type recordDrilldownSpecJSON struct {
 
 func buildBucketKeySpecs(plan metricPlan, keys []*string) [4]bucketKeyMatchSpec {
 	var specs [4]bucketKeyMatchSpec
-	dims := metricDimensions(plan.input)
+	dims := plan.input.Dimensions
 	for i, dim := range dims {
 		sqlKind := "text"
 		switch dim.Kind {
@@ -1127,7 +1127,7 @@ func selectDrilldownObjectsTx(
 		MF4: mFilters[4], MF5: mFilters[5], MF6: mFilters[6], MF7: mFilters[7],
 		B0: bSpecs[0], B1: bSpecs[1], B2: bSpecs[2], B3: bSpecs[3],
 	}
-	for i, dim := range metricDimensions(plan.input) {
+	for i, dim := range plan.input.Dimensions {
 		mode := objectDimMode(dim)
 		switch i {
 		case 0:

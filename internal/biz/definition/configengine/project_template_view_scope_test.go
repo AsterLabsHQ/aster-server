@@ -42,15 +42,15 @@ func TestTemplateViewsRejectFixedScopeAndRecordLists(t *testing.T) {
 	}
 }
 
-func TestTemplateViewsPreserveLegacyConditionScope(t *testing.T) {
-	snapshot := json.RawMessage(`{"sharedViews":[{"sourceId":"legacy","name":"旧条件视图","visibility":"shared","mode":"list"},{"sourceId":"explicit","name":"显式条件范围","visibility":"shared","mode":"list","scope":"condition"}]}`)
+func TestTemplateViewsStoreConditionScope(t *testing.T) {
+	snapshot := json.RawMessage(`{"sharedViews":[{"sourceId":"explicit","name":"显式条件范围","visibility":"shared","mode":"list","scope":"condition"}]}`)
 	contents, err := decodeProjectTemplateSnapshot(snapshot)
-	if err != nil || len(contents.views) != 2 {
+	if err != nil || len(contents.views) != 1 {
 		t.Fatalf("failed to decode existing template: %+v %v", contents.views, err)
 	}
 	for _, view := range contents.views {
-		if view.Scope != "" || view.RecordIDs != nil {
-			t.Fatalf("legacy condition scope was not preserved and canonicalized: %+v", view)
+		if view.Scope != viewScopeCondition || view.RecordIDs != nil {
+			t.Fatalf("condition scope did not round-trip: %+v", view)
 		}
 	}
 }

@@ -51,14 +51,14 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 		_, err = world.Definition.SetProjectMember(ctx, definitionActor(admin), project.ID, editor.MemberID, "editor")
 		must(t, err)
 		if project.ID != source.ID {
-			_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, install.Installation.ID, project.ID, "editor")
+			_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, install.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 			must(t, err)
 		}
 	}
 	app := issueEventTestPrincipal(t, world, install, nil)
 	makePeer := func(project definitionmodel.Project, title string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
 		must(t, err)
 		return record
 	}
@@ -69,7 +69,7 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 		ExpectedCrossSpaceFieldBindingsRevision: &binding.Revision,
 		CrossSpaceFieldValues:                   map[string][]crossspacemodel.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: peer.ID}}},
 	}
-	anchor, err := world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, input, "initial-cross-space-edge")
+	anchor, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, input, "initial-cross-space-edge")
 	must(t, err)
 	initial, err := crossSpace.ListCrossSpaceRecordLinks(ctx, crossSpaceActor(editor), source.ID, anchor.ID, crossspacemodel.CrossSpaceLinkQueryInput{})
 	must(t, err)
@@ -173,10 +173,10 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 		failed := input
 		failed.Title = "回滚的新建工作项"
-		_, err = world.WorkItems.CreateRecord(ctx, workItemActor(actor), source.ID, failed, "cross-space-rejected")
+		_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(actor), source.ID, failed, "cross-space-rejected")
 		requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	}
-	replayedRecord, err := world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, input, "initial-cross-space-edge")
+	replayedRecord, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, input, "initial-cross-space-edge")
 	must(t, err)
 	if replayedRecord.ID != anchor.ID || outboxCount() != before {
 		t.Fatal("disabled peer changed the creation replay or emitted a failed mutation event")
@@ -207,7 +207,7 @@ func TestCrossSpaceRecordTypeLifecycleOnPostgres(t *testing.T) {
 	if resumed.ID == link.ID || resumed.TargetRecordID != alternate.ID {
 		t.Fatalf("re-enabled endpoints did not accept a new edge: %+v", resumed)
 	}
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, workitemmodel.CreateWorkItemInput{
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "回滚的新建工作项", CrossSpaceFieldValues: input.CrossSpaceFieldValues,
 	}, "cross-space-rejected")
 	must(t, err)

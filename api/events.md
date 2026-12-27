@@ -2,7 +2,7 @@
 
 业务写入、审计记录和 `event_outbox` 在同一个 PostgreSQL 事务提交。事务回滚时三者一起回滚。创建工作项的幂等重试、重复建立同一关系以及没有实际变化的更新复用已有结果。
 
-内部事件信封包含 `event_id`、`type`、`schema_version`、`occurred_at`、`tenant_id`、`project_id`、`resource` 和 `data`。内部资源信息包含 `type`、`id` 和可用时的 `revision`。新事件增加 `actor`。成员操作者使用 `{kind: member, memberId}`，应用操作者使用 `{kind: application, applicationId, installationId}`。消费者应兼容历史事件省略该属性。
+内部事件信封包含 `event_id`、`type`、`schema_version`、`occurred_at`、`tenant_id`、`project_id`、`resource` 和 `data`。内部资源信息包含 `type`、`id` 和可用时的 `revision`。事件通过 `actor` 标识操作者。成员操作者使用 `{kind: member, memberId}`，应用操作者使用 `{kind: application, applicationId, installationId}`。
 
 工作项资源及载荷中的工作项、任务、所有者与关联端点使用规范小写 UUIDv7，与工作项 OpenAPI 返回的 ID 相同。普通关联事件以 `record_link` 标识关系边，可从 `data.sourceId` 和 `data.targetId` 定位两端工作项。`resource.id` 随资源类型确定，内部事件消费者按 `event_id` 对重投去重。 [OpenAPI](./openapi.yaml)
 
@@ -23,7 +23,7 @@
 | type | 提交条件 | data |
 |---|---|---|
 | `work_item.created` | 创建工作项或任务 | `typeId`、`ownerId`、`assigneeIds`，已设置时包含 `status`、`statusCategory`、`schedule`、`businessLineId`、`displayCode`。使用已配置流程时包含 `workflowId`；由批量导入创建时额外包含 `origin: "import"` 和 `importId` |
-| `work_item.import_completed` | 批量导入任务执行结束（成功、部分成功、失败或已取消） | 创建导入保留 `importId`、`typeId`、`status`、`totalRows`、`createdRows`、`failedRows`、`skippedRows` 七项。更新导入的 `createdRows` 为 0，另含 `mode: "update"`、`updatedRows`（已更新行数）和 `unchangedRows`（未变更行数），计数为 0 时也返回。资源类型为 `record_import`，资源 ID 为导入会话 UUIDv7。仅当目标工作项类型对项目全员可见且无读权限组限制时向客户应用公开 |
+| `work_item.import_completed` | 批量导入任务执行结束（成功、部分成功、失败或已取消） | 创建和更新都返回 `importId`、`mode`（`create` 或 `update`）、`typeId`、`status`、`totalRows`、`createdRows`、`updatedRows`、`unchangedRows`、`failedRows`、`skippedRows`。各项计数为 0 时也返回。资源类型为 `record_import`，资源 ID 为导入会话 UUIDv7。仅当目标工作项类型对项目全员可见且无读权限组限制时向客户应用公开 |
 | `work_item.business_line_changed` | 工作项改选或清空业务线 | `previousBusinessLineId`、`businessLineId`。两者均在正文中，未分配一侧为 `null`。按工作项事件权限向客户应用公开 |
 | `work_item.updated` | 名称或自定义字段变化 | `titleChanged`、`fieldIds`。由批量导入更新时另含 `origin: "import"` 和 `importId` |
 | `work_item.archived` | 直接归档活跃工作项，或流转进入配置为自动归档的状态 | `archivedAt` |
@@ -111,7 +111,11 @@
 
 同一次更新可能形成多个事件。它们可共享一条业务记录的内部修订号，各有独立的 `event_id`。同项目写入通过项目行锁串行化。Outbox 的 `position` 是内部工作索引，跨项目事务可按不同次序提交。订阅按项目内顺序补拉，补拉消费按 `event_id` 去重。Webhook 可能重复或乱序到达，接收端必须按投递 ID（`webhook-id`）去重。收到工作项变更信号后，按当前授权读取所需的工作项状态。
 
-应用侧消费从信封校验版本。向同一版本增加可选字段时保留旧字段语义。对外事件先经订阅及最新权限校验，再投影到公开契约。客户订阅的授权、签名和补拉见[技术设计](../../docs/technical-design.md)。
+应用从信封读取并校验事件版本。对外事件先经订阅及最新权限校验，再投影到公开契约。客户订阅的授权、签名和补拉见[技术设计](../../docs/technical-design.md)。
+
+自动化规则和模板的 `actions` 按执行顺序保存 1 至 10 个动作。定时指标摘要规则只有一个 `send_metric_digest` 动作。规则和模板均保存 `conditionMatch`（`all` 或 `any`）。每个条件保存 `operator`，需要比较值的操作符通过 `value` 取得操作数。
+
+状态转换动作和集合的状态筛选用 `workflowId` 指定工作流，工作项类型未绑定命名工作流时省略，表示默认流程。状态停留使用 `statusId`，可用 `workflowId` 限定流程。节点停留和节点日期触发器通过 `nodeIds` 限定节点，节点激活和完成事件通过 `nodeId` 限定单个节点。
 
 自动化以项目应用安装身份写入业务事件。内部记录的 `actor.automationRunId` 指向执行回执，工作项历史也可读取该运行标识。公开订阅使用既有应用操作者投影。自动化规则只消费其他来源的合格工作项事件，业务动作继续对外分发。
 
@@ -181,11 +185,11 @@
 
 工作项类型的操作权限随项目定义发布生效。工作项命令通过当前操作权限检查后，业务记录、审计和事件一起提交。
 
-补拉的 `hasMore` 只表示同一快照内还有可见事件。续页从显式检查点、订阅起点或最后一个已交付事件之后开始。空页保留原有续页位置。消费者处理完成后保存返回的 `nextCursor`。排在现有续页位置之后的事件可在权限变化后进入后续结果。补拉与检查点游标长度固定，经过认证和加密，绑定订阅、授权代次及调用者身份。应用更换访问令牌可以继续使用同一安装的游标。订阅起点可交给该订阅的授权读取者。上一版本的有效游标会续接到同一项目事件流，其他不受支持的游标返回 `400 invalid_cursor`。
+补拉的 `hasMore` 只表示同一快照内还有可见事件。续页从显式检查点、订阅起点或最后一个已交付事件之后开始。空页保留原有续页位置。消费者处理完成后保存返回的 `nextCursor`。排在现有续页位置之后的事件可在权限变化后进入后续结果。补拉与检查点游标长度固定，经过认证和加密，绑定订阅、授权代次及调用者身份。应用更换访问令牌可以继续使用同一安装的游标。订阅起点可交给该订阅的授权读取者。无效游标返回 `400 invalid_cursor`。
 
-需要从过期或旧版游标恢复时，先获取新的订阅检查点，再通过 `GET /open/v1/projects/{projectId}/records` 分页读取应用可见的活动工作项并核对本地记录。完成对账后从保存的检查点继续补拉，按事件 ID 去重，并为后续工作项变更重新读取当前已授权状态。
+游标失效时，先获取新的订阅检查点，再通过 `GET /open/v1/projects/{projectId}/records` 分页读取应用可见的活动工作项并核对本地记录。完成对账后从保存的检查点继续补拉，按事件 ID 去重，并为后续工作项变更重新读取当前已授权状态。
 
-恢复后，若该游标最后实际交付的事件已不存在或其位置被另一事件占用，补拉返回 `410 event_cursor_history_changed`。无法定位到提交顺序的上一版本检查点也返回此错误。通过新检查点重新对账后继续消费。当前版本的检查点和订阅起点存储提交序号，清理隐藏事件不会改变起点。常规补拉只推进到该读者最后实际收到的事件。消费者可以在运维宣布恢复后主动获取新检查点并对账。清理历史应保留仍用于验证已交付事件的位置及事件 ID。
+恢复后，若该游标最后实际交付的事件已不存在或其位置被另一事件占用，补拉返回 `410 event_cursor_history_changed`。通过新检查点重新对账后继续消费。检查点和订阅起点存储提交序号，清理隐藏事件不会改变起点。常规补拉只推进到该读者最后实际收到的事件。消费者可以在运维宣布恢复后主动获取新检查点并对账。清理历史应保留仍用于验证已交付事件的位置及事件 ID。
 
 ## Webhook 投递与去重
 
@@ -209,7 +213,7 @@
 
 `space.membership_updated` 记录空间系统组关联的成员变动。资源类型为 `space_member`，数据含 `memberId` 和 `action`，其中 `action` 为 `added`、`role_changed` 或 `removed`。新增和角色变更还包含当前 `role`。上述事件保存在内部空间 outbox。
 
-`space.access_policy_updated` 记录审批名单的有效变更，资源为 `space_access_policy`，资源 ID 为当前空间 ID。内部事件数据包含设置修订，空间审计详情保留审批名单前后值。
+每个空间的访问策略从修订 1 开始，空审批名单表示不接受申请。`space.access_policy_updated` 记录审批名单的有效变更，资源为 `space_access_policy`，资源 ID 为当前空间 ID。内部事件数据包含设置修订，空间审计详情保留审批名单前后值。
 
 `space.access_request_submitted`、`space.access_request_superseded` 和 `space.access_request_decided` 记录申请状态变化。资源为 `space_access_request` 及其申请 ID，事件数据包含 `status`。重提时，旧申请失效与新申请入队同事务提交。批准时，新授予的空间成员权限另记 `space.membership_updated`，与审批决定一同提交。幂等重试沿用原申请和已提交事件。受控申请记录保存理由和通知接收范围，事件走内部空间 outbox。 [空间访问申请与审批](../../docs/technical-design.md#空间访问申请和审批)
 

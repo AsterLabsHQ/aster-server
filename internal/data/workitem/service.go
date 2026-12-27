@@ -195,7 +195,6 @@ func Writer(writes RecordWriteCollaborators) workitemtx.Writer {
 		RecordCommands:           recordCommandWriter{effects: writes},
 		RecordLifecycle:          recordLifecycleWriter{effects: writes},
 		RecordNumbering:          recordNumberingWriter{},
-		IdempotencyReceipts:      idempotencyReceiptWriter{},
 		RecordAssignments:        recordAssignmentWriter{},
 		RecordNodes:              recordNodeWriter{nodeStarts: writes.NodeStarts},
 		RecordNodeReads:          NodeReader(writes.NodeStarts),

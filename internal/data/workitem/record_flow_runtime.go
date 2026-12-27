@@ -559,7 +559,7 @@ func recordNodeAssignableEditors(ctx context.Context, tx *sql.Tx, tenantID, proj
 }
 
 func resolveNodeAssigneeDefaults(node configmodel.ProjectWorkflowNode, record workitembiz.Record, businessLineKey string, bindings map[string][]string) ([]string, error) {
-	mode := effectiveNodeAssigneeMode(node)
+	mode := node.AssigneeMode
 	defaults := node.AssigneeDefaults
 	if defaults == nil || node.Completion == automaticNodeCompletion || (mode != nodeAssigneeModeDirect && mode != nodeAssigneeModeRoleScope) {
 		return nil, nil
@@ -606,7 +606,7 @@ func (access recordAccess) planRecordNodeAssigneeDefaults(ctx context.Context, f
 	}
 	var bindings map[string][]string
 	if slices.ContainsFunc(flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool {
-		return node.AssigneeDefaults != nil && effectiveNodeAssigneeMode(node) == nodeAssigneeModeDirect
+		return node.AssigneeDefaults != nil && node.AssigneeMode == nodeAssigneeModeDirect
 	}) {
 		snapshot, err := access.loadRecordRoleDefaults(ctx)
 		if err != nil {
@@ -663,7 +663,7 @@ func initializeRecordNodeAssignees(ctx context.Context, tx *sql.Tx, tenantID, pr
 }
 
 func editableRecordNodeAssignees(node configmodel.ProjectWorkflowNode, record workitembiz.Record, flow recordFlowSnapshot, phase string, managesRestricted bool) bool {
-	return effectiveNodeAssigneeMode(node) != nodeAssigneeModeRoleLinked &&
+	return node.AssigneeMode != nodeAssigneeModeRoleLinked &&
 		record.ArchivedAt == nil && record.Termination == nil && record.Freeze == nil &&
 		record.Status != flow.NodeFlow.CompletedStatusID &&
 		node.Completion != automaticNodeCompletion &&
@@ -747,7 +747,7 @@ func planRecordNodeAssigneeRefillsWithState(ctx context.Context, access recordAc
 	}
 	var bindings map[string][]string
 	if slices.ContainsFunc(candidates, func(node configmodel.ProjectWorkflowNode) bool {
-		return effectiveNodeAssigneeMode(node) == nodeAssigneeModeDirect
+		return node.AssigneeMode == nodeAssigneeModeDirect
 	}) {
 		snapshot, err := access.loadRecordRoleDefaults(ctx)
 		if err != nil {
@@ -772,7 +772,7 @@ func nodeAssigneeDefaultInputsChanged(node configmodel.ProjectWorkflowNode, befo
 	if beforeLineKey != afterLineKey && nodeAssigneeDefaultsUseBusinessLine(node) {
 		return true
 	}
-	usesRoleScope := effectiveNodeAssigneeMode(node) == nodeAssigneeModeRoleScope
+	usesRoleScope := node.AssigneeMode == nodeAssigneeModeRoleScope
 	roleMembersChanged := func(roleID string) bool {
 		previous, current := before.RoleAssignments[roleID], after.RoleAssignments[roleID]
 		return !slices.Equal(previous, current) &&

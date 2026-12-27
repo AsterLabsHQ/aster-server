@@ -41,7 +41,7 @@ func TestSQ6CrossProjectSchedulesLockOnlyOrderedPlanRecordsOnPostgres(t *testing
 	slices.Sort(projects)
 	newRef := func(projectID, title string) planning.CrossProjectPlanReference {
 		t.Helper()
-		item, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), projectID, workitemmodel.CreateWorkItemInput{
+		item, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), projectID, workitemmodel.CreateWorkItemInput{
 			TypeID: "task", Title: title,
 		}, "")
 		must(t, err)

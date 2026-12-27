@@ -34,7 +34,7 @@ func ReviewElementDefinition() configmodel.ProjectDefinition {
 		Workflows: []configmodel.ProjectWorkflow{
 			{ID: "requirement-review", Key: "requirement-review", Name: "需求评审", InitialStatusID: "draft", Statuses: statuses,
 				NodeFlow: &configmodel.ProjectNodeFlow{StartNodeID: "review", InProgressStatusID: "active", CompletedStatusID: "done",
-					Nodes: []configmodel.ProjectWorkflowNode{{ID: "review", Name: "评审会", Completion: "any", RoleIDs: []string{"pm"},
+					Nodes: []configmodel.ProjectWorkflowNode{{ID: "review", Name: "评审会", Completion: "any", AssigneeMode: "role_linked", DefaultScheduleMode: "node_total", RoleIDs: []string{"pm"},
 						PlanDeliverables: &configmodel.ProjectPlanDeliverables{Generate: []configmodel.ProjectPlanDeliverableGeneration{
 							{ID: "api", TargetTypeID: "element", WorkflowID: "element-flow", ConclusionNodeID: "decide", Title: "接口设计", RequireCompletion: true,
 								Values: map[string]json.RawMessage{"checklist": json.RawMessage(`"契约、错误码、兼容性"`)}},
@@ -44,7 +44,7 @@ func ReviewElementDefinition() configmodel.ProjectDefinition {
 						}}}}}},
 			{ID: "element-flow", Key: "element-flow", Name: "要素结论", InitialStatusID: "draft", Statuses: statuses,
 				NodeFlow: &configmodel.ProjectNodeFlow{StartNodeID: "decide", InProgressStatusID: "active", CompletedStatusID: "done",
-					Nodes: []configmodel.ProjectWorkflowNode{{ID: "decide", Name: "部门结论", Completion: "any", RoleIDs: []string{"owner"},
+					Nodes: []configmodel.ProjectWorkflowNode{{ID: "decide", Name: "部门结论", Completion: "any", AssigneeMode: "role_linked", DefaultScheduleMode: "node_total", RoleIDs: []string{"owner"},
 						Conclusion: elementConclusion}}}},
 		},
 	}

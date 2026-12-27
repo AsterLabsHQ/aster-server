@@ -130,7 +130,7 @@ func (s *Service) projectRecordNodeAssignees(ctx context.Context, access recordA
 	}
 	var sets map[string][]string
 	manual := slices.ContainsFunc(flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool {
-		return effectiveNodeAssigneeMode(node) != nodeAssigneeModeRoleLinked
+		return node.AssigneeMode != nodeAssigneeModeRoleLinked
 	})
 	if manual {
 		var err error
@@ -177,7 +177,7 @@ func (s *Service) projectRecordNodeAssignees(ctx context.Context, access recordA
 	if access.admin && canEdit {
 		for i, definition := range flow.NodeFlow.Nodes {
 			node := &result.Nodes[i]
-			if effectiveNodeAssigneeMode(definition) == nodeAssigneeModeRoleLinked &&
+			if definition.AssigneeMode == nodeAssigneeModeRoleLinked &&
 				workitemmodel.RecordNodeAssigneePhaseEditable(definition, record, flow, node.State, managesRestricted) {
 				node.EditableAssigneeRoleIDs = workitemmodel.ActiveNodeAssigneeRoles(definition, record)
 				node.CanEditAssignees = len(node.EditableAssigneeRoleIDs) > 0
@@ -186,7 +186,7 @@ func (s *Service) projectRecordNodeAssignees(ctx context.Context, access recordA
 		}
 	}
 	if canEditLinkedRoles || len(roleMembers) != 0 && slices.ContainsFunc(flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool {
-		return node.Completion != automaticNodeCompletion && effectiveNodeAssigneeMode(node) == nodeAssigneeModeRoleLinked
+		return node.Completion != automaticNodeCompletion && node.AssigneeMode == nodeAssigneeModeRoleLinked
 	}) {
 		selected := roleMembers
 		if canEditLinkedRoles {
@@ -205,7 +205,7 @@ func (s *Service) projectRecordNodeAssignees(ctx context.Context, access recordA
 			selected = append(selected, members...)
 		}
 		if canEdit && slices.ContainsFunc(flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool {
-			return effectiveNodeAssigneeMode(node) == nodeAssigneeModeDirect
+			return node.AssigneeMode == nodeAssigneeModeDirect
 		}) {
 			selected = nil
 		}
@@ -221,7 +221,7 @@ func (s *Service) projectRecordNodeAssignees(ctx context.Context, access recordA
 			continue
 		}
 		node := &result.Nodes[i]
-		node.AssigneeMode = effectiveNodeAssigneeMode(definition)
+		node.AssigneeMode = definition.AssigneeMode
 		editors := manualEditors
 		if node.AssigneeMode == nodeAssigneeModeRoleLinked {
 			editors = linkedEditors
@@ -358,7 +358,7 @@ func projectedReviewNodeRevisionRequests(access recordAccess, record workitembiz
 
 func recordNodeRevisionRosterCandidates(ctx context.Context, access recordAccess, record workitembiz.Record, node configmodel.ProjectWorkflowNode) ([]string, error) {
 	var members []string
-	if effectiveNodeAssigneeMode(node) == nodeAssigneeModeRoleScope {
+	if node.AssigneeMode == nodeAssigneeModeRoleScope {
 		members = make([]string, 0)
 		for _, roleID := range node.RoleIDs {
 			members = append(members, record.RoleAssignments[roleID]...)
@@ -506,7 +506,7 @@ func (s *Service) SetRecordNodeAssignees(ctx context.Context, actor workitembiz.
 			}
 		}
 		if input.RoleID != "" {
-			if effectiveNodeAssigneeMode(node) != nodeAssigneeModeRoleLinked {
+			if node.AssigneeMode != nodeAssigneeModeRoleLinked {
 				return invalid("invalid_linked_node_role", "仅与角色联动的节点可以按角色设置负责人")
 			}
 			if !access.admin {

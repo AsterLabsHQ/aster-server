@@ -53,7 +53,7 @@ func TestProjectTreeViewSelectedPrefixStalesWithoutRewritingOnPostgres(t *testin
 	if bytes.Contains(wire, []byte("treeBinding")) {
 		t.Fatalf("template capture exposed a project-specific binding: %s", wire)
 	}
-	template, err := repo.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, admin), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "Tree template"})
+	template, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForAPITest(t, admin), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "Tree template"})
 	must(t, err)
 	derived, err := repo.Definition.CreateProject(ctx, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "Derived tree", SpaceID: project.SpaceID, TemplateID: template.ID})
 	must(t, err)

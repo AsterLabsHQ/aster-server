@@ -26,7 +26,7 @@ func TestProjectTemplateCaptureExcludesFixedViewsOnPostgres(t *testing.T) {
 	source, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{
 		Name: "包含来源清单的项目", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
-	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "request", Title: "仅在来源项目中的事项"}, "")
+	record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "request", Title: "仅在来源项目中的事项"}, "")
 	must(t, err)
 	records := []string{record.ID}
 	fixed, err := repo.Views.CreateView(ctx, viewActor(actor), source.ID, configmodel.ViewInput{
@@ -68,7 +68,7 @@ func TestProjectTemplateCaptureExcludesFixedViewsOnPostgres(t *testing.T) {
 	must(t, err)
 	views, err := readTemplateViews(ctx, repo, testSubject(actor), target.ID)
 	must(t, err)
-	if len(views) != 1 || views[0].Name != conditional.Name || views[0].Scope != "" || views[0].RecordIDs != nil {
+	if len(views) != 1 || views[0].Name != conditional.Name || views[0].Scope != "condition" || views[0].RecordIDs != nil {
 		t.Fatalf("created project widened or copied a fixed source view: %+v", views)
 	}
 }

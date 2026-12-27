@@ -17,7 +17,7 @@
 
 `run-media-jobs` 独立运行 `media_process` 和 `media_cleanup`。每次尝试通过双向 TLS 访问独立的 gVisor 启动器。提交派生物清单和用量后，在同一事务的最后用 `Complete` 复核令牌。撤销、超时或失租的产物不对外可见。详见[媒体处理与验收](../media-processing.md)。
 
-工作流任务 `comment_file_cleanup` 每分钟回收最多 100 个因工作项被物理删除或旧版本删除评论而失去归属的附件。它在同一事务内解除绑定并交给 `file_gc`，保留已签发链接的宽限期。普通软删除工作项仍保留附件。
+工作流任务 `comment_file_cleanup` 每分钟回收最多 100 个因工作项被物理删除而失去归属的附件。它在同一事务内解除绑定并交给 `file_gc`，保留已签发链接的宽限期。普通软删除工作项仍保留附件。
 
 ## 租约和失败
 
@@ -78,40 +78,9 @@ Webhook 和通知渠道以持久化的上次认领时间轮转租户及端点。
 | `relay` | v1 中所有 `published_at IS NULL` 的行，包括阻塞、退避和持有租约的条目。年龄从最早的 `occurred_at` 算起。 | 用 `ones inspect-event-pipeline` 核对事件总数和阻塞队头。双轨期由 B4-2 在同一入口合并两条队列，新中继不另报。 |
 | `inbox_quarantine` | 未安装 B4-3 时数量和年龄均为零。B4-3 接入后只计 v2 的 `paused=true`，年龄从最早的 `failed_at` 算起。 | 数量大于零即告警。v1 隔离后仍推进位移，历史记录只供巡检。 |
 
-### 自动化告警切换
+### 自动化队头告警
 
-1. 保留旧版 `ones relay-events` 的 `queue="outbox"` 观测源、看板和告警。它统计每条规则匹配的全部未处理事件。发件归档与中继入队同事务，没有第三条待发队列。
-2. 原位升级唯一的自动化 Worker。先让旧版 `ones run-automation` 停止认领并排空任务，再启动新版。保持 `automation_event` 启用，由新版 Worker 执行并采集。此时仍运行旧版中继。
-3. 观察 `ones.worker.backlog.count{queue="automation_event",outcome="queued"}` 和 `ones.worker.backlog.oldest_due_age_seconds{queue="automation_event"}`。一条启用规则积压十个事件只计一个队头。分别核对退避、阻塞时游标未推进，年龄仍从队头的 `occurred_at` 持续增长，再按队头数和最老年龄校准阈值。
-4. 确认新样本及[缺样告警](#缺样告警与无标签回退)生效后，切换看板和告警，记录切换时间。撤下旧告警后才能升级 `relay-events`，新版中继不再发送 `outbox`。
-
-回退时按相反顺序操作。若中继已升级，先按下文切回兼容规则，再停新中继并恢复旧版。确认 `outbox` 有新样本，恢复旧阈值、看板和告警后再撤下队头告警。最后排空并回退唯一的自动化 Worker。旧版在退避时推迟计龄、阻塞时不计龄，不能沿用新版阈值。
-
-升级后，如需巡检旧口径总量，可在共享库按需执行以下只读 SQL。它沿用旧版的规则版本、事件来源及导入过滤条件，同一事件匹配多条规则时分别计数。`inspect-event-pipeline` 只核对中继积压。
-
-```sql
-SELECT count(*) AS pending_automation_events
-FROM automation_rules h
-JOIN automation_rule_revisions r
-  ON (r.tenant_id, r.project_id, r.rule_id, r.revision) =
-     (h.tenant_id, h.project_id, h.id, h.current_revision)
-JOIN automation_rule_progress p
-  ON (p.tenant_id, p.project_id, p.rule_id, p.rule_revision) =
-     (r.tenant_id, r.project_id, r.rule_id, r.revision)
-JOIN event_outbox e
-  ON (e.tenant_id, e.project_id, e.event_type) = (r.tenant_id, r.project_id, r.trigger_event_type)
-JOIN event_relay_queue q
-  ON (q.tenant_id, q.scope_kind, q.scope_id, q.event_id) = (e.tenant_id, 'project', e.project_id, e.event_id)
-JOIN audit_events a ON a.id = e.event_id
-WHERE h.deleted_at IS NULL AND e.customer_visible AND q.stream_sequence > p.last_position
-  AND r.trigger_event_type NOT IN ('work_item.date_reached', 'work_item.dwell_elapsed',
-                                   'automation.collection_scheduled', 'automation.recurring_scheduled')
-  AND a.actor_automation_run_id IS NULL AND a.caused_by_automation_run_id IS NULL
-  AND a.actor_cross_space_sync_job_id IS NULL
-  AND (r.trigger_event_type <> 'work_item.created'
-       OR coalesce((r.trigger->>'includeImported')::boolean, false)
-       OR coalesce(a.details->>'origin', '') <> 'import');
-```
+观察 `ones.worker.backlog.count{queue="automation_event",outcome="queued"}` 和 `ones.worker.backlog.oldest_due_age_seconds{queue="automation_event"}`。每条启用的规则只计一个队头。退避或阻塞时，游标保持原位，积压年龄从队头的 `occurred_at` 持续增长。按积压规则数和最老队头年龄设置告警阈值。交接执行进程时同时核对[缺样告警](#缺样告警与无标签回退)。
 
 ### 同库去重与跨库汇总
 
@@ -150,7 +119,7 @@ groups:
 回退到无库标签的旧镜像时，**先切规则，再回退镜像**。
 
 1. 为目标库恢复单库告警、缺样检查与扩缩容规则。过渡期同时接受该库的带标签样本和指定来源的无标签样本，按队列取最大值，保留原有的 `outcome` 和 `tenant_slot` 维度。仅当来源唯一对应此库时才可用 `job` 区分，否则先在采集端补固定库标签。其他库保持原规则。
-2. 确认兼容规则收到当前样本后，停用该组合的纯库标签规则，暂停依赖它的跨库汇总告警，再按[队列交接](../services.md#队列交接)回退镜像。核对旧端新样本的时间戳和队列名，自动化按[告警切换](#自动化告警切换)恢复 `outbox`。
+2. 确认兼容规则收到当前样本后，停用该组合的纯库标签规则，暂停依赖它的跨库汇总告警，再按[队列交接](../services.md#队列交接)回退镜像。核对旧端新样本的时间戳和队列名，核对[自动化队头告警](#自动化队头告警)。
 3. 重新升级时先确认每个预期组合都有带库标签的新样本，再恢复按库缺样检查及跨库规则，最后撤下兼容规则。
 
 例如，生产环境的旧 `job="ones"` 只连接共享库时，过渡期仅在新旧两端都缺样时告警。

@@ -362,12 +362,14 @@ func assertRuntimeRolePublishes(t *testing.T, db *sql.DB) {
 	if published.Revision <= draft.BaseProjectRevision {
 		t.Fatal("runtime role did not advance the project's published revision")
 	}
-	template, err := definitions.CreateTemplate(ctx, actor, configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "运行账号发布模板", DraftOnly: true})
+	capture, err := definitions.PreviewProjectTemplateCapture(ctx, actor, project.ID)
+	must(t, err)
+	template, err := definitions.CreateTemplate(ctx, actor, configmodel.CreateTemplateInput{ProjectID: project.ID, CapturePreviewHash: capture.PreviewHash, Name: "运行账号发布模板", DraftOnly: true})
 	must(t, err)
 	templateDraft, err := definitions.TemplateDraft(ctx, actor, template.ID)
 	must(t, err)
 	_, err = definitions.PublishTemplateDraft(ctx, actor, template.ID, configmodel.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
-	_, err = datafixture.NewPlanningService(platformdb.NewTxManager(db), nil).UpdateTenantWorkCalendar(ctx, subject, "", planningbiz.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4}})
+	_, err = datafixture.NewPlanningService(platformdb.NewTxManager(db), nil).UpdateTenantWorkCalendar(ctx, subject, "", planningbiz.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1, 2, 3, 4}})
 	must(t, err)
 }

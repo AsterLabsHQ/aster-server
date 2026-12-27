@@ -320,14 +320,14 @@ func TestDisabledAndParentOptionPublicationRefusals(t *testing.T) {
 				// Disabled option in condition stays valid when action writes an enabled leaf.
 				ID: "auto-cond-ok", Name: "条件允许停用选项",
 				Trigger:    AutomationTrigger{EventType: "work_item.created", TypeID: "story"},
-				Conditions: []AutomationCondition{{FieldID: "cat", Equals: json.RawMessage(`"leaf_off"`)}},
-				Action:     AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"cat": json.RawMessage(`"leaf_ok"`)}},
+				Conditions: []AutomationCondition{{FieldID: "cat", Operator: "eq", Value: json.RawMessage(`"leaf_off"`)}},
+				Actions:    []AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"cat": json.RawMessage(`"leaf_ok"`)}}},
 			},
 			{
 				// Disabled option in action is refused at automationTemplates/auto-bad.
 				ID: "auto-bad", Name: "动作写入停用选项",
 				Trigger: AutomationTrigger{EventType: "work_item.created", TypeID: "story"},
-				Action:  AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"cat": json.RawMessage(`"leaf_off"`)}},
+				Actions: []AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"cat": json.RawMessage(`"leaf_off"`)}}},
 			},
 		}
 		var issues []issueEntry

@@ -243,7 +243,7 @@ func compatibleRecordWorkflowMigrationApproval(previous, target recordFlowSnapsh
 	}
 	// Independently assigned owners belong to a record's workflow pin. A new
 	// pin has no such assignments, so its completion must be obtained anew.
-	if effectiveNodeAssigneeMode(from) != nodeAssigneeModeRoleLinked || effectiveNodeAssigneeMode(to) != nodeAssigneeModeRoleLinked {
+	if from.AssigneeMode != nodeAssigneeModeRoleLinked || to.AssigneeMode != nodeAssigneeModeRoleLinked {
 		return false
 	}
 	if from.Completion != to.Completion || !equalWorkflowMigrationIDs(from.RoleIDs, to.RoleIDs) {

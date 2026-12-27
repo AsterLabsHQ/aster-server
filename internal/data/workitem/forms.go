@@ -244,7 +244,7 @@ func projectRecordForm(ctx context.Context, access recordAccess, record workitem
 			workflow := workflows[id]
 			result.Workflows = append(result.Workflows, RecordFormWorkflow{ID: workflow.ID, Name: workflow.Name})
 			if workflow.NodeFlow != nil && slices.ContainsFunc(workflow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool {
-				return effectiveNodeAssigneeMode(node) == nodeAssigneeModeDirect && node.AssigneeDefaults != nil
+				return node.AssigneeMode == nodeAssigneeModeDirect && node.AssigneeDefaults != nil
 			}) {
 				hasNodeAssigneeBindings = true
 			}

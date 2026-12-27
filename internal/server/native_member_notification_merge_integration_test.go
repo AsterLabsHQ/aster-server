@@ -211,9 +211,9 @@ func TestMemberNotificationMergeKeepsAutomationRuleIdentityOnPostgres(t *testing
 		_, err := repo.Automation.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, id, automationmodel.AutomationRuleInput{
 			ExpectedRevision: revision, InstallationID: credential.Installation.ID, Enabled: true, Name: title,
 			Trigger: automationmodel.AutomationTrigger{EventType: "work_item.updated", TypeID: "issue"},
-			Action: automationmodel.AutomationAction{Kind: "send_notification",
+			Actions: []automationmodel.AutomationAction{{Kind: "send_notification",
 				Recipients:           []automationmodel.AutomationNotificationRecipient{{Kind: "members", MemberIDs: []string{recipient.MemberID}}},
-				NotificationTemplate: &notificationmodel.NotificationTemplate{Title: title}},
+				NotificationTemplate: &notificationmodel.NotificationTemplate{Title: title}}},
 		})
 		must(t, err)
 	}

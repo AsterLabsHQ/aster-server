@@ -42,7 +42,7 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(typeID, ownerID, title string, schedule *planningbiz.Schedule) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: typeID, OwnerID: ownerID, Title: title, Schedule: (*workitemmodel.Schedule)(schedule),
 		}, "")
 		must(t, err)
@@ -104,7 +104,8 @@ func TestRecordPlanScheduleOnPostgres(t *testing.T) {
 	_, err = apply(scheduler, changedInput, before.PreviewHash)
 	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_preview")
 	calendar, err := repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{
-		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
+		StandardDailyMinutes: 480,
+		WorkingWeekdays:      []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
 	})
 	must(t, err)
 	_, err = apply(scheduler, input, before.PreviewHash)

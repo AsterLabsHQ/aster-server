@@ -59,7 +59,7 @@ func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automat
 		return automationbiz.AutomationCollectionPreview{}, err
 	}
 	var result automationbiz.AutomationCollectionPreview
-	actions := rule.EffectiveActions()
+	actions := rule.Actions
 	var hasChannelAction, hasNotificationAction bool
 	for _, action := range actions {
 		if action.Kind == "send_channel_message" {
@@ -133,7 +133,7 @@ func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automat
 		AND `+automationCollectionFilterPredicateSQL+`
 		ORDER BY item.collection_position LIMIT $10`, rule.TenantID, rule.ProjectID, rule.Trigger.TypeID,
 		string(conditions), audience.MemberID, audience.Administrator, string(filters), filterDate, rule.Trigger.Collection.TimeZone,
-		automationCollectionPreviewSampleLimit+1, rule.EffectiveConditionMatch())
+		automationCollectionPreviewSampleLimit+1, rule.ConditionMatch)
 	if err != nil {
 		return automationbiz.AutomationCollectionPreview{}, err
 	}

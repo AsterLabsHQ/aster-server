@@ -134,7 +134,7 @@ func TestCreateTemplateFromPublishedRevisionRoute(t *testing.T) {
 		{`{"spaceId":"space-a","name":"变体","draftOnly":true,"sourceTemplateRevision":0}`, http.StatusBadRequest},
 		{`{"spaceId":"space-a","name":"变体","draftOnly":true,"sourceTemplateId":"","sourceTemplateRevision":2}`, http.StatusBadRequest},
 		{`{"spaceId":"space-a","name":"变体","sourceTemplateId":"source-template","sourceTemplateRevision":2}`, http.StatusBadRequest},
-		{`{"spaceId":"space-a","name":"变体","draftOnly":true,"projectId":"other-project","sourceTemplateId":"source-template","sourceTemplateRevision":2}`, http.StatusBadRequest},
+		{`{"spaceId":"space-a","name":"变体","draftOnly":true,"projectId":"other-project","capturePreviewHash":"` + templateCaptureTestHash + `","sourceTemplateId":"source-template","sourceTemplateRevision":2}`, http.StatusBadRequest},
 	}
 	for _, tc := range cases {
 		data.newTemplate = configmodel.CreateTemplateInput{}
@@ -180,7 +180,7 @@ func TestConfigurationAndTemplateRoutes(t *testing.T) {
 		{http.MethodPut, "/open/v1/projects/project/configuration", `{"revision":2,"types":[],"relations":[]}`, http.StatusBadRequest, "invalid_json"},
 		{http.MethodPut, "/open/v1/projects/project/configuration", `{"revision":2,"modules":[{"id":"board","typeId":"story","name":"需求"}]}`, http.StatusOK, `"revision":3`},
 		{http.MethodGet, "/open/v1/templates", "", http.StatusOK, `"items":[{"id":"software"`},
-		{http.MethodPost, "/open/v1/templates", `{"projectId":"project","name":"交付模板"}`, http.StatusCreated, `"id":"local-template"`},
+		{http.MethodPost, "/open/v1/templates", `{"projectId":"project","capturePreviewHash":"` + templateCaptureTestHash + `","name":"交付模板"}`, http.StatusCreated, `"id":"local-template"`},
 		{http.MethodPost, "/open/v1/projects", `{"templateId":"local-template","name":"新项目","spaceId":"space-a"}`, http.StatusCreated, `"id":"new-project"`},
 		{http.MethodPatch, "/open/v1/projects/project/records/" + httpTestRecordID, `{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"awaiting-review","values":{"priority":null}}`, http.StatusOK, `"status":"awaiting-review"`},
 		{http.MethodDelete, "/open/v1/projects/project/links/implements/" + httpTestRecordID + "/" + httpTestPeerRecordID, "", http.StatusNoContent, ""},
@@ -199,7 +199,7 @@ func TestConfigurationAndTemplateRoutes(t *testing.T) {
 			t.Fatal("delete returned a body")
 		}
 	}
-	if data.newTemplate.ProjectID != "project" || data.newProject.TemplateID != "local-template" || data.newProject.SpaceID != "space-a" {
+	if data.newTemplate.ProjectID != "project" || data.newTemplate.CapturePreviewHash != templateCaptureTestHash || data.newProject.TemplateID != "local-template" || data.newProject.SpaceID != "space-a" {
 		t.Fatalf("template or project input lost: %#v %#v", data.newTemplate, data.newProject)
 	}
 	if len(data.published.Modules) != 1 || data.published.Modules[0].TypeID != "story" {
@@ -233,7 +233,7 @@ func TestProjectConfigurationAutomationJSON(t *testing.T) {
 			t.Fatalf("got %d %q, want %d", response.Code, response.Body.String(), tc.status)
 		}
 	}
-	if presets := data.published.AutomationTemplates; len(presets) != 1 || string(presets[0].Action.Values["notes"]) != "null" {
+	if presets := data.published.AutomationTemplates; len(presets) != 1 || len(presets[0].Actions) != 1 || string(presets[0].Actions[0].Values["notes"]) != "null" {
 		t.Fatalf("clear-field preset was not forwarded to storage: %+v", presets)
 	}
 }

@@ -2,7 +2,6 @@ package server_test
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -53,7 +52,7 @@ func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 	installed, err := world.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformbiz.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installed.Installation.ID, project.ID, "viewer")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installed.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	must(t, err)
 	application := issueEventTestPrincipal(t, world, installed, nil)
 	input := openplatformbiz.CreateEventSubscriptionInput{InstallationID: installed.Installation.ID, ProjectID: project.ID,
@@ -241,9 +240,10 @@ func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
 	if len(remainingDeliveries.Items) != 3 || remainingDeliveries.NextCursor != "" || remainingDeliveries.Items[0].ID != diagnostics.Items[1].ID {
 		t.Fatalf("delivery continuation did not preserve descending order: %+v", remainingDeliveries)
 	}
-	scopeHash := sha256.Sum256([]byte(admin.TenantID + "\x00" + webhook.ID))
-	legacyScope := base64.RawURLEncoding.EncodeToString(scopeHash[:])
-	untrustedPosition := base64.RawURLEncoding.EncodeToString([]byte(`{"scope":"` + legacyScope + `","position":1}`))
+	rawCursor, err := base64.RawURLEncoding.DecodeString(firstDelivery.NextCursor)
+	must(t, err)
+	rawCursor[len(rawCursor)-1] ^= 1
+	untrustedPosition := base64.RawURLEncoding.EncodeToString(rawCursor)
 	_, err = world.OpenPlatform.WebhookDeliveries(ctx, testSubscriptionActor(t, application), webhook.ID, openplatformbiz.WebhookDeliveryQuery{Cursor: untrustedPosition})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	_, err = db.ExecContext(ctx, `UPDATE event_webhook_deliveries SET lease_expires_at = clock_timestamp() - interval '1 second'

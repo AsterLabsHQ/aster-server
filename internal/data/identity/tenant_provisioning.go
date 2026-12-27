@@ -190,20 +190,9 @@ func (s *Service) CreateAccountOrganization(ctx context.Context, accountToken, r
 	return result, nil
 }
 
-// Existing tenants must keep resolving even when their names become reserved.
-func reservedTenantSlug(slug string) bool {
-	switch slug {
-	case "static", "assets", "cdn", "mail", "smtp", "app",
-		"login", "sso", "auth", "status", "help", "docs",
-		"support", "platform", "system", "root":
-		return true
-	}
-	return false
-}
-
 func validateTenantIdentity(slug, name string) (string, error) {
 	name = strings.TrimSpace(name)
-	if !conf.ValidTenantSlug(slug) || reservedTenantSlug(slug) {
+	if !conf.ValidTenantSlug(slug) {
 		return "", invalid("invalid_tenant_slug", "请输入非保留的组织标识，使用小写字母、数字和内部连字符，最长 63 个字符")
 	}
 	if !configText(name, 120) {

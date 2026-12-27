@@ -113,7 +113,7 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *projec
 	assertSelectorProjection(app, false)
 	create := func(actor testworld.Actor, title, templateID string, values map[string]json.RawMessage, key string) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemmodel.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "asset", Title: title, Values: values, TaskTemplate: &workitemmodel.CreateRecordTaskTemplateInput{ExpectedTemplateID: &templateID},
 		}, key)
 		must(t, err)
@@ -127,17 +127,17 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *projec
 	create(ungrouped, "道具使用专属工序", "prop", map[string]json.RawMessage{"category": json.RawMessage(`"prop"`)}, "")
 	create(ungrouped, "背景使用兜底工序", "fallback", map[string]json.RawMessage{"category": json.RawMessage(`"background"`)}, "")
 	manual := workitemmodel.CreateWorkItemInput{TypeID: "asset", Title: "手动覆盖条件", TaskTemplate: &workitemmodel.CreateRecordTaskTemplateInput{ID: "prop"}}
-	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(ungrouped), project.ID, manual, "")
+	record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(ungrouped), project.ID, manual, "")
 	must(t, err)
 	requireCreatedTaskPack(t, record, "prop", 1)
 	manual.Title, manual.TaskTemplate = "明确跳过全部工序", &workitemmodel.CreateRecordTaskTemplateInput{Skip: true}
-	record, err = repo.WorkItems.CreateRecord(ctx, workItemActor(grouped), project.ID, manual, "")
+	record, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(grouped), project.ID, manual, "")
 	must(t, err)
 	if record.TaskTemplateApplication != nil {
 		t.Fatal("skip unexpectedly applied a task template")
 	}
 	empty := ""
-	record, err = repo.WorkItems.CreateRecord(ctx, workItemActor(grouped), project.ID, workitemmodel.CreateWorkItemInput{
+	record, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(grouped), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "task", Title: "预期无自动工序", TaskTemplate: &workitemmodel.CreateRecordTaskTemplateInput{ExpectedTemplateID: &empty},
 	}, "expect-no-pack")
 	must(t, err)
@@ -145,20 +145,20 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *projec
 		t.Fatal("empty expectation unexpectedly applied a task template")
 	}
 	hiddenFallback := workitemmodel.CreateWorkItemInput{TypeID: "scene", Title: "跳过不可见的默认工序"}
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(ungrouped), project.ID, hiddenFallback, "")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(ungrouped), project.ID, hiddenFallback, "")
 	requireDomainError(t, err, http.StatusNotFound, "task_template_not_found")
 	hiddenFallback.TaskTemplate = &workitemmodel.CreateRecordTaskTemplateInput{ExpectedTemplateID: &empty}
-	withoutPack, err := repo.WorkItems.CreateRecord(ctx, workItemActor(ungrouped), project.ID, hiddenFallback, "")
+	withoutPack, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(ungrouped), project.ID, hiddenFallback, "")
 	must(t, err)
 	if withoutPack.TaskTemplateApplication != nil {
 		t.Fatal("empty expectation applied a hidden fallback")
 	}
 	hiddenFallback.TaskTemplate.AnchorDate = "2026-11-26"
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(ungrouped), project.ID, hiddenFallback, "")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(ungrouped), project.ID, hiddenFallback, "")
 	requireDomainError(t, err, http.StatusNotFound, "task_template_not_found")
 	sceneFallbackID := "scene-fallback"
 	hiddenFallback.TaskTemplate = &workitemmodel.CreateRecordTaskTemplateInput{ExpectedTemplateID: &sceneFallbackID}
-	visibleFallback, err := repo.WorkItems.CreateRecord(ctx, workItemActor(grouped), project.ID, hiddenFallback, "")
+	visibleFallback, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(grouped), project.ID, hiddenFallback, "")
 	must(t, err)
 	requireCreatedTaskPack(t, visibleFallback, sceneFallbackID, 1)
 	_, err = repo.Identity.UpdateTenantPermissionGroup(ctx, testSubject(admin), admin.RequestID, group.ID, identityfixture.UpdateTenantPermissionGroupInput{
@@ -168,7 +168,7 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *projec
 	assertSelectorProjection(grouped, false)
 	expected := "secret"
 	request := workitemmodel.CreateWorkItemInput{TypeID: "asset", Title: "按授权默认生成", TaskTemplate: &workitemmodel.CreateRecordTaskTemplateInput{ExpectedTemplateID: &expected}}
-	replayed, err := repo.WorkItems.CreateRecord(ctx, workItemActor(grouped), project.ID, request, "secret-conditioned")
+	replayed, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(grouped), project.ID, request, "secret-conditioned")
 	must(t, err)
 	if replayed.ID != secret.ID || replayed.TaskTemplateApplication != nil || replayed.Values["clearance"] != nil {
 		t.Fatalf("conditional receipt leaked after revoke: %+v", replayed)
@@ -185,10 +185,10 @@ func exerciseTaskTemplateCreateConditions(t *testing.T, db *sql.DB, repo *projec
 		return counts
 	}
 	before := counts()
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(grouped), project.ID, hiddenFallback, "stale-hidden-fallback")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(grouped), project.ID, hiddenFallback, "stale-hidden-fallback")
 	requireDomainError(t, err, http.StatusConflict, "stale_task_template_selection")
 	request.Title = "过期预览不能提交"
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(grouped), project.ID, request, "stale-selector")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(grouped), project.ID, request, "stale-selector")
 	requireDomainError(t, err, http.StatusConflict, "stale_task_template_selection")
 	if after := counts(); before != after {
 		t.Fatalf("stale selection committed records, applications, audits or events: %v -> %v", before, after)

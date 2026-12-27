@@ -101,35 +101,8 @@ type AutomationSchedule struct {
 type AutomationCondition struct {
 	FieldID  string          `json:"fieldId,omitempty"`
 	Property string          `json:"property,omitempty"`
-	Operator string          `json:"operator,omitempty"`
-	Equals   json.RawMessage `json:"equals,omitempty"`
+	Operator string          `json:"operator"`
 	Value    json.RawMessage `json:"value,omitempty"`
-}
-
-func (condition AutomationCondition) EffectiveOperator() string {
-	if condition.Operator == "" {
-		return ConditionOperatorEquals
-	}
-	return condition.Operator
-}
-
-func (condition AutomationCondition) EffectiveOperand() json.RawMessage {
-	if len(condition.Value) > 0 {
-		return condition.Value
-	}
-	return condition.Equals
-}
-
-// Normalize keeps equals as the canonical stored operand with the default
-// operator omitted so old rules, templates and clients keep identical JSON.
-func (condition *AutomationCondition) Normalize() {
-	if condition.EffectiveOperator() == ConditionOperatorEquals {
-		condition.Operator = ""
-		if len(condition.Equals) == 0 && len(condition.Value) > 0 {
-			condition.Equals = slices.Clone(condition.Value)
-			condition.Value = nil
-		}
-	}
 }
 
 type AutomationAction struct {
@@ -283,30 +256,20 @@ type AutomationRuleInput struct {
 	Trigger          AutomationTrigger     `json:"trigger"`
 	ConditionMatch   string                `json:"conditionMatch,omitempty"`
 	Conditions       []AutomationCondition `json:"conditions,omitempty"`
-	Action           AutomationAction      `json:"action,omitzero"`
-	Actions          []AutomationAction    `json:"actions,omitempty"`
+	Actions          []AutomationAction    `json:"actions"`
 }
 
-func ResolveAutomationActions(action AutomationAction, actions []AutomationAction) ([]AutomationAction, bool, error) {
-	hasAction := !action.IsZero()
-	hasActions := actions != nil
-	if hasAction && hasActions {
-		return nil, false, errs.Invalid("invalid_automation_definition", "不能同时提供 action 和 actions")
+// NormalizeActions copies the steps so authoring never mutates the caller's rule or template.
+func NormalizeActions(actions []AutomationAction) ([]AutomationAction, error) {
+	if len(actions) < 1 || len(actions) > MaxAutomationActions {
+		return nil, errs.Invalid("invalid_automation_definition", "自动化动作数量须为 1 至 10 个")
 	}
-	if hasActions {
-		if len(actions) < 1 || len(actions) > MaxAutomationActions {
-			return nil, false, errs.Invalid("invalid_automation_definition", "自动化动作数量须为 1 至 10 个")
-		}
-		result := make([]AutomationAction, len(actions))
-		for i, step := range actions {
-			result[i] = step.Clone()
-		}
-		return result, false, nil
+	result := make([]AutomationAction, len(actions))
+	for i, step := range actions {
+		result[i] = step.Clone()
+		result[i].Normalize()
 	}
-	if hasAction {
-		return []AutomationAction{action.Clone()}, true, nil
-	}
-	return nil, false, errs.Invalid("invalid_automation_definition", "请提供 1 至 10 个自动化动作")
+	return result, nil
 }
 
 func NormalizeConditionMatch(value string) (string, error) {
@@ -320,10 +283,6 @@ func NormalizeConditionMatch(value string) (string, error) {
 	}
 }
 
-func (input AutomationRuleInput) ResolveActions() ([]AutomationAction, bool, error) {
-	return ResolveAutomationActions(input.Action, input.Actions)
-}
-
 type AutomationRule struct {
 	ID             string                `json:"id"`
 	ProjectID      string                `json:"projectId"`
@@ -332,45 +291,10 @@ type AutomationRule struct {
 	InstallationID string                `json:"installationId"`
 	Enabled        bool                  `json:"enabled"`
 	Trigger        AutomationTrigger     `json:"trigger"`
-	ConditionMatch string                `json:"conditionMatch,omitempty"`
+	ConditionMatch string                `json:"conditionMatch"`
 	Conditions     []AutomationCondition `json:"conditions"`
-	Action         AutomationAction      `json:"action,omitzero"`
 	Actions        []AutomationAction    `json:"actions"`
 	UpdatedAt      time.Time             `json:"updatedAt"`
-}
-
-func (rule AutomationRule) EffectiveConditionMatch() string {
-	if rule.ConditionMatch == ConditionMatchAny {
-		return ConditionMatchAny
-	}
-	return ConditionMatchAll
-}
-
-func (rule AutomationRule) EffectiveActions() []AutomationAction {
-	if len(rule.Actions) > 0 {
-		return rule.Actions
-	}
-	if !rule.Action.IsZero() {
-		return []AutomationAction{rule.Action}
-	}
-	return nil
-}
-
-// SyncActions keeps Actions populated and exposes Action only for single-step rules.
-func (rule *AutomationRule) SyncActions() {
-	actions := rule.EffectiveActions()
-	rule.Actions = actions
-	if len(actions) == 1 {
-		rule.Action = actions[0]
-	} else {
-		rule.Action = AutomationAction{}
-	}
-	if rule.ConditionMatch == "" {
-		rule.ConditionMatch = ConditionMatchAll
-	}
-	if rule.Conditions == nil {
-		rule.Conditions = []AutomationCondition{}
-	}
 }
 
 type AutomationNotificationRecipient struct {
@@ -410,43 +334,9 @@ type AutomationTemplate struct {
 	ID             string                `json:"id"`
 	Name           string                `json:"name"`
 	Trigger        AutomationTrigger     `json:"trigger"`
-	ConditionMatch string                `json:"conditionMatch,omitempty"`
+	ConditionMatch string                `json:"conditionMatch"`
 	Conditions     []AutomationCondition `json:"conditions"`
-	Action         AutomationAction      `json:"action,omitzero"`
-	Actions        []AutomationAction    `json:"actions,omitempty"`
-}
-
-func (template AutomationTemplate) EffectiveConditionMatch() string {
-	if template.ConditionMatch == ConditionMatchAny {
-		return ConditionMatchAny
-	}
-	return ConditionMatchAll
-}
-
-func (template AutomationTemplate) EffectiveActions() []AutomationAction {
-	if len(template.Actions) > 0 {
-		return template.Actions
-	}
-	if !template.Action.IsZero() {
-		return []AutomationAction{template.Action}
-	}
-	return nil
-}
-
-// SyncActions stores single-step presets in Action only so unchanged old
-// templates keep their exact serialized form and digest.
-func (template *AutomationTemplate) SyncActions() {
-	actions := template.EffectiveActions()
-	if len(actions) == 1 {
-		template.Action = actions[0]
-		template.Actions = nil
-	} else {
-		template.Action = AutomationAction{}
-		template.Actions = actions
-	}
-	if template.ConditionMatch != ConditionMatchAny {
-		template.ConditionMatch = ""
-	}
+	Actions        []AutomationAction    `json:"actions"`
 }
 
 func CloneAutomationCollectionFilters(filters []AutomationCollectionFilter) []AutomationCollectionFilter {
@@ -474,6 +364,13 @@ func IsScheduledTrigger(trigger AutomationTrigger) bool {
 }
 
 func (trigger *AutomationTrigger) NormalizeSelectors() {
+	if trigger.Deadline != nil && trigger.Deadline.Recurrence != nil && trigger.Deadline.Recurrence.StopWhen != nil {
+		deadline := *trigger.Deadline
+		recurrence := *deadline.Recurrence
+		recurrence.StopWhen = NormalizeConditions(recurrence.StopWhen)
+		deadline.Recurrence = &recurrence
+		trigger.Deadline = &deadline
+	}
 	trigger.NodeIDs = slices.Clone(trigger.NodeIDs)
 	slices.Sort(trigger.NodeIDs)
 	if trigger.Collection != nil && len(trigger.Collection.Filters) > 0 {
@@ -516,7 +413,10 @@ func NormalizeConditions(conditions []AutomationCondition) []AutomationCondition
 	}
 	result := slices.Clone(conditions)
 	for i := range result {
-		result[i].Normalize()
+		if result[i].Operator == "" {
+			result[i].Operator = ConditionOperatorEquals
+		}
+		result[i].Value = slices.Clone(result[i].Value)
 	}
 	return result
 }

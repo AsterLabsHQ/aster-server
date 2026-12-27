@@ -103,7 +103,6 @@ func checkRuntimeSnapshot(ctx context.Context, db *sql.DB, service string, check
 	// Resolve only the first effective schema. An unqualified view name could
 	// instead resolve to a different Ones installation later in the search path.
 	view := pgx.Identifier{schema.String, "runtime_schema_status"}.Sanitize()
-	// Select the whole row so an installed B2 view need not have B3 columns.
 	var raw []byte
 	err = tx.QueryRowContext(ctx, `SELECT pg_catalog.to_jsonb(runtime_schema_status) FROM `+view).Scan(&raw)
 	if err != nil {

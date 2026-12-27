@@ -61,7 +61,7 @@ func TestReviewElementDeliverablesOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(title string, highload bool) workitemmodel.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: title,
+		item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: title,
 			Values:          map[string]json.RawMessage{"highload": json.RawMessage(map[bool]string{true: "true", false: "false"}[highload])},
 			RoleAssignments: map[string][]string{"pm": {admin.MemberID}}}, "")
 		must(t, err)

@@ -9,7 +9,7 @@ import (
 )
 
 func TestNodeConfirmationRequiresChangedOpinionAfterFailure(t *testing.T) {
-	node := configmodel.ProjectWorkflowNode{Completion: "any", Conclusion: &configmodel.ProjectNodeConclusion{
+	node := configmodel.ProjectWorkflowNode{Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, Conclusion: &configmodel.ProjectNodeConclusion{
 		Comment: NodeConclusionCommentNone,
 		Options: []configmodel.ProjectNodeConclusionOption{
 			{ID: "passed", Name: "通过", Outcome: NodeConclusionPassed},
@@ -39,7 +39,7 @@ func TestNodeConfirmationRequiresChangedOpinionAfterFailure(t *testing.T) {
 }
 
 func TestNodeConfirmationAppliesRequiredElementEvidence(t *testing.T) {
-	node := configmodel.ProjectWorkflowNode{Completion: "all", Conclusion: &configmodel.ProjectNodeConclusion{
+	node := configmodel.ProjectWorkflowNode{Completion: "all", AssigneeMode: NodeAssigneeModeRoleLinked, Conclusion: &configmodel.ProjectNodeConclusion{
 		Comment: NodeConclusionCommentNone, Overall: NodeConclusionOverallRule, RequirePass: true,
 		Options: []configmodel.ProjectNodeConclusionOption{
 			{ID: "approved", Name: "Approved", Outcome: NodeConclusionPassed},

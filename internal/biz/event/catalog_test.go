@@ -12,12 +12,12 @@ func TestImportCompletedCatalog(t *testing.T) {
 		if entry.Type != RecordImportCompletedEvent {
 			continue
 		}
-		required := []string{"importId", "typeId", "status", "totalRows", "createdRows", "failedRows", "skippedRows"}
+		required := []string{"importId", "mode", "typeId", "status", "totalRows", "createdRows", "updatedRows", "unchangedRows", "failedRows", "skippedRows"}
 		if !slices.Equal(entry.DataSchema["required"].([]string), required) {
-			t.Fatalf("legacy fields changed: %v", entry.DataSchema)
+			t.Fatalf("unexpected required fields: %v", entry.DataSchema)
 		}
 		properties := entry.DataSchema["properties"].(map[string]any)
-		for _, name := range []string{"mode", "updatedRows", "unchangedRows"} {
+		for _, name := range required {
 			if !slices.Contains(entry.Fields, name) || properties[name] == nil {
 				t.Errorf("missing field %s", name)
 			}
@@ -61,11 +61,23 @@ func TestImportCompletedCatalog(t *testing.T) {
 			}
 		}
 		checkProjection(10)
-		delete(envelope.Data, "mode")
-		delete(envelope.Data, "updatedRows")
-		delete(envelope.Data, "unchangedRows")
+		envelope.Data["mode"] = json.RawMessage(`"create"`)
 		envelope.Data["createdRows"] = json.RawMessage("98")
-		checkProjection(7)
+		envelope.Data["updatedRows"] = json.RawMessage("0")
+		envelope.Data["unchangedRows"] = json.RawMessage("0")
+		checkProjection(10)
+		for _, field := range required {
+			value := envelope.Data[field]
+			delete(envelope.Data, field)
+			payload, err := json.Marshal(envelope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ProjectSubscriptionEvent(payload); err == nil {
+				t.Errorf("accepted completion without %s", field)
+			}
+			envelope.Data[field] = value
+		}
 		return
 	}
 	t.Fatal("missing import completion event")

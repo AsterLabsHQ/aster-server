@@ -75,7 +75,7 @@ func NewAutomationRepo(db *sql.DB, crossSpaceHooks crossspacetx.Hooks, workItems
 			},
 			CollectionAudience: func(ctx context.Context, tx *sql.Tx, caller automationmodel.Actor, rule automationtx.AutomationRuleRevision, revision int64) (automationmodel.CollectionPreviewAudience, error) {
 				return workitem.LoadAutomationCollectionPreviewAudienceTx(ctx, tx, caller, rule, func() error {
-					return definition.ValidateAutomationExecutionDefinitionTx(ctx, tx, rule.TenantID, rule.ProjectID, revision, rule.Trigger, rule.EffectiveConditionMatch(), rule.Conditions, rule.EffectiveActions())
+					return definition.ValidateAutomationExecutionDefinitionTx(ctx, tx, rule.TenantID, rule.ProjectID, revision, rule.Trigger, rule.ConditionMatch, rule.Conditions, rule.Actions)
 				})
 			},
 			LoadChannelReceipts: notification.LoadAutomationRunChannelDeliveriesTx,

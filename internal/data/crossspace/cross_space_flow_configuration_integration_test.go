@@ -164,9 +164,9 @@ func TestCrossSpaceFlowConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = crossSpace.ListCrossSpaceFlows(ctx, crossSpaceActor(sender), sourceProject.ID, relation.ID)
 	requireDomainError(t, err, http.StatusNotFound, "space_not_found")
-	from, err := world.WorkItems.CreateRecord(ctx, workItemActor(sender), sourceProject.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "来源缺陷"}, "")
+	from, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(sender), sourceProject.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "来源缺陷"}, "")
 	must(t, err)
-	to, err := world.WorkItems.CreateRecord(ctx, workItemActor(receiver), targetProject.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "目标缺陷"}, "")
+	to, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(receiver), targetProject.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "目标缺陷"}, "")
 	must(t, err)
 	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(sender), sourceProject.ID, from.ID, crossspacemodel.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: targetProject.ID, TargetRecordID: to.ID,

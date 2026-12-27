@@ -80,7 +80,7 @@ func TestMetricChartSnapshotTransport(t *testing.T) {
 	data := &metricChartSnapshotsHTTPStore{result: viewsmodel.MetricChartSnapshot{
 		MetricChartSnapshotSummary: summary, Chart: ref, Available: true,
 		Result: &viewsmodel.MetricChartSnapshotResult{
-			Buckets: []viewsmodel.PanoramaMetricBucket{{RowCount: 1, Values: map[string]*string{"count": &count, "effort": &total, "missing": nil}}},
+			Buckets: []viewsmodel.PanoramaMetricBucket{{Keys: []*string{}, RowCount: 1, Values: map[string]*string{"count": &count, "effort": &total, "missing": nil}}},
 			Display: viewsmodel.MetricChartDisplay{Type: "table"},
 		},
 	}}

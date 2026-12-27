@@ -54,7 +54,7 @@ func TestDisabledTaskTemplateTargetsOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(input workitemmodel.CreateWorkItemInput) (workitemmodel.Record, error) {
 		input.TypeID = "parent"
-		return repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, "")
+		return repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, input, "")
 	}
 	prior, err := create(workitemmodel.CreateWorkItemInput{Title: "存量父事项", TaskTemplate: &workitemmodel.CreateRecordTaskTemplateInput{Skip: true}})
 	must(t, err)

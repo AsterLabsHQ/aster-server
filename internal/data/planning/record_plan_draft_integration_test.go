@@ -42,14 +42,14 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 	}
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reviewAdmin.MemberID, "admin")
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "交付计划",
+	root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "交付计划",
 		RoleAssignments: map[string][]string{"lead": {publisher.MemberID}, "developer": {editor.MemberID}}}, "")
 	must(t, err)
 	dates := func(day string) planningbiz.Schedule { return planningbiz.Schedule{StartDate: day, DueDate: day} }
 	createTask := func(title, day string) workitemmodel.Record {
 		t.Helper()
 		schedule := dates(day)
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "plan-task", Title: title, OwnerID: root.ID, Schedule: (*workitemmodel.Schedule)(&schedule)}, "")
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "plan-task", Title: title, OwnerID: root.ID, Schedule: (*workitemmodel.Schedule)(&schedule)}, "")
 		must(t, err)
 		return record
 	}
@@ -88,7 +88,7 @@ func TestRecordPlanSharedDraftPublicationOnPostgres(t *testing.T) {
 			SourceRowID: node("build"), SourceDate: "finish", TargetRowID: task(pack.ID), TargetDate: "start",
 		}}})
 	must(t, err)
-	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5},
+	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1, 2, 3, 4, 5},
 		Rules: []planningfixture.WorkCalendarRule{{Date: "2027-01-14", Working: false}}})
 	must(t, err)
 

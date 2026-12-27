@@ -34,7 +34,7 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 
 	createStatusTask := func(title string) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: title}, "")
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: title}, "")
 		must(t, err)
 		return record
 	}
@@ -67,7 +67,7 @@ func TestTaskDependencyRuntimeOnPostgres(t *testing.T) {
 		t.Fatalf("blocked completion changed the record: %+v", unchanged)
 	}
 
-	nodeDependent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemmodel.CreateWorkItemInput{
+	nodeDependent, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), project.ID, workitemmodel.CreateWorkItemInput{
 		Title: "节点完成依赖任务", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "qa": {actor.MemberID}},
 	}, "")

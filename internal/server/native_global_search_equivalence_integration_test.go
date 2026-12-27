@@ -627,8 +627,9 @@ func TestGlobalSearchEquivalenceHighHitCapOnPostgres(t *testing.T) {
 			FROM inserted JOIN fixture USING (id)
 			WHERE $7::bool AND fixture.n % 50 = 0
 		)
-		INSERT INTO record_comments (tenant_id, project_id, record_id, author_member_id, body, created_at, updated_at)
-		SELECT inserted.tenant_id, inserted.project_id, inserted.id, $3,
+		INSERT INTO record_comments (id, tenant_id, project_id, record_id, author_member_id, body, created_at, updated_at)
+		SELECT ('0199f003-0000-7000-8000-' || lpad(to_hex(fixture.n), 12, '0'))::uuid,
+			inserted.tenant_id, inserted.project_id, inserted.id, $3,
 			CASE WHEN fixture.n % 620 BETWEEN 76 AND 90 THEN '评论里含 **jkps** 批注 ' || fixture.code
 				ELSE '评论里含 **批量高命中** 批注 ' || fixture.code END,
 			inserted.created_at + interval '10 minutes', inserted.created_at + interval '10 minutes'
@@ -648,7 +649,7 @@ func TestGlobalSearchEquivalenceHighHitCapOnPostgres(t *testing.T) {
 	// Application granted both projLow and projHigh.
 	appScopes := []string{openplatformbiz.ApplicationScopeWorkItemsRead, openplatformbiz.ApplicationScopeProjectsRead}
 	cred := installViewFixtureApp(t, repo, admin, projLow, "高命中等价应用", "viewer", appScopes)
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, cred.Installation.ID, projHigh.ID, "viewer")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, cred.Installation.ID, projHigh.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	must(t, err)
 	appActor := issueViewFixtureApp(t, repo, cred, appScopes)
 

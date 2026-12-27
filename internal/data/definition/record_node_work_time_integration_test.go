@@ -45,7 +45,7 @@ func TestRequiredNodeWorkTimeOnPostgres(t *testing.T) {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, who.MemberID, "editor")
 		must(t, err)
 	}
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "工时提交验证",
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "工时提交验证",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {reviewer.MemberID, peer.MemberID}, "qa": {admin.MemberID}},
 	}, "")
 	must(t, err)
@@ -177,7 +177,7 @@ func TestRequiredNodeWorkTimeMigrationGuardOnPostgres(t *testing.T) {
 	first := publishDefinitionTemplate(t, repo, admin, space.ID, definition)
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{Name: "仍保有停用类型的项目", SpaceID: space.ID, TemplateID: first.ID, TemplateRevision: first.Revision})
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "停用前的工作项"}, "")
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "停用前的工作项"}, "")
 	must(t, err)
 	draft := definition
 	newFlow := projectfixture.NodeFlowDefinition().Workflows[0]

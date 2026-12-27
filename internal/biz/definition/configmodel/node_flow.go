@@ -84,11 +84,11 @@ type ProjectWorkflowNode struct {
 	RequireActualWorkTime      bool                     `json:"requireActualWorkTime,omitempty"`
 	TrackUnscheduled           bool                     `json:"trackUnscheduled,omitempty"`
 	ScheduleRequired           bool                     `json:"scheduleRequired,omitempty"`
-	AssigneeMode               string                   `json:"assigneeMode,omitempty"`
+	AssigneeMode               string                   `json:"assigneeMode"`
 	AssigneeDefaults           *NodeAssigneeDefaults    `json:"assigneeDefaults,omitempty"`
 	PlanDeliverables           *ProjectPlanDeliverables `json:"planDeliverables,omitempty"`
 	Issues                     *ProjectNodeReviewIssues `json:"issues,omitempty"`
-	DefaultScheduleMode        string                   `json:"defaultScheduleMode,omitempty"`
+	DefaultScheduleMode        string                   `json:"defaultScheduleMode"`
 	RoleIDs                    []string                 `json:"roleIds"`
 	TrimRoleIDs                []string                 `json:"trimRoleIds,omitempty"`
 	FormID                     string                   `json:"formId,omitempty"`

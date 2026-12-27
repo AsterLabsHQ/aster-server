@@ -87,7 +87,7 @@ func TestWorkflowTaskResourcesOnPostgres(t *testing.T) {
 	}
 	createParent := func(project definitionmodel.Project, title string) workitemmodel.Record {
 		t.Helper()
-		parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+		parent, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "deliverable", Title: title, RoleAssignments: map[string][]string{"reviewer": {editor.MemberID}},
 		}, "")
 		must(t, err)

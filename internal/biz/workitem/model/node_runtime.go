@@ -458,14 +458,6 @@ func ProjectRecordNodeFlow(record Record, flow RecordFlowSnapshot, state RecordN
 	}
 }
 
-// EffectiveNodeAssigneeMode returns node.AssigneeMode defaulting to role_linked.
-func EffectiveNodeAssigneeMode(node configmodel.ProjectWorkflowNode) string {
-	if node.AssigneeMode == "" {
-		return NodeAssigneeModeRoleLinked
-	}
-	return node.AssigneeMode
-}
-
 // ContainsNodeRole reports whether memberID holds any role in roles.
 func ContainsNodeRole(roles []string, assignments map[string][]string, memberID string) bool {
 	return slices.ContainsFunc(roles, func(role string) bool { return slices.Contains(assignments[role], memberID) })
@@ -474,7 +466,7 @@ func ContainsNodeRole(roles []string, assignments map[string][]string, memberID 
 // RecordNodeAssigneesFromEditors resolves eligible node assignees from project editors.
 func RecordNodeAssigneesFromEditors(roles map[string][]string, node configmodel.ProjectWorkflowNode, explicit, editors []string) map[string]bool {
 	eligible := make(map[string]bool)
-	mode := EffectiveNodeAssigneeMode(node)
+	mode := node.AssigneeMode
 	for _, memberID := range editors {
 		assigned := slices.Contains(explicit, memberID)
 		if mode == NodeAssigneeModeRoleLinked {
@@ -494,7 +486,7 @@ func RecordNodeAssigneesReady(node configmodel.ProjectWorkflowNode, roles map[st
 	if len(eligible) == 0 {
 		return false
 	}
-	if EffectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked {
+	if node.AssigneeMode != NodeAssigneeModeRoleLinked {
 		return true
 	}
 	for _, role := range node.RoleIDs {
@@ -514,7 +506,7 @@ func RecordNodeAssigneePhaseEditable(node configmodel.ProjectWorkflowNode, recor
 
 // EditableRecordNodeAssignees reports whether a non-role-linked node can have explicit assignees edited.
 func EditableRecordNodeAssignees(node configmodel.ProjectWorkflowNode, record Record, flow RecordFlowSnapshot, phase string, managesRestricted bool) bool {
-	return EffectiveNodeAssigneeMode(node) != NodeAssigneeModeRoleLinked &&
+	return node.AssigneeMode != NodeAssigneeModeRoleLinked &&
 		RecordNodeAssigneePhaseEditable(node, record, flow, phase, managesRestricted)
 }
 
@@ -531,7 +523,7 @@ func ActiveNodeAssigneeRoles(node configmodel.ProjectWorkflowNode, record Record
 
 // AssignableRecordNodeMembers filters editors to those allowed for node's assignee mode.
 func AssignableRecordNodeMembers(node configmodel.ProjectWorkflowNode, roles map[string][]string, editors []string) []string {
-	if EffectiveNodeAssigneeMode(node) == NodeAssigneeModeDirect {
+	if node.AssigneeMode == NodeAssigneeModeDirect {
 		return editors
 	}
 	var allowed []string
@@ -545,7 +537,7 @@ func AssignableRecordNodeMembers(node configmodel.ProjectWorkflowNode, roles map
 
 // ResolveNodeAssigneeDefaults evaluates node's default assignee rules for record.
 func ResolveNodeAssigneeDefaults(node configmodel.ProjectWorkflowNode, record Record, businessLineKey string, bindings map[string][]string) ([]string, error) {
-	mode := EffectiveNodeAssigneeMode(node)
+	mode := node.AssigneeMode
 	defaults := node.AssigneeDefaults
 	if defaults == nil || node.Completion == AutomaticNodeCompletion || (mode != NodeAssigneeModeDirect && mode != NodeAssigneeModeRoleScope) {
 		return nil, nil
@@ -927,7 +919,7 @@ func CanBusinessLineDelegateNodeAction(role string, node configmodel.ProjectWork
 
 // RecordNodeOwnerRequired returns the 403 domain error for acting on an unowned node.
 func RecordNodeOwnerRequired(node configmodel.ProjectWorkflowNode) error {
-	if EffectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked {
+	if node.AssigneeMode == NodeAssigneeModeRoleLinked {
 		return errs.Forbidden("node_role_required", "当前成员须分配到此节点的负责人角色")
 	}
 	return errs.Forbidden("node_assignee_required", "当前成员须分配为此节点的负责人")
@@ -935,7 +927,7 @@ func RecordNodeOwnerRequired(node configmodel.ProjectWorkflowNode) error {
 
 // RecordNodeOwnerUnassigned returns the 409 domain error for an unassigned countersign node.
 func RecordNodeOwnerUnassigned(node configmodel.ProjectWorkflowNode) error {
-	if EffectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked {
+	if node.AssigneeMode == NodeAssigneeModeRoleLinked {
 		return errs.Conflict("node_role_unassigned", "会签节点的每个负责人角色须至少分配一名具有项目写权限的成员")
 	}
 	return errs.Conflict("node_assignee_unassigned", "请先为会签节点分配至少一名有效负责人")

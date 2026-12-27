@@ -9,11 +9,11 @@ import (
 func TestFileStoreConfigurationByRole(t *testing.T) {
 	env := map[string]string{
 		"ONES_DATABASE_URL":     "postgres://ones:fixture@127.0.0.1:5432/ones_test",
-		"ONES_FILESTORE_DRIVER": "local",
+		"ONES_FILESTORE_DRIVER": "unsupported",
 	}
 	for _, role := range []Role{RoleServe, RoleWorkflowJobs} {
 		if _, err := Load(role, envFromMap(env)); err == nil || !strings.Contains(err.Error(), "must be s3 or unset") {
-			t.Fatalf("%s did not reject the legacy local backend: %v", role, err)
+			t.Fatalf("%s did not reject an unsupported backend: %v", role, err)
 		}
 	}
 	if cfg, err := Load(RoleAutomation, envFromMap(env)); err != nil || cfg.FileStore.Driver != "" {

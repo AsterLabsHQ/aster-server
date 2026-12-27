@@ -112,7 +112,7 @@ func TestProjectNodeResourcesOnPostgres(t *testing.T) {
 		Name: "采用首个审核模板", SpaceID: source.ID, TemplateID: template.ID, TemplateRevision: first.Revision,
 	})
 	must(t, err)
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{Title: "旧流程实例", TypeID: "issue"}, "")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{Title: "旧流程实例", TypeID: "issue"}, "")
 	must(t, err)
 }
 

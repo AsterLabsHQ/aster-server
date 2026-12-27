@@ -52,7 +52,7 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *projectfixtu
 	config.Modules[1].VisibleGroupIDs = []string{group.ID}
 	config, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: "数据权限独立"}, "")
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: "数据权限独立"}, "")
 	must(t, err)
 	checkWorkspace := func(actor testworld.Actor, want int) {
 		t.Helper()
@@ -70,7 +70,7 @@ func exerciseModuleVisibilityGroups(t *testing.T, db *sql.DB, repo *projectfixtu
 	checkWorkspace(admin, 2)
 	checkWorkspace(grouped, 2)
 	checkWorkspace(ungrouped, 1)
-	template, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(admin), configmodel.CreateTemplateInput{Name: "模块权限模板", ProjectID: project.ID})
+	template, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(admin), configmodel.CreateTemplateInput{Name: "模块权限模板", ProjectID: project.ID})
 	must(t, err)
 	// Templates belong to the space, so its members can read them.
 	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForTest(admin), project.SpaceID, ungrouped.MemberID, "member")
@@ -131,7 +131,7 @@ func exerciseModuleTemplateCompatibility(t *testing.T, repo *projectfixture.Worl
 	if config.Modules == nil || len(config.Modules) != 0 {
 		t.Fatalf("explicit empty module array did not clear existing modules: %+v", config.Modules)
 	}
-	template, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(actor), configmodel.CreateTemplateInput{Name: "有类型无模块", ProjectID: builtIn.ID})
+	template, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(actor), configmodel.CreateTemplateInput{Name: "有类型无模块", ProjectID: builtIn.ID})
 	must(t, err)
 	clone, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{Name: "无模块副本", SpaceID: builtIn.SpaceID, TemplateID: template.ID})
 	must(t, err)
@@ -202,7 +202,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *projectfixture.W
 	_, err = db.ExecContext(ctx, `INSERT INTO projects (tenant_id,id,name,space_id) VALUES ('modules-other', $1, '同 ID 项目', $1)`, project.ID)
 	must(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO project_views (tenant_id,project_id,id,created_by_member_id,visibility,revision,settings)
-		VALUES ('modules-other',$1,'other-tenant-view',$2,'shared',1,'{"name":"跨租户视图","visibility":"shared","criteriaAudience":"view_readers","typeId":"ticket","mode":"list"}')`,
+		VALUES ('modules-other',$1,'other-tenant-view',$2,'shared',1,'{"scope":"condition","name":"跨租户视图","visibility":"shared","criteriaAudience":"view_readers","typeId":"ticket","mode":"list"}')`,
 		project.ID, actor.MemberID)
 	must(t, err)
 	for _, id := range []string{personal.ID, wrongType.ID, foreignView.ID, "other-tenant-view"} {
@@ -244,7 +244,7 @@ func exerciseModuleDefaultViews(t *testing.T, db *sql.DB, repo *projectfixture.W
 		t.Fatalf("database did not prevent deleting a referenced view: %v", err)
 	}
 
-	template, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(actor), configmodel.CreateTemplateInput{Name: "克隆模块视图", ProjectID: project.ID})
+	template, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(actor), configmodel.CreateTemplateInput{Name: "克隆模块视图", ProjectID: project.ID})
 	must(t, err)
 	renamed := board.ViewInput
 	renamed.Name = "已经改名的源视图"

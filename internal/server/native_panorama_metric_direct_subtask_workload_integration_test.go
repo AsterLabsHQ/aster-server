@@ -148,12 +148,12 @@ func TestPanoramaDirectSubtaskWorkloadOnPostgres(t *testing.T) {
 	assertBucket(team, otherProject.ID, first.MemberID, 1, "35", "35")
 	without := input
 	without.IncludeDirectSubtasks = false
-	legacy, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, analyst), view.ID, without)
+	directOnly, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, analyst), view.ID, without)
 	must(t, err)
-	if len(legacy.Buckets) != 2 {
-		t.Fatalf("omitting expansion changed direct-source behavior: %+v", legacy)
+	if len(directOnly.Buckets) != 2 {
+		t.Fatalf("omitting expansion changed direct-source behavior: %+v", directOnly)
 	}
-	assertBucket(legacy, project.ID, first.MemberID, 1, "22", "22")
+	assertBucket(directOnly, project.ID, first.MemberID, 1, "22", "22")
 	personal := input
 	personal.Object = "work_item_personal_workload"
 	mine, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, first), view.ID, personal)

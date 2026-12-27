@@ -1113,6 +1113,7 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 	}
 	panoramaID := "bench-panorama-view"
 	panoramaSettings := map[string]any{
+		"scope":      "condition",
 		"name":       "Bench Panorama View",
 		"spaceId":    space0,
 		"visibility": "shared",
@@ -1209,6 +1210,7 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 	proj0 := projectIDs[0]
 	pvID := "bench-project-view"
 	pvSettings := map[string]any{
+		"scope":            "condition",
 		"name":             "Bench Requirements Metrics View",
 		"typeId":           "requirement",
 		"mode":             "metrics",
@@ -1388,9 +1390,9 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 	// D. Split the database-wide automation budget across tenant-local projects.
 	autoCount := scale.AutomationProjects
 	trigger1 := `{"eventType":"work_item.node_activated","typeId":"requirement","workflowId":"requirement-node-flow"}`
-	action1 := `{"kind":"send_notification","recipients":[{"kind":"trigger_node_assignees"}],"notificationTemplate":{"title":"待处理节点：{{node}}","paragraphs":["{{workItem.title}} 已流转至你负责的节点。"]}}`
+	actions1 := `[{"kind":"send_notification","recipients":[{"kind":"trigger_node_assignees"}],"notificationTemplate":{"title":"待处理节点：{{node}}","paragraphs":["{{workItem.title}} 已流转至你负责的节点。"]}}]`
 	trigger2 := `{"eventType":"work_item.assignees_changed","typeId":"requirement"}`
-	action2 := `{"kind":"send_notification","recipients":[{"kind":"record_assignees","addedOnly":true}],"notificationTemplate":{"title":"你被设为需求负责人","paragraphs":["你是 {{workItem.title}} 的新增负责人。"]}}`
+	actions2 := `[{"kind":"send_notification","recipients":[{"kind":"record_assignees","addedOnly":true}],"notificationTemplate":{"title":"你被设为需求负责人","paragraphs":["你是 {{workItem.title}} 的新增负责人。"]}}]`
 
 	for i := 0; i < autoCount; i++ {
 		pid := projectIDs[i]
@@ -1401,19 +1403,19 @@ func seedAnalyticsAndAutomation(ctx context.Context, conn *pgx.Conn, rng *seedRN
 			return fmt.Errorf("lookup automation auth id for %s: %w", pid, err)
 		}
 		for _, rule := range []struct {
-			ruleID, presetID, name, trigger, action string
+			ruleID, presetID, name, trigger, actions string
 		}{
-			{fmt.Sprintf("rule-node-%04d", i), "notify-node-assignees", "节点流转后通知负责人", trigger1, action1},
-			{fmt.Sprintf("rule-assign-%04d", i), "notify-added-assignees", "工作项新增负责人通知", trigger2, action2},
+			{fmt.Sprintf("rule-node-%04d", i), "notify-node-assignees", "节点流转后通知负责人", trigger1, actions1},
+			{fmt.Sprintf("rule-assign-%04d", i), "notify-added-assignees", "工作项新增负责人通知", trigger2, actions2},
 		} {
 			if _, err := conn.Exec(ctx,
 				`WITH rule AS (
 					INSERT INTO automation_rules (tenant_id, project_id, id, current_revision) VALUES ($1, $2, $3, 1)
 				)
 				INSERT INTO automation_rule_revisions
-				 (tenant_id, project_id, rule_id, revision, name, installation_id, authorization_id, enabled, trigger, conditions, action, start_position, created_by_member_id, created_at)
-				 VALUES ($1, $2, $3, 1, $4, $5, $6, true, $7::jsonb, '[]'::jsonb, $8::jsonb, 0, $9, $10)`,
-				tenantID, pid, rule.ruleID, rule.name, instID, authID, rule.trigger, rule.action, adminID, benchBaseTime); err != nil {
+				 (tenant_id, project_id, rule_id, revision, name, installation_id, authorization_id, enabled, trigger, condition_match, conditions, actions, start_position, created_by_member_id, created_at)
+				 VALUES ($1, $2, $3, 1, $4, $5, $6, true, $7::jsonb, 'all', '[]'::jsonb, $8::jsonb, 0, $9, $10)`,
+				tenantID, pid, rule.ruleID, rule.name, instID, authID, rule.trigger, rule.actions, adminID, benchBaseTime); err != nil {
 				return fmt.Errorf("insert automation rule %s: %w", rule.ruleID, err)
 			}
 			if _, err := conn.Exec(ctx,

@@ -90,7 +90,7 @@ func (s *Service) CopyWorkItem(ctx context.Context, actor workitembiz.Actor, pro
 	if s.recordCreation == nil {
 		return workitembiz.CopyWorkItemResult{}, errors.New("work item creation use case not configured")
 	}
-	scope := newIdempotencyReceiptScope(actor, projectID, copyRecordOperation, key)
+	scope := workitemmodel.NewIdempotencyReceiptScope(actor, projectID, copyRecordOperation, key)
 	digest := sha256.Sum256(digestBody)
 
 	// Copying subtasks touches multiple items and number series, so start with
@@ -104,7 +104,7 @@ func (s *Service) CopyWorkItem(ctx context.Context, actor workitembiz.Actor, pro
 }
 
 func (s *Service) copyWorkItemTx(ctx context.Context, actor workitembiz.Actor, projectID, sourceID string,
-	titleOverride *string, includeSubtasks bool, scope idempotencyReceiptScope, digest [sha256.Size]byte, allowShared bool,
+	titleOverride *string, includeSubtasks bool, scope workitemmodel.IdempotencyReceiptScope, digest [sha256.Size]byte, allowShared bool,
 ) (workitembiz.CopyWorkItemResult, error) {
 	var result workitembiz.CopyWorkItemResult
 	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
@@ -132,7 +132,7 @@ func (s *Service) copyWorkItemTx(ctx context.Context, actor workitembiz.Actor, p
 			return err
 		}
 		access.projectDefinitions = make(recordProjectDefinitions)
-		if scope.key != "" {
+		if scope.Key != "" {
 			if err := lockIdempotencyReceiptScope(ctx, tx, scope); err != nil {
 				return err
 			}
@@ -298,7 +298,7 @@ func (s *Service) copyWorkItemTx(ctx context.Context, actor workitembiz.Actor, p
 			return err
 		}
 		droppedIDs := uniqueDroppedFieldIDs(droppedRefs)
-		if scope.key != "" {
+		if scope.Key != "" {
 			receipt := copyRecordReceipt{
 				createRecordReceipt: createRecordReceipt{
 					Record:           recordReceipt(projected, createdRoot.Values),
@@ -448,20 +448,20 @@ func (access recordAccess) loadCopyableSubtasks(ctx context.Context, rootID stri
 	return ordered, nil
 }
 
-func (s *Service) replayCopyRecord(ctx context.Context, access recordAccess, scope idempotencyReceiptScope, digest [sha256.Size]byte) (*workitembiz.CopyWorkItemResult, error) {
+func (s *Service) replayCopyRecord(ctx context.Context, access recordAccess, scope workitemmodel.IdempotencyReceiptScope, digest [sha256.Size]byte) (*workitembiz.CopyWorkItemResult, error) {
 	accepted, err := lookupIdempotencyReceipt(ctx, access.tx, scope)
 	if err != nil || accepted == nil {
 		return nil, err
 	}
 	var previous copyRecordReceipt
-	if err := json.Unmarshal(accepted.response, &previous); err != nil {
+	if err := json.Unmarshal(accepted.Response, &previous); err != nil {
 		return nil, err
 	}
 	record, err := s.projectRecordReplay(ctx, access.tx, access, access.actor.TenantID(), access.projectID, previous.Record, false, previous.TaskTemplateSelectorFieldID)
 	if err != nil {
 		return nil, err
 	}
-	if err := accepted.requireHash(digest, idempotencyConflictMessage); err != nil {
+	if err := accepted.RequireHash(digest, idempotencyConflictMessage); err != nil {
 		return nil, err
 	}
 	if !previous.WorkItemRevision.Valid() {

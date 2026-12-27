@@ -44,14 +44,14 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 		Values:   map[string]json.RawMessage{"asset_class": json.RawMessage(`"character"`)},
 		Schedule: &workitemmodel.Schedule{StartDate: "2026-12-01", EstimateMinutes: &assetMinutes},
 	}
-	asset, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, assetInput, "")
+	asset, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, assetInput, "")
 	must(t, err)
 	assetInput.Title = "准备删除的已归档素材"
-	archived, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, assetInput, "")
+	archived, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, assetInput, "")
 	must(t, err)
 	archived, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, archived.ID, lifecycleFixtureRevision(t, world, admin, project.ID, archived.ID), true)
 	must(t, err)
-	shot, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "shot", Title: "引用待删素材的镜头"}, "")
+	shot, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "shot", Title: "引用待删素材的镜头"}, "")
 	must(t, err)
 	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.Link{RelationID: "cast", SourceID: shot.ID, TargetID: asset.ID})
 	must(t, err)
@@ -235,7 +235,7 @@ func TestRecordRecycleBinOnPostgres(t *testing.T) {
 		input := assetInput
 		input.Title = "仅回收站中还有指派的工作项"
 		input.AssigneeIDs = []string{editor.MemberID, otherAdmin.MemberID}
-		item, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
+		item, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
 		must(t, err)
 		must(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, lifecycleFixtureRevision(t, world, admin, project.ID, item.ID)))
 		tombstone := recycleFixtureRevision(t, world, admin, project.ID, item.ID)
@@ -272,7 +272,7 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	project, err := createAPITestProjectInOwnSpace(t, world, admin, configmodel.CreateProjectInput{Name: "回收站依赖", TemplateID: "software"})
 	must(t, err)
-	parent, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "拥有子任务的需求"}, "")
+	parent, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "拥有子任务的需求"}, "")
 	must(t, err)
 	pack, err := world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, admin), project.ID, parent.ID, "requirement_delivery", planningmodel.CreateTaskTemplateApplyInput{})
 	must(t, err)
@@ -324,7 +324,7 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 			project, err := createAPITestProjectFromTemplate(t, ctx, world, admin, configmodel.CreateProjectInput{
 				Name: name, SpaceID: space.ID}, release)
 			must(t, err)
-			record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+			record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
 				Title: name, TypeID: "delivery", RoleAssignments: map[string][]string{
 					"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID},
 				},
@@ -369,9 +369,9 @@ func TestRecordRecycleBinDependencyBlocksOnPostgres(t *testing.T) {
 		ctx := t.Context()
 		sourceProject := createLifecycleLinkProject(t, world, admin, "跨空间回收来源")
 		targetProject := createLifecycleLinkProject(t, world, admin, "跨空间回收目标")
-		source, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), sourceProject.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "跨空间上游", WorkflowID: "regular"}, "")
+		source, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), sourceProject.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "跨空间上游", WorkflowID: "regular"}, "")
 		must(t, err)
-		target, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), targetProject.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "跨空间下游", WorkflowID: "regular"}, "")
+		target, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), targetProject.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "跨空间下游", WorkflowID: "regular"}, "")
 		must(t, err)
 		relation, err := crossSpace.CreateCrossSpaceRelation(ctx, notificationCrossSpaceActor(admin), sourceProject.SpaceID, crossspacemodel.CreateCrossSpaceRelationInput{
 			Name: "下游关系", ReverseName: "上游关系",

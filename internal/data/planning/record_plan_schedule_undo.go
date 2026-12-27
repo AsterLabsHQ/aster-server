@@ -298,7 +298,7 @@ func (snapshot recordPlanScheduleSnapshot) undoFence(configRevision int64, chang
 		CalendarRevision int64
 		Holidays         *scheduleHolidayFingerprint `json:",omitempty"`
 		Incident         []incidentFence
-		Containment      *recordPlanNodeContainment          `json:",omitempty"`
+		Containment      *recordPlanNodeContainment
 		AutoContainment  *recordPlanAutoContainmentUndoFence `json:",omitempty"`
 		Milestone        *recordPlanMilestoneUndoFence       `json:",omitempty"`
 		OtherMilestones  []recordPlanMilestoneUndoFence      `json:",omitempty"`

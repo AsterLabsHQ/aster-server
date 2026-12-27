@@ -30,7 +30,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 	deleted, err := repo.Definition.DeleteProject(ctx, definitionActorForTest(owner), parked.ID, parked.LifecycleRevision)
 	must(t, err)
-	work, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), active.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "Original work"}, "")
+	work, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), active.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "Original work"}, "")
 	must(t, err)
 	settings, err := repo.Definition.SpaceSettings(ctx, definitionActorForTest(owner), active.SpaceID)
 	must(t, err)
@@ -66,7 +66,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 	pids := make(chan int32, 1)
 	writeResult := make(chan error, 1)
 	go func() {
-		_, err := repo.WorkItems.CreateRecord(pgfixture.WithBackendPIDTrace(writerCtx, pids), workItemActor(owner), active.ID,
+		_, err := repo.WorkItems.CreateWorkItem(pgfixture.WithBackendPIDTrace(writerCtx, pids), workItemActor(owner), active.ID,
 			workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "Writer waiting on the child lock"}, "")
 		writeResult <- err
 	}()
@@ -120,7 +120,7 @@ func TestSpaceVisibilityLifecycleOnPostgres(t *testing.T) {
 		assertProject(actor, active.ID, 0)
 		_, err = repo.WorkItemQuery.QueryRecords(ctx, workItemQueryCaller(actor), active.ID, workitemqueryfixture.RecordQueryInput{})
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-		_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(actor), active.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "Blocked write"}, "")
+		_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), active.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "Blocked write"}, "")
 		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
 	}
 	assertProject(owner, schema.DemoProjectID, 1)

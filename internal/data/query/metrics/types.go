@@ -30,6 +30,7 @@ const (
 	maxMetricSnapshotRecords        = 10000
 	maxRecordExportBytes            = 10 * 1024 * 1024
 
+	panoramaMetricObjectWorkItem                 = "work_item"
 	panoramaMetricObjectNode                     = "node"
 	panoramaMetricObjectSubtask                  = "subtask"
 	panoramaMetricObjectNodePersonalPlan         = "node_personal_plan"

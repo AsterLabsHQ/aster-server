@@ -7,13 +7,12 @@ import (
 
 func TestProjectSettingsAccessRequests(t *testing.T) {
 	before := ProjectSettings{ProjectID: "p", Name: "旧名称", AccessRequestsEnabled: true}
-	input := UpdateProjectSettingsInput{Name: "新名称"}
+	input := UpdateProjectSettingsInput{Name: "新名称", AccessRequestsEnabled: true}
 	after, changes := input.Apply(before)
 	if after.ProjectID != before.ProjectID || !after.AccessRequestsEnabled || !slices.Equal(changes, []string{"name"}) {
 		t.Fatalf("rename lost access policy: %+v %v", after, changes)
 	}
-	disabled := false
-	input.AccessRequestsEnabled = &disabled
+	input.AccessRequestsEnabled = false
 	after, changes = input.Apply(after)
 	if after.AccessRequestsEnabled || !slices.Equal(changes, []string{"accessRequestsEnabled"}) {
 		t.Fatalf("explicit disable ignored: %+v %v", after, changes)

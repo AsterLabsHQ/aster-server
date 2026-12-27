@@ -272,7 +272,7 @@ func TestRecordRelatedViewOperationsOnPostgres(t *testing.T) {
 
 	const scope = openplatformbiz.ApplicationScopeWorkItemsRead
 	credential := installViewFixtureApp(t, repo, admin, source, "逻辑列读取应用", "viewer", []string{scope})
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, target.ID, "viewer")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	must(t, err)
 	app := issueViewFixtureApp(t, repo, credential, []string{scope})
 	probe(app)

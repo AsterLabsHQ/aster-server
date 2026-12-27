@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"reflect"
 	"testing"
@@ -54,7 +55,7 @@ func TestAutomationRuleConfigurationOnPostgres(t *testing.T) {
 		credential, err := world.OpenPlatform.InstallApplication(ctx, actorSubject(admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: approved})
 		must(t, err)
 		id := credential.Installation.ID
-		_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, id, project.ID, role)
+		_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, id, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: role})
 		must(t, err)
 		return id
 	}
@@ -64,8 +65,8 @@ func TestAutomationRuleConfigurationOnPostgres(t *testing.T) {
 	ruleInput := func() automationmodel.AutomationRuleInput {
 		return automationmodel.AutomationRuleInput{Name: "交付后写入字段", InstallationID: full,
 			Trigger:    automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "delivery"},
-			Conditions: []automationmodel.AutomationCondition{{FieldID: "extended", Equals: json.RawMessage("true")}},
-			Action:     automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"已标记"`)}},
+			Conditions: []automationmodel.AutomationCondition{{FieldID: "extended", Operator: "eq", Value: json.RawMessage("true")}},
+			Actions:    []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"已标记"`)}}},
 		}
 	}
 	const ruleID = "delivery-marking"
@@ -81,16 +82,16 @@ func TestAutomationRuleConfigurationOnPostgres(t *testing.T) {
 	}{
 		{"participants source", func(input *automationmodel.AutomationRuleInput) { input.Trigger.TypeID = "participant-only" }},
 		{"restricted condition", func(input *automationmodel.AutomationRuleInput) {
-			input.Conditions[0] = automationmodel.AutomationCondition{FieldID: "private-field", Equals: json.RawMessage(`"secret"`)}
+			input.Conditions[0] = automationmodel.AutomationCondition{FieldID: "private-field", Operator: "eq", Value: json.RawMessage(`"secret"`)}
 		}},
 		{"wrong condition value kind", func(input *automationmodel.AutomationRuleInput) {
-			input.Conditions[0].Equals = json.RawMessage(`"true"`)
+			input.Conditions[0].Value = json.RawMessage(`"true"`)
 		}},
 		{"restricted write", func(input *automationmodel.AutomationRuleInput) {
-			input.Action.Values["approval-field"] = json.RawMessage(`"approve"`)
+			input.Actions[0].Values["approval-field"] = json.RawMessage(`"approve"`)
 		}},
 		{"participants target", func(input *automationmodel.AutomationRuleInput) {
-			input.Action = automationmodel.AutomationAction{Kind: "create_record", TypeID: "participant-only", Title: "仅参与者可见"}
+			input.Actions[0] = automationmodel.AutomationAction{Kind: "create_record", TypeID: "participant-only", Title: "仅参与者可见"}
 		}},
 		{"status on creation", func(input *automationmodel.AutomationRuleInput) { input.Trigger.StatusID = "verified" }},
 		{"unknown status", func(input *automationmodel.AutomationRuleInput) {
@@ -138,7 +139,7 @@ func TestAutomationRuleConfigurationOnPostgres(t *testing.T) {
 
 	createEvent := func(title string) int64 {
 		t.Helper()
-		_, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: title}, "")
+		_, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: title}, "")
 		must(t, err)
 		var sequence int64
 		must(t, db.QueryRowContext(ctx, `SELECT max(stream_sequence) FROM event_relay_queue
@@ -193,7 +194,7 @@ func TestAutomationRuleConfigurationOnPostgres(t *testing.T) {
 	if paused.Revision != 3 || readRevision(3, false, 0) != oldEpoch {
 		t.Fatal("pausing a disabled revision advanced it or changed its grant epoch")
 	}
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, full, project.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, full, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 	input.ExpectedRevision = paused.Revision
 	input.Trigger.EventType, input.Trigger.StatusID = "work_item.status_changed", "verified"
@@ -212,13 +213,13 @@ func TestAutomationRuleConfigurationOnPostgres(t *testing.T) {
 		t.Fatalf("latest rule did not keep configured node selector: %+v", stored)
 	}
 
-	template, err := world.Definition.CreateTemplate(ctx, definitionActor(admin), configmodel.CreateTemplateInput{Name: "采集自动化配置", ProjectID: project.ID})
+	template, err := projectfixture.CaptureTemplate(ctx, world.Definition, definitionActor(admin), configmodel.CreateTemplateInput{Name: "采集自动化配置", ProjectID: project.ID})
 	must(t, err)
 	published, err := world.Definition.TemplateRelease(ctx, definitionActor(admin), template.ID, template.Revision)
 	must(t, err)
 	presets := published.Configuration.AutomationTemplates
 	if len(presets) != 1 || presets[0].ID != ruleID || !reflect.DeepEqual(presets[0].Trigger, input.Trigger) ||
-		string(presets[0].Action.Values["evidence"]) != `"已标记"` || len(presets[0].Conditions) != 1 {
+		len(presets[0].Actions) != 1 || string(presets[0].Actions[0].Values["evidence"]) != `"已标记"` || len(presets[0].Conditions) != 1 {
 		t.Fatalf("native rule was not captured as a portable preset: %+v", presets)
 	}
 	raw, err := json.Marshal(presets[0])

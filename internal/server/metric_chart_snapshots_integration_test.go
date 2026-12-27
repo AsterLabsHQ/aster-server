@@ -41,7 +41,7 @@ func TestSavedMetricSnapshotReadModesOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(title, sealed string) workitemmodel.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "work", Title: title,
+		item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "work", Title: title,
 			Values: map[string]json.RawMessage{"sealed": json.RawMessage(sealed), "amount": json.RawMessage("7")}}, "")
 		must(t, err)
 		return item

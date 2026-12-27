@@ -435,7 +435,7 @@ func preparePanoramaMetrics(
 	plan.panoramaReadSources = stamps
 	plan.displaySources = displaySources
 	kinds := operationKinds
-	if plan.input.Object != "" {
+	if plan.input.Object != panoramaMetricObjectWorkItem {
 		kinds = objectMetricKinds(plan.input.Object)
 	}
 	if err := plan.resolveSources(ctx, tx, caller, view.SpaceID, operationSources, kinds); err != nil {
@@ -498,7 +498,7 @@ func prepareProjectViewMetricPlan(
 	}
 	sources, kinds, err := querypanorama.LoadProjectMetricSourcesTx(
 		ctx, tx, caller.panoramaCaller(), project, spaceName, admin, editor,
-		allowedTypes, revision, panoramaMetricColumnIDs(plan.input), plan.input.Object != "",
+		allowedTypes, revision, panoramaMetricColumnIDs(plan.input), plan.input.Object != panoramaMetricObjectWorkItem,
 	)
 	if err != nil {
 		return metricPlan{}, err
@@ -506,7 +506,7 @@ func prepareProjectViewMetricPlan(
 	if len(sources) == 0 && view.TypeID != "" {
 		return metricPlan{}, errs.Conflict("metric_chart_unavailable", "视图的工作项类型已不可用")
 	}
-	if plan.input.Object != "" {
+	if plan.input.Object != panoramaMetricObjectWorkItem {
 		kinds = objectMetricKinds(plan.input.Object)
 	}
 	if err := plan.resolveSources(ctx, tx, caller, project.SpaceID, sources, kinds); err != nil {
@@ -543,7 +543,7 @@ func (plan metricPlan) applyProjectViewSourceCriteria(
 	var chartOpFilterJSON any
 	chartOpColFieldsJSON := "{}"
 	chartOpColOptsJSON := "{}"
-	if execute && plan.input.Object == "" && plan.input.Filter != nil {
+	if execute && plan.input.Object == panoramaMetricObjectWorkItem && plan.input.Filter != nil {
 		rawFilter, err := querypanorama.CompileOperationFilter(*plan.input.Filter, plan.kinds)
 		if err != nil {
 			return projectViewMetricSourceState{}, err
@@ -737,7 +737,7 @@ func resolveMetricBoardSource(
 		}
 		sources, kinds, err := querypanorama.LoadProjectMetricSourcesTx(
 			ctx, tx, caller.panoramaCaller(), project, spaceName, admin, editor,
-			allowedTypes, revision, panoramaMetricColumnIDs(input), input.Object != "",
+			allowedTypes, revision, panoramaMetricColumnIDs(input), input.Object != panoramaMetricObjectWorkItem,
 		)
 		if err != nil {
 			return metricBoardResolvedSource{}, err
@@ -745,7 +745,7 @@ func resolveMetricBoardSource(
 		if len(sources) == 0 && view.TypeID != "" {
 			return metricBoardResolvedSource{}, errs.Conflict("metric_chart_unavailable", "视图的工作项类型已不可用")
 		}
-		if input.Object != "" {
+		if input.Object != panoramaMetricObjectWorkItem {
 			kinds = objectMetricKinds(input.Object)
 		}
 		var savedPtr *viewsquery.SavedView
@@ -771,7 +771,7 @@ func resolveMetricBoardSource(
 		if err != nil {
 			return metricBoardResolvedSource{}, err
 		}
-		if input.Object != "" {
+		if input.Object != panoramaMetricObjectWorkItem {
 			kinds = objectMetricKinds(input.Object)
 		}
 		return metricBoardResolvedSource{spaceID: board.SpaceID, sources: sources, kinds: kinds}, nil
@@ -836,7 +836,7 @@ func resolveMetricBoardSource(
 			return metricBoardResolvedSource{}, err
 		}
 		kinds := operationKinds
-		if input.Object != "" {
+		if input.Object != panoramaMetricObjectWorkItem {
 			kinds = objectMetricKinds(input.Object)
 		}
 		return metricBoardResolvedSource{
@@ -1043,7 +1043,7 @@ func (detail recordDetailMetricContext) prepareChart(ctx context.Context, chart 
 	if err != nil {
 		return metricPlan{}, metricsquery.MetricChartDisplay{}, recordDetailMetricChartQueryError(err)
 	}
-	if plan.input.Object != "" {
+	if plan.input.Object != panoramaMetricObjectWorkItem {
 		return metricPlan{}, metricsquery.MetricChartDisplay{}, recordDetailMetricUnavailable()
 	}
 	allowedTypes, err := detailSourceTypeIDs(detail.definition, detail.kind, chart.Source)

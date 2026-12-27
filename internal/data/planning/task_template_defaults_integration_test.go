@@ -77,7 +77,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 	}
 	before := counts()
 	create := workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "常规交付"}
-	parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, create, "default-pack")
+	parent, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, create, "default-pack")
 	must(t, err)
 	children := requireCreatedTaskPack(t, parent, "regular", 1)
 	child, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, children[0])
@@ -89,7 +89,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 		t.Fatalf("default creation did not write exactly one parent, one child and their receipts: before=%v after=%v", before, after)
 	}
 	before = counts()
-	replayed, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, create, "default-pack")
+	replayed, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, create, "default-pack")
 	must(t, err)
 	if replayed.ID != parent.ID || !slices.Equal(requireCreatedTaskPack(t, replayed, "regular", 1), children) || counts() != before {
 		t.Fatalf("replaying default creation wrote or returned a different batch: %+v", replayed)
@@ -101,15 +101,15 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 	}
 
 	create.TaskTemplate = &workitemmodel.CreateRecordTaskTemplateInput{Skip: true}
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, create, "default-pack")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, create, "default-pack")
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
-	skipped, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, create, "skip-pack")
+	skipped, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, create, "skip-pack")
 	must(t, err)
 	if after := counts(); skipped.TaskTemplateApplication != nil || after[0] != before[0]+1 || after[1] != before[1] || after[2] != before[2] {
 		t.Fatalf("explicit skip unexpectedly instantiated children: response=%+v before=%v after=%v", skipped, before, after)
 	}
 	create.TaskTemplate = &workitemmodel.CreateRecordTaskTemplateInput{Skip: true, ID: "regular"}
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, create, "")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, create, "")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_task_template")
 
 	const fileText = "需要复核的现场凭证"
@@ -120,7 +120,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 	create.ExpectedConfigRevision = &config.Revision
 	create.TaskTemplate = &workitemmodel.CreateRecordTaskTemplateInput{ID: "with-evidence"}
 	before = counts()
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, create, "override-pack")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, create, "override-pack")
 	requireDomainError(t, err, http.StatusBadRequest, "required_field")
 	if after := counts(); after != before {
 		t.Fatalf("missing runtime attachment wrote parent, children, dependencies, receipts or events: before=%v after=%v", before, after)
@@ -130,7 +130,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox ADD CONSTRAINT test_reject_auto_pack_outbox
 		CHECK (event_type <> 'task_template.applied') NOT VALID`)
 	must(t, err)
-	_, applyErr := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, create, "override-pack")
+	_, applyErr := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, create, "override-pack")
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT test_reject_auto_pack_outbox`)
 	must(t, err)
 	var rejected *pgconn.PgError
@@ -144,7 +144,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 	if after := counts(); !staged || after != before {
 		t.Fatalf("late failure did not restore staged attachment and transaction state: staged=%v before=%v after=%v", staged, before, after)
 	}
-	override, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, create, "override-pack")
+	override, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, create, "override-pack")
 	must(t, err)
 	overrideChildren := requireCreatedTaskPack(t, override, "with-evidence", 2)
 	built, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, overrideChildren[0])
@@ -165,7 +165,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 		t.Fatalf("override did not commit one batch with exactly its records and events: before=%v after=%v", before, after)
 	}
 	before = counts()
-	replayed, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, create, "override-pack")
+	replayed, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, create, "override-pack")
 	must(t, err)
 	if replayed.ID != override.ID || !slices.Equal(requireCreatedTaskPack(t, replayed, "with-evidence", 2), overrideChildren) || counts() != before {
 		t.Fatalf("retry did not return the original attachment-bearing children: %+v", replayed)
@@ -197,7 +197,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 	_, err = repo.Planning.ApplyTaskTemplate(ctx, planningActor(admin), project.ID, skipped.ID, "with-evidence", apply)
 	requireDomainError(t, err, http.StatusConflict, "task_template_already_applied")
 
-	projectTemplate, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(admin), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "交付与复核蓝本"})
+	projectTemplate, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(admin), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "交付与复核蓝本"})
 	must(t, err)
 	clone, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{Name: "模板化交付", SpaceID: project.SpaceID, TemplateID: projectTemplate.ID, TemplateRevision: projectTemplate.Revision})
 	must(t, err)
@@ -211,7 +211,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 	if !clonedPacks["regular"].DefaultOnCreate || len(evidenceItems) != 2 || !slices.Equal(evidenceItems[1].InputFieldIDs, []string{"evidence"}) {
 		t.Fatalf("project template copy lost default or runtime-input metadata: %+v", clonedConfig.TaskTemplates)
 	}
-	cloneParent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), clone.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "克隆后的交付"}, "")
+	cloneParent, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), clone.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "克隆后的交付"}, "")
 	must(t, err)
 	requireCreatedTaskPack(t, cloneParent, "regular", 1)
 	for i := range clonedConfig.TaskTemplates {
@@ -225,7 +225,7 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 	cloneFile := attachmentfixture.Upload(t, db, store, repo.WorkItems, workItemActor(admin), clone.ID, "默认凭证.txt", []byte("克隆项目凭证"))
 	cloneValue, err := json.Marshal([]string{cloneFile.ID})
 	must(t, err)
-	cloneWithInputs, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), clone.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "默认模板携带凭证",
+	cloneWithInputs, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), clone.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "默认模板携带凭证",
 		TaskTemplate: &workitemmodel.CreateRecordTaskTemplateInput{ItemValues: map[string]map[string]json.RawMessage{"review": {"evidence": cloneValue}}},
 	}, "clone-default-inputs")
 	must(t, err)
@@ -240,12 +240,12 @@ func exerciseTaskTemplateDefaults(t *testing.T, db *sql.DB, repo *projectfixture
 	credential := installLinkTestApplication(t, repo, admin, project, "交付应用", "editor", scopes)
 	app := issueEventTestPrincipal(t, repo, credential, scopes)
 	appInput := workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "应用创建交付"}
-	appParent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(app), project.ID, appInput, "app-default-pack")
+	appParent, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(app), project.ID, appInput, "app-default-pack")
 	must(t, err)
 	requireCreatedTaskPack(t, appParent, "regular", 1)
 	before = counts()
 	appInput.TaskTemplate = &workitemmodel.CreateRecordTaskTemplateInput{ID: "regular", AssigneeIDs: []string{admin.MemberID}}
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(app), project.ID, appInput, "app-never-assign")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(app), project.ID, appInput, "app-never-assign")
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 	if after := counts(); after != before {
 		t.Fatalf("denied application assignment wrote business state or events: before=%v after=%v", before, after)
@@ -296,7 +296,7 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *projectfixture.Worl
 		t.Fatalf("authorized app did not receive the public task pack: %+v", catalog)
 	}
 	create := workitemmodel.CreateWorkItemInput{TypeID: "parent", Title: "应用创建的父项"}
-	parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(app), project.ID, create, "child-visibility")
+	parent, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(app), project.ID, create, "child-visibility")
 	must(t, err)
 	childIDs := requireCreatedTaskPack(t, parent, "child-pack", 1)
 	child, err := repo.WorkItems.Record(ctx, workItemActor(app), project.ID, childIDs[0])
@@ -315,7 +315,7 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *projectfixture.Worl
 	requireDomainError(t, err, http.StatusConflict, "task_template_already_applied")
 	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(admin), project.ID, child.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, child.ID), true)
 	must(t, err)
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(app), project.ID, create, "child-visibility")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(app), project.ID, create, "child-visibility")
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	_, err = repo.Planning.ApplyTaskTemplate(ctx, planningActor(app), project.ID, parent.ID, "child-pack", planningbiz.ApplyTaskTemplateInput{})
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
@@ -341,15 +341,15 @@ func exerciseTaskTemplateChildVisibility(t *testing.T, repo *projectfixture.Worl
 	if len(catalog.Items) != 1 || !catalog.Items[0].DefaultOnCreate {
 		t.Fatalf("adopting child's permission removed the administrator default: %+v", catalog)
 	}
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(app), project.ID, create, "child-visibility")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(app), project.ID, create, "child-visibility")
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(app), project.ID, create, "blocked-implicit-pack")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(app), project.ID, create, "blocked-implicit-pack")
 	requireDomainError(t, err, http.StatusNotFound, "task_template_not_found")
 	create.TaskTemplate = &workitemmodel.CreateRecordTaskTemplateInput{ID: "child-pack"}
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(app), project.ID, create, "blocked-explicit-pack")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(app), project.ID, create, "blocked-explicit-pack")
 	requireDomainError(t, err, http.StatusNotFound, "task_template_not_found")
 	create.TaskTemplate = &workitemmodel.CreateRecordTaskTemplateInput{Skip: true}
-	skipped, err := repo.WorkItems.CreateRecord(ctx, workItemActor(app), project.ID, create, "blocked-explicit-pack")
+	skipped, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(app), project.ID, create, "blocked-explicit-pack")
 	must(t, err)
 	if skipped.TaskTemplateApplication != nil {
 		t.Fatalf("explicit skip generated a restricted child: %+v", skipped)

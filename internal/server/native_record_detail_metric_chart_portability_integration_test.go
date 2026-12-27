@@ -60,7 +60,7 @@ func TestDetailMetricChartIDsStayLocalToTemplateAndTypeReuseTargetsOnPostgres(t 
 	if released.ID != first.ID || released.Revision <= first.Revision || released.Name != "当前直接子项" {
 		t.Fatalf("publication changed chart identity or ignored new settings: %+v / %+v", first, released)
 	}
-	template, err := repo.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, admin), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "可复制详情图表模板"})
+	template, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForAPITest(t, admin), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "可复制详情图表模板"})
 	must(t, err)
 	templateProject, err := repo.Definition.CreateProject(ctx, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "模板实例", SpaceID: source.SpaceID,
 		TemplateID: template.ID, TemplateRevision: template.Revision})

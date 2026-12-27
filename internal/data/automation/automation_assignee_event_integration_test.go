@@ -43,14 +43,14 @@ func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
 	rule, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "notify-new-assignee", automationmodel.AutomationRuleInput{
 		Name: "通知负责人", InstallationID: installation.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: eventType, TypeID: "delivery"},
-		Action: automationmodel.AutomationAction{
+		Actions: []automationmodel.AutomationAction{{
 			Kind:                 "send_notification",
 			Recipients:           []automationmodel.AutomationNotificationRecipient{{Kind: "record_assignees", AddedOnly: true}},
 			NotificationTemplate: &notificationmodel.NotificationTemplate{Title: "请处理 {{workItem.title}}"},
-		},
+		}},
 	})
 	must(t, err)
-	record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "初稿", AssigneeIDs: []string{retained.MemberID},
 	}, "")
 	must(t, err)

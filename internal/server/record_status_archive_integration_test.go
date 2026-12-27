@@ -60,14 +60,14 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 	const open, closed = "open", "closed"
 	create := func(title string) workitemmodel.Record {
 		t.Helper()
-		row, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{
+		row, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "bug", Title: title, RoleAssignments: map[string][]string{"qa": {qa.MemberID}, "developer": {developer.MemberID}},
 		}, "")
 		must(t, err)
 		return row
 	}
 	pinned := create("沿用归档状态的旧工作项")
-	child, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "step", OwnerID: pinned.ID, Title: "尚未归档的子任务"}, "")
+	child, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "step", OwnerID: pinned.ID, Title: "尚未归档的子任务"}, "")
 	must(t, err)
 
 	// The new definition disables auto-archive and changes the current action policy.
@@ -210,7 +210,7 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 		_, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, owner), project.ID, ruleID, automationmodel.AutomationRuleInput{
 			Name: ruleID, InstallationID: credential.Installation.ID, Enabled: true,
 			Trigger: automationmodel.AutomationTrigger{EventType: "work_item.status_changed", TypeID: typeID, StatusID: review},
-			Action:  automationmodel.AutomationAction{Kind: "transition_status", WorkflowID: flowID, FromStatusID: review, ToStatusID: target},
+			Actions: []automationmodel.AutomationAction{{Kind: "transition_status", WorkflowID: flowID, FromStatusID: review, ToStatusID: target}},
 		})
 		must(t, err)
 	}
@@ -220,7 +220,7 @@ func TestAutomationStatusArchiveOnPostgres(t *testing.T) {
 	createRule(ordinaryRule, ordinaryType, accepted)
 	reviewItem := func(typeID, title string) (workitemmodel.Record, string) {
 		t.Helper()
-		item, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: title}, "")
+		item, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: title}, "")
 		must(t, err)
 		target := review
 		item, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, workitemtx.UpdateRecordTxInput{Revision: item.Revision, Status: &target})

@@ -23,7 +23,7 @@ func (s *grantStore) PutApplicationProjectGrant(_ context.Context, _ authz.Subje
 	s.input = input
 	return openplatformbiz.ApplicationProjectGrant{
 		InstallationID: installationID, ProjectID: projectID, Role: input.Role,
-		AutomationAssign: input.AutomationAssign != nil && *input.AutomationAssign,
+		AutomationAssign: input.AutomationAssign,
 	}, nil
 }
 
@@ -39,19 +39,18 @@ func TestSetApplicationProjectGrantAutomationAssign(t *testing.T) {
 		return handler.setApplicationProjectGrant(ctx, openplatformbiz.EventActor{}, "request")
 	})
 	for _, test := range []struct {
-		body    string
-		present bool
-		value   bool
+		body  string
+		value bool
 	}{
-		{`{"role":"editor","automationAssign":true}`, true, true},
-		{`{"role":"editor","automationAssign":false}`, true, false},
-		{`{"role":"editor"}`, false, false},
+		{`{"role":"editor","automationAssign":true}`, true},
+		{`{"role":"editor","automationAssign":false}`, false},
+		{`{"role":"editor"}`, false},
 	} {
 		response := httptest.NewRecorder()
 		server.ServeHTTP(response, httptest.NewRequest(http.MethodPut, "/open/v1/application-installations/install/projects/project", strings.NewReader(test.body)))
 		got := store.input.AutomationAssign
-		if (got != nil) != test.present || (got != nil && *got != test.value) {
-			t.Fatalf("body %s lost automationAssign presence or value", test.body)
+		if got != test.value {
+			t.Fatalf("body %s wrong automationAssign value", test.body)
 		}
 		var grant openplatformbiz.ApplicationProjectGrant
 		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &grant) != nil ||

@@ -85,11 +85,11 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 	_, err = repo.Automation.PutAutomationRule(ctx, metricDigestAutomationActor(t, admin), project.ID, ruleID, automationmodel.AutomationRuleInput{
 		Name: "投递工作项", Enabled: true, InstallationID: installation.Installation.ID,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.updated", TypeID: "issue"},
-		Action: automationmodel.AutomationAction{Kind: "send_channel_message", ChannelID: channel.ID,
-			NotificationTemplate: &notificationmodel.NotificationTemplate{Title: "{{workItem.title}}"}},
+		Actions: []automationmodel.AutomationAction{{Kind: "send_channel_message", ChannelID: channel.ID,
+			NotificationTemplate: &notificationmodel.NotificationTemplate{Title: "{{workItem.title}}"}}},
 	})
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "规则通知来源"}, "")
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "规则通知来源"}, "")
 	must(t, err)
 	enqueue := func(t *testing.T, title string) notificationmodel.NotificationChannelDeliveryReceipt {
 		t.Helper()
@@ -248,7 +248,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		case <-bounded.Done():
 			t.Fatalf("worker did not reach the sender: %v", bounded.Err())
 		}
-		_, err := repo.WorkItems.CreateRecord(bounded, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "并发新建工作项"}, "")
+		_, err := repo.WorkItems.CreateWorkItem(bounded, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "并发新建工作项"}, "")
 		must(t, err)
 		off, on := false, true
 		disabled, err := channels.UpdateSpaceNotificationChannel(bounded, identityTestSubject(t, admin), admin.RequestID, project.SpaceID, channel.ID, notificationfixture.UpdateNotificationChannelInput{

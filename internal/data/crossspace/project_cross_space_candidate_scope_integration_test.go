@@ -80,7 +80,7 @@ func TestProjectCrossSpaceCandidateScopeOnPostgres(t *testing.T) {
 		!reflect.DeepEqual(saved.Bindings[0].CandidateScope.ExcludeStatuses, []string{"closed", "retired"}) {
 		t.Fatalf("scope did not normalize: %+v", saved)
 	}
-	resaved, err := set(saved.Revision, binding, oldBinding)
+	resaved, err := set(saved.Revision, scoped, oldBinding)
 	must(t, err)
 	if resaved.Revision != saved.Revision || !reflect.DeepEqual(resaved.Bindings, saved.Bindings) {
 		t.Fatalf("an unchanged binding lost its rule: %+v", resaved)

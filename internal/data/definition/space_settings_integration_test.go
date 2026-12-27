@@ -292,7 +292,7 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
 		Name: "延期流程", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
-	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "带排期的流程", RoleAssignments: map[string][]string{
 			"lead": {admin.MemberID}, "qa": {admin.MemberID},
 		},
@@ -359,15 +359,15 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 	if requireNodeState(t, returned, "intake", "active").FinishedLate || requireNodeState(t, read(), "intake", "active").FinishedLate {
 		t.Fatal("an invalidated completion leaked its marker into the next attempt")
 	}
-	for _, legacy := range []struct {
+	for _, invalidDate := range []struct {
 		name, dueDate string
 	}{
 		{"malformed date string", `"0000-00-00"`},
 		{"wrong JSON type", `20260101`},
 	} {
-		t.Run(legacy.name, func(t *testing.T) {
-			item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
-				TypeID: "delivery", Title: legacy.name, RoleAssignments: map[string][]string{
+		t.Run(invalidDate.name, func(t *testing.T) {
+			item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+				TypeID: "delivery", Title: invalidDate.name, RoleAssignments: map[string][]string{
 					"lead": {admin.MemberID}, "qa": {admin.MemberID},
 				},
 			}, "")
@@ -397,7 +397,7 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 			}
 			_, err = db.ExecContext(ctx, `ALTER TABLE audit_events DROP CONSTRAINT reject_node_date_projection`)
 			must(t, err)
-			// Insert a historical shape that the latest typed date projection must exclude.
+			// Malformed dates must be excluded from the typed projection.
 			tx, err := db.BeginTx(ctx, nil)
 			must(t, err)
 			defer tx.Rollback()
@@ -406,7 +406,7 @@ func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {
 				SELECT tenant_id, project_id, id, $4, revision, flow_config_revision, flow_key, $5::jsonb, '[]'::jsonb
 				FROM records WHERE (tenant_id, project_id, id) = ($1, $2, $3)`,
 				admin.TenantID, project.ID, item.ID, plan.Revision+1,
-				`[{"nodeId":"intake","schedule":{"dueDate":`+legacy.dueDate+`}}]`)
+				`[{"nodeId":"intake","schedule":{"dueDate":`+invalidDate.dueDate+`}}]`)
 			must(t, err)
 			must(t, automationfixture.RefreshPlanNodeDatesTx(ctx, tx, admin.TenantID, project.ID, item.ID, plan.Revision+1))
 			must(t, tx.Commit())

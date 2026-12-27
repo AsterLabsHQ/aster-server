@@ -39,7 +39,7 @@ func TestSQ6CreateDateRulesAndScheduleApplyShareAnIncidentGraphFenceOnPostgres(t
 			projectInput := configmodel.CreateProjectInput{Name: "Source plan", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision}
 			upstream, err := repo.Definition.CreateProject(ctx, author, projectInput)
 			must(t, err)
-			source, err := repo.WorkItems.CreateRecord(ctx, actor, upstream.ID, workitemmodel.CreateWorkItemInput{
+			source, err := repo.WorkItems.CreateWorkItem(ctx, actor, upstream.ID, workitemmodel.CreateWorkItemInput{
 				TypeID: "source-task", Title: "Dated source",
 				Schedule: &workitemmodel.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
 			}, "")

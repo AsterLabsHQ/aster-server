@@ -3,6 +3,7 @@ package server_test
 import (
 	"bytes"
 	"encoding/json"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -66,7 +67,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	day := time.Now().UTC().AddDate(0, 0, 5).Truncate(24 * time.Hour)
 	create := func(title string, sourceDate time.Time) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "issue", Title: title, Schedule: &workitemmodel.Schedule{DueDate: sourceDate.Format(time.DateOnly)},
 		}, "")
 		must(t, err)
@@ -76,16 +77,16 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	old := create("启用前已错过首期的工作项", day.AddDate(0, 0, -30))
 	deadline := &automationmodel.AutomationDeadline{Source: "planned_due_date", OffsetDays: -2, LocalTime: "08:00", TimeZone: "UTC",
 		Recurrence: &automationmodel.AutomationDeadlineRecurrence{EveryDays: 2,
-			StopWhen: []automationmodel.AutomationCondition{{FieldID: "stop", Equals: json.RawMessage("true")}}}}
+			StopWhen: []automationmodel.AutomationCondition{{FieldID: "stop", Operator: "eq", Value: json.RawMessage("true")}}}}
 	input := automationmodel.AutomationRuleInput{Name: "临期循环", InstallationID: installed.Installation.ID, Enabled: true,
 		Trigger:    automationmodel.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "issue", Deadline: deadline},
-		Conditions: []automationmodel.AutomationCondition{{FieldID: "allow_run", Equals: json.RawMessage("true")}},
-		Action:     automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"已处理日期循环"`)}},
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "allow_run", Operator: "eq", Value: json.RawMessage("true")}},
+		Actions:    []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"已处理日期循环"`)}}},
 	}
 	invalid := input
 	invalidTrigger := *deadline
 	invalidTrigger.Recurrence = &automationmodel.AutomationDeadlineRecurrence{EveryDays: 2,
-		StopWhen: []automationmodel.AutomationCondition{{FieldID: "secret_stop", Equals: json.RawMessage("true")}}}
+		StopWhen: []automationmodel.AutomationCondition{{FieldID: "secret_stop", Operator: "eq", Value: json.RawMessage("true")}}}
 	invalid.Trigger.Deadline = &invalidTrigger
 	request(http.MethodPut, "private-stop", invalid, http.StatusBadRequest)
 	const ruleID = "recurring-deadline"
@@ -247,7 +248,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 	drain(newFirst)
 	assertRun(4, newFirst, "early", "succeeded", "")
 	must(t, world.OpenPlatform.RemoveApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installed.Installation.ID, project.ID))
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installed.Installation.ID, project.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installed.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 	drain(newFirst.AddDate(0, 0, 2))
 	assertRun(4, newFirst, "early", "succeeded", "")
@@ -264,7 +265,7 @@ func TestRecurringDeadlineAutomationOnPostgres(t *testing.T) {
 		pendingDeadline := &automationmodel.AutomationDeadline{Source: "planned_due_date", LocalTime: test.before, TimeZone: "UTC",
 			Recurrence: &automationmodel.AutomationDeadlineRecurrence{EveryDays: 1}}
 		pendingInput := automationmodel.AutomationRuleInput{Name: test.id, Enabled: true, InstallationID: installed.Installation.ID,
-			Trigger: automationmodel.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "issue", Deadline: pendingDeadline}, Action: input.Action}
+			Trigger: automationmodel.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "issue", Deadline: pendingDeadline}, Actions: input.Actions}
 		before, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, test.id, pendingInput)
 		must(t, err)
 		// Put the activation cutoff between the two clock settings without waiting for the local day.
@@ -326,10 +327,10 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	must(t, err)
 	rule, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "recurring-node", automationmodel.AutomationRuleInput{
 		Name: "复核节点日期循环", Enabled: true, InstallationID: installed.Installation.ID,
-		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "delivery", WorkflowID: "delivery-flow", NodeID: "review",
+		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "delivery", WorkflowID: "delivery-flow", NodeIDs: []string{"review"},
 			Deadline: &automationmodel.AutomationDeadline{Source: "node_planned_due", LocalTime: "08:00", TimeZone: location.String(),
 				Recurrence: &automationmodel.AutomationDeadlineRecurrence{EveryDays: 1}}},
-		Action: automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"节点循环已完成"`)}},
+		Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"节点循环已完成"`)}}},
 	})
 	must(t, err)
 	local := time.Now().In(location).AddDate(0, 0, 4)
@@ -346,7 +347,7 @@ func TestRecurringNodeDeadlineAutomationOnPostgres(t *testing.T) {
 	}
 	create := func(title string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "delivery", Title: title, RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}},
 		}, "")
 		must(t, err)

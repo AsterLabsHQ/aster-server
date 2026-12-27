@@ -36,7 +36,7 @@ func TestMetricDigestScheduleTransport(t *testing.T) {
 	const action = `{"kind":"send_metric_digest","charts":` + charts + `,"memberIds":["m-1","m-2"]}`
 	const channelAction = `{"kind":"send_metric_digest","charts":` + charts + `,"channelId":"` + testNotificationChannelID + `"}`
 	rule := func(trigger, action, extra string) string {
-		return `{"name":"Weekly report","installationId":"executor","enabled":true,"trigger":` + trigger + `,"action":` + action + extra + `}`
+		return `{"name":"Weekly report","installationId":"executor","enabled":true,"trigger":` + trigger + `,"actions":[` + action + `]` + extra + `}`
 	}
 
 	data := &channelAutomationHTTPStore{}
@@ -44,8 +44,9 @@ func TestMetricDigestScheduleTransport(t *testing.T) {
 	for _, body := range []string{
 		rule(`{"eventType":"work_item.updated","typeId":"task"}`, action, ""),
 		rule(trigger, `{"kind":"set_fields","values":{"message":"done"}}`, ""),
-		rule(trigger, action, `,"conditions":[{"fieldId":"priority","equals":"high"}]`),
+		rule(trigger, action, `,"conditions":[{"fieldId":"priority","operator":"eq","value":"high"}]`),
 		rule(trigger, action, `,"conditions":null`),
+		rule(trigger, action+","+action, ""),
 		rule(strings.Replace(trigger, `"schedule"`, `"typeId":"task","schedule"`, 1), action, ""),
 		rule(strings.Replace(trigger, `"schedule"`, `"collection"`, 1), action, ""),
 		rule(strings.Replace(trigger, `"frequency"`, `"filters":[],"frequency"`, 1), action, ""),
@@ -70,12 +71,12 @@ func TestMetricDigestScheduleTransport(t *testing.T) {
 		strings.Replace(rule(trigger, action, ""), `"trigger"`, `"Trigger"`, 1),
 	} {
 		response := sendPanoramaMetricRequest(t, server, http.MethodPut, rulePath, body, testToken, http.StatusBadRequest)
-		if data.rule.Action.Kind != "" || !strings.Contains(response.Body.String(), `"code":"invalid_json"`) {
+		if len(data.rule.Actions) != 0 || !strings.Contains(response.Body.String(), `"code":"invalid_json"`) {
 			t.Fatalf("invalid metric digest reached the Store or returned the wrong code: %s %s", body, response.Body)
 		}
 	}
 
-	template := `{"id":"weekly","name":"Weekly report","trigger":` + trigger + `,"action":` + action + `}`
+	template := `{"id":"weekly","name":"Weekly report","trigger":` + trigger + `,"actions":[` + action + `]}`
 	for _, route := range []struct{ path, prefix string }{
 		{"/open/v1/projects/project/configuration", `{"revision":2`},
 		{"/open/v1/templates/configured/draft", `{"name":"Project template","draftRevision":1`},
@@ -85,12 +86,12 @@ func TestMetricDigestScheduleTransport(t *testing.T) {
 	}
 	sendPanoramaMetricRequest(t, server, http.MethodPut, rulePath, rule(trigger, action, `,"conditions":[]`), testToken, http.StatusOK)
 	if got := data.rule; got.Trigger.TypeID != "" || got.Trigger.Schedule == nil || got.Trigger.Schedule.Weekday != 2 ||
-		len(got.Action.Charts) != 3 || got.Action.Charts[0].ProjectID != "delivery" || got.Action.Charts[1].ViewID != "portfolio" ||
-		got.Action.Charts[2].BoardID != testMetricBoardID || !slices.Equal(got.Action.MemberIDs, []string{"m-1", "m-2"}) {
+		len(got.Actions) != 1 || len(got.Actions[0].Charts) != 3 || got.Actions[0].Charts[0].ProjectID != "delivery" || got.Actions[0].Charts[1].ViewID != "portfolio" ||
+		got.Actions[0].Charts[2].BoardID != testMetricBoardID || !slices.Equal(got.Actions[0].MemberIDs, []string{"m-1", "m-2"}) {
 		t.Fatalf("recurring rule lost schedule, chart order or recipient IDs: %+v", got)
 	}
 	sendPanoramaMetricRequest(t, server, http.MethodPut, rulePath, rule(trigger, channelAction, ""), testToken, http.StatusOK)
-	if got := data.rule.Action; got.ChannelID != testNotificationChannelID || len(got.MemberIDs) != 0 || got.Kind != automationSendMetricDigest {
+	if got := data.rule.Actions; len(got) != 1 || got[0].ChannelID != testNotificationChannelID || len(got[0].MemberIDs) != 0 || got[0].Kind != automationSendMetricDigest {
 		t.Fatalf("recurring rule lost notification channel: %+v", got)
 	}
 	scheduled := time.Date(2026, time.December, 1, 1, 0, 0, 0, time.UTC)

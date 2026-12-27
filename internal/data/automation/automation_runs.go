@@ -133,7 +133,7 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationmod
 	if err != nil {
 		return automationbiz.AutomationPreview{}, err
 	}
-	actions := rule.EffectiveActions()
+	actions := rule.Actions
 	result := automationbiz.AutomationPreview{RuleID: rule.ID, RuleRevision: rule.Revision, EventID: event.ID,
 		SourceRecordID: source.ID, ActionKind: actions[0].Kind, Status: "skipped"}
 	fillPreviewSteps := func(status, reason string) []automationmodel.AutomationPreviewStep {
@@ -228,7 +228,7 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationmod
 func (s *Service) previewAutomationSteps(ctx context.Context, tx *sql.Tx, origin actor, rule automationRuleRevision,
 	configRevision int64, source automationWorkItem, trigger automationRunTrigger, result *automationbiz.AutomationPreview,
 ) error {
-	actions := rule.EffectiveActions()
+	actions := rule.Actions
 	result.Steps = make([]automationmodel.AutomationPreviewStep, len(actions))
 	overlay := &automationtx.PreviewSourceOverlay{Values: map[string]json.RawMessage{}}
 	outcome := automationbiz.NewRunOutcome(actions, true)
@@ -396,7 +396,7 @@ func previewActiveDigestMemberCount(ctx context.Context, tx *sql.Tx, tenantID, p
 }
 
 func (s *Service) previewMetricDigestAutomation(ctx context.Context, tx *sql.Tx, rule automationRuleRevision) (automationbiz.AutomationPreview, error) {
-	action := rule.EffectiveActions()[0]
+	action := rule.Actions[0]
 	result := automationbiz.AutomationPreview{RuleID: rule.ID, RuleRevision: rule.Revision, ActionKind: action.Kind, Status: "skipped"}
 	finish := func() automationbiz.AutomationPreview {
 		result.Steps = []automationmodel.AutomationPreviewStep{{Kind: action.Kind, Status: result.Status, ReasonCode: result.ReasonCode}}

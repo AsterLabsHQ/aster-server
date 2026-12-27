@@ -75,7 +75,7 @@ func TestMultipartRecordOnPostgresAndMinIO(t *testing.T) {
 	data := append(bytes.Repeat([]byte("frame000"), 2<<20), 0xff)
 	a := uploadAPITestAttachment(t, db, store, repo, admin, p.ID, "多片.bin", data)
 	b := uploadAPITestAttachment(t, db, store, repo, admin, p.ID, "单片.bin", []byte("a"))
-	item, err := repo.WorkItems.CreateRecord(ctx, actor, p.ID, workitemmodel.CreateWorkItemInput{
+	item, err := repo.WorkItems.CreateWorkItem(ctx, actor, p.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: attachmentTypeID, Title: "文件回归",
 		Values: map[string]json.RawMessage{requiredAttachmentField: attachmentFieldValue(t, b.ID, a.ID)},
 	}, "create-with-files")

@@ -184,7 +184,7 @@ func TestRecordLinkPagesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, app), other.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, other.ID, "viewer")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, other.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	must(t, err)
 	_, err = world.WorkItems.ListRecordLinks(ctx, workItemActorForAPITest(t, app), other.ID, anchor.ID, request)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
@@ -206,7 +206,7 @@ func TestRecordLinkPagesOnPostgres(t *testing.T) {
 	if page := read(app, anchor.ID, workitemmodel.RecordLinkQueryInput{}); page.ConfigRevision != published.Revision {
 		t.Fatalf("fresh page did not expose new config revision: %+v", page)
 	}
-	// A valid publication refuses protected selectors. Verify fail-closed behavior for a materialized legacy case.
+	// A valid publication refuses protected selectors. Verify fail-closed behavior for a restricted selector.
 	_, err = db.ExecContext(ctx, `UPDATE field_defs SET read_role_ids=ARRAY['developer']
 		WHERE (tenant_id,project_id,type_id,id)=($1,$2,'requirement','priority')`, admin.TenantID, project.ID)
 	must(t, err)
@@ -232,7 +232,7 @@ func installLinkTestApplication(t *testing.T, world *projectfixture.World, owner
 	must(t, err)
 	credential, err := world.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, owner), owner.RequestID, openplatformbiz.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, credential.Installation.ID, project.ID, role)
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, owner), owner.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: role})
 	must(t, err)
 	return credential
 }
@@ -258,7 +258,6 @@ func TestApplicationLinkEventsOnPostgres(t *testing.T) {
 	anchor := createRecord("bug", "同步源", "")
 	peer := createRecord("bug", "普通目标", "")
 	archived := createRecord("bug", "出站后归档的目标", "")
-	legacy := createRecord("bug", "旧版出站记录的目标", "")
 	private := createRecord("private-case", "发布关联时受限的目标", "")
 	eligible := createRecord("requirement", "通过筛选的需求", "urgent")
 	eligibleAbsent := createRecord("requirement", "还未关联的需求", "urgent")
@@ -267,7 +266,7 @@ func TestApplicationLinkEventsOnPostgres(t *testing.T) {
 		return workitemmodel.Link{RelationID: relationID, SourceID: anchor.ID, TargetID: target.ID}
 	}
 	appLink, humanLink := link("yy_related", peer), link("zz_secondary", peer)
-	privateLink, archivedLink, legacyLink := link("aa_private", private), link("yy_related", archived), link("yy_related", legacy)
+	privateLink, archivedLink := link("aa_private", private), link("yy_related", archived)
 	selectorLink := link("issue_requirement", eligible)
 	scopes := []string{openplatformbiz.ApplicationScopeWorkItemsRead, openplatformbiz.ApplicationScopeWorkItemsWrite,
 		openplatformbiz.ApplicationScopeEventsRead, openplatformbiz.ApplicationScopeEventsManage}
@@ -290,7 +289,7 @@ func TestApplicationLinkEventsOnPostgres(t *testing.T) {
 		}
 	}
 	assertDenied(write, appLink, http.StatusForbidden, "project_read_only")
-	_, err := world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
+	_, err := world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 	assertDenied(read, appLink, http.StatusForbidden, "insufficient_scope")
 	assertDenied(write, privateLink, http.StatusNotFound, "record_not_found")
@@ -320,16 +319,6 @@ func TestApplicationLinkEventsOnPostgres(t *testing.T) {
 	assertDenied(write, archivedLink, http.StatusNotFound, "record_not_found")
 	assertDenied(write, privateLink, http.StatusNotFound, "record_not_found")
 	add(admin, selectorLink)
-	add(admin, legacyLink)
-	result, err := db.ExecContext(ctx, `UPDATE event_outbox SET customer_visible=true, customer_payload=NULL
-		WHERE tenant_id=$1 AND project_id=$2 AND event_type='work_item.linked' AND payload #>> '{data,targetId}'=$3`,
-		admin.TenantID, project.ID, legacy.ID)
-	must(t, err)
-	updated, err := result.RowsAffected()
-	must(t, err)
-	if updated != 1 {
-		t.Fatalf("expected one simulated pre-029 outbox entry, changed %d", updated)
-	}
 
 	var appResourceID, humanResourceID string
 	var appEvents, appResourceCount, humanEvents int

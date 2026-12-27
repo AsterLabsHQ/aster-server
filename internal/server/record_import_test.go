@@ -527,13 +527,14 @@ type recordImportStep4APIStore struct {
 func (s *recordImportStep4APIStore) PutAutomationRule(_ context.Context, _ authz.Subject, _ string, projectID, ruleID string, input automationmodel.AutomationRuleInput) (automationmodel.AutomationRule, error) {
 	s.savedRule = input
 	return automationmodel.AutomationRule{
-		ID:        ruleID,
-		ProjectID: projectID,
-		Revision:  1,
-		Name:      input.Name,
-		Enabled:   input.Enabled,
-		Trigger:   input.Trigger,
-		Action:    input.Action,
+		ID:             ruleID,
+		ProjectID:      projectID,
+		Revision:       1,
+		Name:           input.Name,
+		Enabled:        input.Enabled,
+		Trigger:        input.Trigger,
+		ConditionMatch: automationmodel.ConditionMatchAll,
+		Actions:        input.Actions,
 	}, nil
 }
 
@@ -563,7 +564,7 @@ func TestRecordImportAutomationAndNotificationAPI(t *testing.T) {
 	server := signedInTestServer(t, data)
 
 	// 1. Automation rule with trigger.includeImported=true allowed on work_item.created.
-	goodRule := `{"name":"包含导入","installationId":"inst1","enabled":true,"trigger":{"eventType":"work_item.created","typeId":"req","includeImported":true},"action":{"kind":"set_fields","values":{"summary":"ok"}}}`
+	goodRule := `{"name":"包含导入","installationId":"inst1","enabled":true,"trigger":{"eventType":"work_item.created","typeId":"req","includeImported":true},"actions":[{"kind":"set_fields","values":{"summary":"ok"}}]}`
 	req := httptest.NewRequest(http.MethodPut, "/open/v1/projects/proj/automation-rules/r1", strings.NewReader(goodRule))
 	req.Header.Set("Content-Type", "application/json")
 	res := httptest.NewRecorder()
@@ -573,7 +574,7 @@ func TestRecordImportAutomationAndNotificationAPI(t *testing.T) {
 	}
 
 	// 2. Automation rule with trigger.includeImported=true rejected on work_item.updated.
-	badRule := `{"name":"非法配置","installationId":"inst1","enabled":true,"trigger":{"eventType":"work_item.updated","typeId":"req","includeImported":true},"action":{"kind":"set_fields","values":{"summary":"ok"}}}`
+	badRule := `{"name":"非法配置","installationId":"inst1","enabled":true,"trigger":{"eventType":"work_item.updated","typeId":"req","includeImported":true},"actions":[{"kind":"set_fields","values":{"summary":"ok"}}]}`
 	req = httptest.NewRequest(http.MethodPut, "/open/v1/projects/proj/automation-rules/r2", strings.NewReader(badRule))
 	req.Header.Set("Content-Type", "application/json")
 	res = httptest.NewRecorder()

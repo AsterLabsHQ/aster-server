@@ -43,7 +43,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "需求评审",
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "需求评审",
 		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {lin.MemberID}, "qa": {zhou.MemberID, chen.MemberID, lin.MemberID}}}, "")
 	must(t, err)
 	flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, item.ID, "intake", workitemmodel.RecordNodeActionInput{
@@ -323,7 +323,7 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 	}
 	start := func(title string) configmodel.RecordNodeFlow {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: title, BusinessLineID: "review",
+		item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: title, BusinessLineID: "review",
 			RoleAssignments: map[string][]string{"lead": {owner.MemberID}, "qa": {lin.MemberID, chen.MemberID}}}, "")
 		must(t, err)
 		flow, err := repo.Nodes.ActOnRecordNode(ctx, workItemActor(owner), project.ID, item.ID, "prepare", workitemmodel.RecordNodeActionInput{
@@ -450,7 +450,7 @@ func TestRecordNodeConclusionTargetWithoutRequiredPassOnPostgres(t *testing.T) {
 		if test.evidence != "" {
 			values["evidence"] = json.RawMessage(test.evidence)
 		}
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "评审", Values: values,
+		item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "评审", Values: values,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {reviewer.MemberID}}}, "")
 		must(t, err)
 		_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, item.ID, "intake", workitemmodel.RecordNodeActionInput{

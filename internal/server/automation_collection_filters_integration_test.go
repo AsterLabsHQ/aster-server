@@ -83,7 +83,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 			"trigger": map[string]any{"eventType": "automation.collection_scheduled", "typeId": kind, "collection": map[string]any{
 				"frequency": "day", "every": 1, "startDate": day, "endDate": day, "localTime": hour, "timeZone": location.String(), "filters": filters,
 			}},
-			"action": map[string]any{"kind": "set_fields", "values": map[string]any{"evidence": "批次命中"}},
+			"actions": []map[string]any{{"kind": "set_fields", "values": map[string]any{"evidence": "批次命中"}}},
 		}
 	}
 	put := func(id string, input map[string]any) automationmodel.AutomationRule {
@@ -130,7 +130,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 			must(t, err)
 			input.Values = map[string]json.RawMessage{"launch": value}
 		}
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
 		must(t, err)
 		if reviewing {
 			next := "reviewing"
@@ -145,7 +145,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	}
 	maximum := createIssue("下一页日期窗口上界", day, true)
 	createIssue("日期窗口外", base.AddDate(0, 0, 1).Format(time.DateOnly), true)
-	brokenDate := createIssue("旧格式的错误日期", day, true)
+	brokenDate := createIssue("格式错误的日期", day, true)
 	seedMalformedAutomationLaunchDate(t, ctx, db, admin.TenantID, project.ID, brokenDate.ID, "old-broken-date")
 
 	createDelivery := func(title, workflow, planned string) workitemmodel.Record {
@@ -155,7 +155,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 		if planned != "" {
 			input.Schedule = &workitemmodel.Schedule{StartDate: planned, DueDate: planned}
 		}
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, input, "")
 		must(t, err)
 		return record
 	}
@@ -204,7 +204,7 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	lastNanosecond := complete("在次日本地零点前一纳秒完成", base.Add(-time.Nanosecond).Format(time.RFC3339Nano))
 	complete("完成时间等于下一天零点", base.UTC().Format(time.RFC3339))
 	complete("完成时间早于本地零点", startWindow.Add(-time.Second).UTC().Format(time.RFC3339))
-	complete("旧记录的错误完成时间", "not-a-time")
+	complete("格式错误的完成时间", "not-a-time")
 	complete("错误完成时间不能跨日归一", startWindow.AddDate(0, 0, -1).Format(time.DateOnly)+"T24:00:00+08:00")
 	invalidated := complete("已经退回的历史复核完成", startWindow.Add(time.Hour).UTC().Format(time.RFC3339))
 	returned := act(invalidated.ID, "handoff", "return")

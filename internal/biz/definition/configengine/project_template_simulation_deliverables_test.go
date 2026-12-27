@@ -29,7 +29,7 @@ func TestReviewElementSimulationReturnsAuthoredBindings(t *testing.T) {
 		},
 		Workflows: []ProjectWorkflow{{ID: "review-flow", Name: "Review", InitialStatusID: "todo", Statuses: defaultWorkflow().Statuses,
 			NodeFlow: &ProjectNodeFlow{StartNodeID: "review", InProgressStatusID: "in_progress", CompletedStatusID: "done",
-				Nodes: []ProjectWorkflowNode{{ID: "review", Name: "Review", Completion: "any", RoleIDs: []string{"reviewer"}, ResourceID: "shared",
+				Nodes: []ProjectWorkflowNode{{ID: "review", Name: "Review", Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"reviewer"}, ResourceID: "shared",
 					PlanDeliverables: &ProjectPlanDeliverables{Generate: []ProjectPlanDeliverableGeneration{
 						{ID: "optional-binding", ElementKey: "optional",
 							Overrides: &ProjectReviewElementOverrides{Conditions: &conditions, RequireCompletion: &completion}},
@@ -110,10 +110,10 @@ func TestSimulationTrimmedElementsRemainDetachedAfterReturn(t *testing.T) {
 	flow := recordFlowSnapshot{NodeFlow: &ProjectNodeFlow{
 		StartNodeID: "review", InProgressStatusID: "in_progress", CompletedStatusID: "done",
 		Nodes: []ProjectWorkflowNode{
-			{ID: "review", Completion: automaticNodeCompletion, AutoCompleteOnDeliverables: true, PlanDeliverables: &ProjectPlanDeliverables{
+			{ID: "review", Completion: automaticNodeCompletion, AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, AutoCompleteOnDeliverables: true, PlanDeliverables: &ProjectPlanDeliverables{
 				Generate: []ProjectPlanDeliverableGeneration{{ID: "binding", ElementKey: "required", RequireCompletion: true, Trimmable: true}},
 			}},
-			{ID: "approve", Completion: "all", RoleIDs: []string{"reviewer"}, ReturnToNodeIDs: []string{"review"}},
+			{ID: "approve", Completion: "all", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"reviewer"}, ReturnToNodeIDs: []string{"review"}},
 		},
 		Edges: []ProjectNodeEdge{{From: "review", To: "approve"}},
 	}}
@@ -150,7 +150,7 @@ func TestTemplateSimulationChecksGeneratedDeliverables(t *testing.T) {
 		Workflows: []ProjectWorkflow{
 			{ID: "node-flow", InitialStatusID: "todo", Statuses: defaultWorkflow().Statuses,
 				NodeFlow: &ProjectNodeFlow{StartNodeID: "review", InProgressStatusID: "in_progress", CompletedStatusID: "done",
-					Nodes: []ProjectWorkflowNode{{ID: "review", Name: "评审", Completion: "all", RoleIDs: []string{"reviewer"}, PlanDeliverables: plan("node-evidence")}}}},
+					Nodes: []ProjectWorkflowNode{{ID: "review", Name: "评审", Completion: "all", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"reviewer"}, PlanDeliverables: plan("node-evidence")}}}},
 			{ID: "status-flow", InitialStatusID: "todo", Statuses: []WorkflowStatus{
 				{ID: "todo", Name: "待处理", Category: "todo"}, {ID: "done", Name: "已完成", Category: "done"},
 			}, Transitions: []ProjectWorkflowTransition{{From: "todo", To: "done"}, {From: "done", To: "todo"}}},
@@ -238,10 +238,10 @@ func TestTemplateSimulationAutomaticallyCompletesDeliverableNodes(t *testing.T) 
 	}
 	flow := &ProjectNodeFlow{StartNodeID: "prepare", InProgressStatusID: "in_progress", CompletedStatusID: "done",
 		Nodes: []ProjectWorkflowNode{
-			{ID: "prepare", Name: "准备", Completion: "any", RoleIDs: []string{"reviewer"}},
-			{ID: "proof", Name: "凭证齐备", Completion: automaticNodeCompletion, AutoCompleteOnDeliverables: true, PlanDeliverables: plan("proof-evidence")},
-			{ID: "review", Name: "评审", Completion: "any", RoleIDs: []string{"reviewer"}},
-			{ID: "handoff", Name: "交付齐备", Completion: automaticNodeCompletion, AutoCompleteOnDeliverables: true, PlanDeliverables: plan("handoff-evidence")},
+			{ID: "prepare", Name: "准备", Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"reviewer"}},
+			{ID: "proof", Name: "凭证齐备", Completion: automaticNodeCompletion, AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, AutoCompleteOnDeliverables: true, PlanDeliverables: plan("proof-evidence")},
+			{ID: "review", Name: "评审", Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"reviewer"}},
+			{ID: "handoff", Name: "交付齐备", Completion: automaticNodeCompletion, AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, AutoCompleteOnDeliverables: true, PlanDeliverables: plan("handoff-evidence")},
 		}, Edges: []ProjectNodeEdge{{From: "prepare", To: "proof"}, {From: "prepare", To: "review"}, {From: "proof", To: "handoff"}},
 		ActivityDependencies: []ProjectNodeActivityDependency{{TargetNodeID: "proof", PredecessorNodeID: "review", Kind: taskDependencyFinishToFinish}},
 	}
@@ -346,11 +346,11 @@ func TestTemplateSimulationAutomaticallyCompletesDeliverableNodes(t *testing.T) 
 }
 
 func TestTemplateSimulationRescansAfterAutomaticCompletion(t *testing.T) {
-	nodes := []ProjectWorkflowNode{{ID: "prepare", Completion: "any"}}
+	nodes := []ProjectWorkflowNode{{ID: "prepare", Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal}}
 	var edges []ProjectNodeEdge
 	completed := make(map[string][]string)
 	for _, id := range []string{"proof-a", "proof-b", "proof-c"} {
-		nodes = append(nodes, ProjectWorkflowNode{ID: id, Completion: automaticNodeCompletion, AutoCompleteOnDeliverables: true,
+		nodes = append(nodes, ProjectWorkflowNode{ID: id, Completion: automaticNodeCompletion, AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, AutoCompleteOnDeliverables: true,
 			PlanDeliverables: &ProjectPlanDeliverables{Generate: []ProjectPlanDeliverableGeneration{{ID: id, RequireCompletion: true}}}})
 		edges = append(edges, ProjectNodeEdge{From: "prepare", To: id})
 		completed[id] = []string{id}

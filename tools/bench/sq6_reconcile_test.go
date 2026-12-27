@@ -169,7 +169,7 @@ func TestSQ6ExactPostgresLedgerIncludesUnexpectedAuditAndExcludesOldEvents(t *te
 		t.Helper()
 		actor := manifest.Admin
 		actor.RequestID = requestID
-		record, err := service.CreateRecord(ctx, actor, projectID, workitemmodel.CreateWorkItemInput{
+		record, err := service.CreateWorkItem(ctx, actor, projectID, workitemmodel.CreateWorkItemInput{
 			TypeID: "requirement", WorkflowID: "requirement-flow", Title: requestID,
 			Values: map[string]json.RawMessage{
 				"requirement_priority": json.RawMessage(`"high"`),

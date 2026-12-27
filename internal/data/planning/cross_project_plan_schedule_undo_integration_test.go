@@ -38,11 +38,11 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 	source, target := createProject("撤回上游"), createProject("撤回下游")
 	estimate := 75
 	original := &planningbiz.Schedule{DueDate: "2026-12-04", EstimateMinutes: &estimate}
-	upstream, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), source.ID, workitemmodel.CreateWorkItemInput{
+	upstream, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), source.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "undo-task", Title: "已有单边日期", Schedule: (*workitemmodel.Schedule)(original),
 	}, "")
 	must(t, err)
-	downstream, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "节点交付"}, "")
+	downstream, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "节点交付"}, "")
 	must(t, err)
 	predecessor := planning.CrossProjectPlanEndpoint{ProjectID: source.ID, RootRecordID: upstream.ID, ActivityID: "record:" + upstream.ID}
 	linked := true
@@ -213,7 +213,8 @@ func TestCrossProjectPlanScheduleUndoOnPostgres(t *testing.T) {
 
 	calendarReceipt := apply()
 	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{
-		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
+		StandardDailyMinutes: 480,
+		WorkingWeekdays:      []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-08", Working: false}},
 	})
 	must(t, err)
 	calendarState := readState()

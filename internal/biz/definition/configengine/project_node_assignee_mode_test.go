@@ -10,7 +10,7 @@ func TestProjectNodeAssigneeModes(t *testing.T) {
 		name, mode, completion, resource, draftError, publishError string
 		roles                                                      []string
 	}{
-		{name: "legacy linked", roles: []string{"owner"}},
+		{name: "default linked", roles: []string{"owner"}},
 		{name: "explicit linked", mode: NodeAssigneeModeRoleLinked, roles: []string{"owner"}},
 		{name: "project member selection", mode: NodeAssigneeModeDirect},
 		{name: "role range selection", mode: NodeAssigneeModeRoleScope, roles: []string{"owner"}},
@@ -29,8 +29,12 @@ func TestProjectNodeAssigneeModes(t *testing.T) {
 			if scenario.draftError != "" {
 				return
 			}
-			if scenario.mode == NodeAssigneeModeRoleLinked && flow.Nodes[0].AssigneeMode != "" {
-				t.Fatal("explicit role-linked configuration did not normalize to the legacy encoding")
+			want := scenario.mode
+			if want == "" {
+				want = NodeAssigneeModeRoleLinked
+			}
+			if got := flow.Nodes[0].AssigneeMode; got != want {
+				t.Fatalf("assigneeMode = %s, want %s", got, want)
 			}
 			location, err := validateProjectNodeFlowGraph(ProjectWorkflow{InitialStatusID: "todo", NodeFlow: flow,
 				Statuses: []WorkflowStatus{{ID: "todo", Category: "todo"}, {ID: "doing", Category: "in_progress"}, {ID: "done", Category: "done"}},

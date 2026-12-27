@@ -10,15 +10,14 @@ import (
 
 func TestAutomationCollectionFilterModel(t *testing.T) {
 	const typeID = "work"
-	kind := Type{ID: typeID, Fields: []Field{{ID: "deadline", Kind: "date"}, {ID: "marker", Kind: "text"}},
-		Workflow: &Workflow{Statuses: []WorkflowStatus{{ID: "open"}}}}
+	kind := Type{ID: typeID, Fields: []Field{{ID: "deadline", Kind: "date"}, {ID: "marker", Kind: "text"}}}
 	kinds := map[string]Type{typeID: kind}
 	definition := &ProjectDefinition{
 		Types: []ProjectWorkItemType{{ID: typeID, WorkflowIDs: []string{"workflow"}}},
 		Workflows: []ProjectWorkflow{{ID: "workflow", Statuses: []WorkflowStatus{{ID: "open"}},
 			NodeFlow: &ProjectNodeFlow{Nodes: []ProjectWorkflowNode{{ID: "review"}}}}},
 	}
-	action := automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"marker": json.RawMessage(`"matched"`)}}
+	actions := []AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"marker": json.RawMessage(`"matched"`)}}}
 	z := 0
 	publicDate := automationmodel.AutomationCollectionFilter{Kind: AutomationCollectionFilterDateWindow, Source: AutomationCollectionDateField,
 		FromDays: &z, ToDays: &z, FieldID: "deadline"}
@@ -27,46 +26,59 @@ func TestAutomationCollectionFilterModel(t *testing.T) {
 	for _, test := range []struct {
 		name       string
 		filter     automationmodel.AutomationCollectionFilter
-		definition *ProjectDefinition
 		validShape bool
 		validRefs  bool
 	}{
-		{"authored status", automationmodel.AutomationCollectionFilter{Kind: "status", Operator: "in", StatusIDs: []string{"open"}, WorkflowID: "workflow"}, definition, true, true},
-		{"legacy status", automationmodel.AutomationCollectionFilter{Kind: "status", Operator: "in", StatusIDs: []string{"open"}}, nil, true, true},
-		{"authored status needs a workflow", automationmodel.AutomationCollectionFilter{Kind: "status", Operator: "in", StatusIDs: []string{"open"}}, definition, true, false},
-		{"wrong bound flow", automationmodel.AutomationCollectionFilter{Kind: "active_node", WorkflowID: "unbound", NodeIDs: []string{"review"}}, definition, true, false},
-		{"unknown node", automationmodel.AutomationCollectionFilter{Kind: "workflow_node", WorkflowID: "workflow", NodeIDs: []string{"unknown"}}, definition, true, false},
-		{"duplicate category", automationmodel.AutomationCollectionFilter{Kind: "status_category", Operator: "not_in", Categories: []string{"done", "done"}}, definition, false, false},
-		{"expected date window", publicDate, definition, true, true},
-		{"node planned start date window", automationmodel.AutomationCollectionFilter{Kind: "date_window", Source: "node_planned_start_date", FromDays: &z, ToDays: &z, WorkflowID: "workflow", NodeID: "review"}, definition, true, true},
-		{"node planned due date window", automationmodel.AutomationCollectionFilter{Kind: "date_window", Source: "node_planned_due_date", FromDays: &z, ToDays: &z, WorkflowID: "workflow", NodeID: "review"}, definition, true, true},
-		{"node planned due date needs a single node", automationmodel.AutomationCollectionFilter{Kind: "date_window", Source: "node_planned_due_date", FromDays: &z, ToDays: &z, WorkflowID: "workflow", NodeIDs: []string{"review"}}, definition, false, false},
-		{"node planned date must match a configured node", automationmodel.AutomationCollectionFilter{Kind: "date_window", Source: "node_planned_start_date", FromDays: &z, ToDays: &z, WorkflowID: "workflow", NodeID: "unknown"}, definition, true, false},
-		{"incompatible date window source", automationmodel.AutomationCollectionFilter{Kind: "date_window", Source: "planned_due_date", FromDays: &z, ToDays: &z, FieldID: "deadline"}, definition, false, false},
+		{"authored status", automationmodel.AutomationCollectionFilter{Kind: "status", Operator: "in", StatusIDs: []string{"open"}, WorkflowID: "workflow"}, true, true},
+		{"authored status needs a workflow", automationmodel.AutomationCollectionFilter{Kind: "status", Operator: "in", StatusIDs: []string{"open"}}, true, false},
+		{"wrong bound flow", automationmodel.AutomationCollectionFilter{Kind: "active_node", WorkflowID: "unbound", NodeIDs: []string{"review"}}, true, false},
+		{"unknown node", automationmodel.AutomationCollectionFilter{Kind: "workflow_node", WorkflowID: "workflow", NodeIDs: []string{"unknown"}}, true, false},
+		{"duplicate category", automationmodel.AutomationCollectionFilter{Kind: "status_category", Operator: "not_in", Categories: []string{"done", "done"}}, false, false},
+		{"expected date window", publicDate, true, true},
+		{"node planned start date window", automationmodel.AutomationCollectionFilter{Kind: "date_window", Source: "node_planned_start_date", FromDays: &z, ToDays: &z, WorkflowID: "workflow", NodeID: "review"}, true, true},
+		{"node planned due date window", automationmodel.AutomationCollectionFilter{Kind: "date_window", Source: "node_planned_due_date", FromDays: &z, ToDays: &z, WorkflowID: "workflow", NodeID: "review"}, true, true},
+		{"node planned due date needs a single node", automationmodel.AutomationCollectionFilter{Kind: "date_window", Source: "node_planned_due_date", FromDays: &z, ToDays: &z, WorkflowID: "workflow", NodeIDs: []string{"review"}}, false, false},
+		{"node planned date must match a configured node", automationmodel.AutomationCollectionFilter{Kind: "date_window", Source: "node_planned_start_date", FromDays: &z, ToDays: &z, WorkflowID: "workflow", NodeID: "unknown"}, true, false},
+		{"incompatible date window source", automationmodel.AutomationCollectionFilter{Kind: "date_window", Source: "planned_due_date", FromDays: &z, ToDays: &z, FieldID: "deadline"}, false, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			trigger.Collection.Filters = []automationmodel.AutomationCollectionFilter{test.filter}
-			if err := ValidateAutomationTriggerShape(trigger, nil, action); (err == nil) != test.validShape {
+			if err := ValidateAutomationRuleShape(trigger, "all", nil, actions); (err == nil) != test.validShape {
 				t.Fatalf("shape: %v", err)
 			}
 			if test.validShape {
-				if err := ValidateAutomationReferences(kinds, test.definition, trigger, nil, action); (err == nil) != test.validRefs {
+				if err := ValidateAutomationRuleReferences(kinds, definition, trigger, "all", nil, actions); (err == nil) != test.validRefs {
 					t.Fatalf("references: %v", err)
 				}
 			}
 		})
 	}
+	unbound := &ProjectDefinition{Types: []ProjectWorkItemType{{ID: typeID}}}
+	plain := map[string]Type{typeID: {ID: typeID, Fields: kind.Fields, Workflow: DefaultWorkflow()}}
+	for status, valid := range map[string]bool{plain[typeID].Workflow.Statuses[0].ID: true, "unknown": false} {
+		trigger.Collection.Filters = []automationmodel.AutomationCollectionFilter{{Kind: "status", Operator: "in", StatusIDs: []string{status}}}
+		if err := ValidateAutomationRuleReferences(plain, unbound, trigger, "all", nil, actions); (err == nil) != valid {
+			t.Fatalf("status %q of the default workflow: %v", status, err)
+		}
+	}
 	trigger.Collection.Filters = []automationmodel.AutomationCollectionFilter{
 		{Kind: AutomationCollectionFilterWorkflowNode, WorkflowID: "older-pinned-workflow", NodeIDs: []string{"review"}}, publicDate,
 	}
-	if err := ValidateAutomationReferencesWithWorkflowCheck(kinds, definition, trigger, nil, action, false); err != nil {
+	if err := ValidateAutomationRuleReferencesWithWorkflowCheck(kinds, definition, trigger, "all", nil, actions, false); err != nil {
 		t.Fatalf("execution rejected pinned workflow selectors: %v", err)
 	}
 	kind.Fields[0].ReadGroupIDs = []string{"restricted"}
-	if err := ValidateAutomationReferencesWithWorkflowCheck(kinds, definition, trigger, nil, action, false); err == nil {
+	if err := ValidateAutomationRuleReferencesWithWorkflowCheck(kinds, definition, trigger, "all", nil, actions, false); err == nil {
 		t.Fatal("execution granted access to a now-restricted date field")
 	}
-	if err := ValidateAutomationTriggerShape(trigger, make([]automationmodel.AutomationCondition, 19), action); err == nil {
+	conditions := make([]automationmodel.AutomationCondition, 19)
+	for i := range conditions {
+		conditions[i] = automationmodel.AutomationCondition{FieldID: "marker", Operator: "is_set"}
+	}
+	if err := ValidateAutomationRuleShape(trigger, "all", conditions[:18], actions); err != nil {
+		t.Fatalf("rejected exactly 20 combined predicates: %v", err)
+	}
+	if err := ValidateAutomationRuleShape(trigger, "all", conditions, actions); err == nil {
 		t.Fatal("accepted more than 20 combined predicates")
 	}
 }
@@ -81,7 +93,9 @@ func TestAutomationCollectionFilterTemplateRewrite(t *testing.T) {
 	}
 	trigger := automationmodel.AutomationTrigger{Collection: &automationmodel.AutomationCollectionSchedule{Filters: filters}}
 	trigger.NormalizeSelectors()
-	result := rewriteImportedTemplateAutomation(automationmodel.AutomationTemplate{Trigger: trigger}, "copied", "Copy", func(kind, id string) string {
+	preset := automationmodel.AutomationTemplate{Trigger: trigger, ConditionMatch: "all",
+		Actions: []automationmodel.AutomationAction{{Kind: "create_record", TypeID: "item", Title: "Review"}}}
+	result := rewriteImportedTemplateAutomation(preset, "copied", "Copy", func(kind, id string) string {
 		if id == "" {
 			return ""
 		}

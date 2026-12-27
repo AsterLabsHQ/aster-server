@@ -1,6 +1,8 @@
 package schema
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -24,8 +26,18 @@ func TestInstalledGrantsAreMonotone(t *testing.T) {
 }
 
 func TestSharedPlan(t *testing.T) {
-	if planError != nil || len(knownMigrations) < 2 || knownMigrations[0].Checksum != b2Digest || knownMigrations[1].Name != "0002_runtime_grant_state.sql" {
+	if planError != nil || len(knownMigrations) < 2 || knownMigrations[0].Name != "0001_baseline.sql" || knownMigrations[1].Name != "0002_runtime_grant_state.sql" {
 		t.Fatalf("invalid shared chain: %v %+v", planError, knownMigrations)
+	}
+	for _, migration := range knownMigrations {
+		data, err := files.ReadFile("migrations/" + migration.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ReplaceAll(string(data), "\r\n", "\n"))))
+		if migration.Checksum != digest {
+			t.Fatalf("checksum for %s is %s, want %s", migration.Name, migration.Checksum, digest)
+		}
 	}
 	versions := currentGrantVersions()
 	if _, err := grantPayload(versions); err != nil {
@@ -45,7 +57,7 @@ func TestSharedPlan(t *testing.T) {
 			}
 		}
 	}
-	versions["aster_new_runtime"] = grantVersion{1, 1, baselineChecksum}
+	versions["aster_new_runtime"] = grantVersion{1, 1, knownMigrations[0].Checksum}
 	if _, err := grantPayload(versions); err == nil {
 		t.Fatal("new role must accept v0")
 	}

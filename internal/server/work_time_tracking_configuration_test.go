@@ -49,7 +49,7 @@ func TestWorkTimeTrackingConfigurationTransport(t *testing.T) {
 				status           int
 			}{
 				{"valid", validMode, validFlag, http.StatusOK},
-				{"legacy", "", "", http.StatusOK},
+				{"default work time tracking", "", "", http.StatusOK},
 				{"required", validMode, requiredFlag, http.StatusOK},
 				{"explicit false", validMode, `,"requireActualWorkTime":false`, http.StatusOK},
 				{"track unscheduled", "", trackUnscheduled, http.StatusOK},
@@ -59,6 +59,13 @@ func TestWorkTimeTrackingConfigurationTransport(t *testing.T) {
 				{"numeric unscheduled tracking", "", `,"trackUnscheduled":1`, http.StatusBadRequest},
 				{"aliased unscheduled tracking", "", `,"TrackUnscheduled":true`, http.StatusBadRequest},
 				{"duplicate unscheduled tracking", "", trackUnscheduled + `,"trackUnscheduled":false`, http.StatusBadRequest},
+				{"ordinary action rules", `,"actionPolicy":{"create":{"projectEditors":true},"update":{"creator":true}}`, "", http.StatusOK},
+				{"aliased action policy", `,"ActionPolicy":{"update":{}}`, "", http.StatusBadRequest},
+				{"null action rule", `,"actionPolicy":{"update":null}`, "", http.StatusBadRequest},
+				{"null rule beside team workload", `,"actionPolicy":{"teamWorkload":{},"update":null}`, "", http.StatusBadRequest},
+				{"null update selector", `,"actionPolicy":{"update":{"creator":null}}`, "", http.StatusBadRequest},
+				{"duplicate update selector", `,"actionPolicy":{"update":{"creator":true,"creator":false}}`, "", http.StatusBadRequest},
+				{"aliased update rule", `,"actionPolicy":{"Update":{}}`, "", http.StatusBadRequest},
 				{"team workload", enabledTeamWorkload, "", http.StatusOK},
 				{"admin team workload", emptyTeamWorkload, "", http.StatusOK},
 				{"null team workload", `,"actionPolicy":{"teamWorkload":null}`, "", http.StatusBadRequest},

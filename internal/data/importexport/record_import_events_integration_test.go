@@ -2,6 +2,7 @@ package importexport_test
 
 import (
 	"encoding/json"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"strings"
 	"testing"
@@ -60,7 +61,7 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 		Scopes:        scopes,
 	})
 	must(t, err)
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, installed.Installation.ID, project.ID, "viewer")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, installed.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	must(t, err)
 	appActor := issueEventTestPrincipal(t, repo, installed, nil)
 
@@ -95,8 +96,8 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 	must(t, err)
 	drainRecordImports(t, ctx, importer, 10)
 
-	// 2. Manual CreateRecord must NOT carry origin or importId.
-	manual, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	// 2. Manual CreateWorkItem must NOT carry origin or importId.
+	manual, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug",
 		Title:  "手工创建条目",
 		Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)},
@@ -138,7 +139,7 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 		WHERE tenant_id=$1 AND project_id=$2 AND event_type='work_item.created' AND resource_id=$3`,
 		admin.TenantID, project.ID, manual.ID).Scan(&manualOrigin, &manualImportID))
 	if manualOrigin != "" || manualImportID != "" {
-		t.Fatalf("manual CreateRecord should not carry origin/importId, got origin=%q importId=%q", manualOrigin, manualImportID)
+		t.Fatalf("manual CreateWorkItem should not carry origin/importId, got origin=%q importId=%q", manualOrigin, manualImportID)
 	}
 
 	var summaryDetails []byte
@@ -148,10 +149,24 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 		admin.TenantID, project.ID, sess.ID).Scan(&summaryDetails))
 	var summary map[string]any
 	must(t, json.Unmarshal(summaryDetails, &summary))
-	if summary["importId"] != sess.ID || summary["typeId"] != "bug" || summary["status"] != importexport.RecordImportStatusPartiallySucceeded ||
+	if len(summary) != 10 || summary["mode"] != "create" || summary["updatedRows"] != float64(0) || summary["unchangedRows"] != float64(0) ||
+		summary["importId"] != sess.ID || summary["typeId"] != "bug" || summary["status"] != importexport.RecordImportStatusPartiallySucceeded ||
 		summary["totalRows"] != float64(3) || summary["createdRows"] != float64(2) ||
 		summary["failedRows"] != float64(1) || summary["skippedRows"] != float64(0) {
 		t.Fatalf("unexpected import summary audit details: %+v", summary)
+	}
+
+	var complete, rejected bool
+	must(t, db.QueryRowContext(ctx, `SELECT
+		project_customer_record_import_event(a.tenant_id, a.project_id, o.payload) = o.payload,
+		project_customer_record_import_event(a.tenant_id, a.project_id,
+			o.payload #- '{data,mode}' #- '{data,updatedRows}' #- '{data,unchangedRows}') IS NULL
+		FROM audit_events a JOIN event_outbox o ON o.event_id = a.id
+		WHERE a.tenant_id=$1 AND a.project_id=$2 AND a.resource_type='record_import'
+			AND a.resource_id=$3 AND a.event_type='work_item.import_completed'`,
+		admin.TenantID, project.ID, sess.ID).Scan(&complete, &rejected))
+	if !complete || !rejected {
+		t.Fatalf("import completion projection accepted complete=%t, rejected incomplete=%t", complete, rejected)
 	}
 
 	// Verify private import still wrote audit_events, but outbox customer_visible is false.
@@ -197,18 +212,21 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 				t.Fatalf("unexpected import_completed resource: %+v", ev.Resource)
 			}
 			var got struct {
-				ImportID    string `json:"importId"`
-				TypeID      string `json:"typeId"`
-				Status      string `json:"status"`
-				TotalRows   int    `json:"totalRows"`
-				CreatedRows int    `json:"createdRows"`
-				FailedRows  int    `json:"failedRows"`
-				SkippedRows int    `json:"skippedRows"`
+				Mode                       string
+				UpdatedRows, UnchangedRows int
+				ImportID                   string `json:"importId"`
+				TypeID                     string `json:"typeId"`
+				Status                     string `json:"status"`
+				TotalRows                  int    `json:"totalRows"`
+				CreatedRows                int    `json:"createdRows"`
+				FailedRows                 int    `json:"failedRows"`
+				SkippedRows                int    `json:"skippedRows"`
 			}
 			raw, err := json.Marshal(ev.Data)
 			must(t, err)
 			must(t, json.Unmarshal(raw, &got))
-			if got.ImportID != sess.ID || got.TypeID != "bug" || got.Status != importexport.RecordImportStatusPartiallySucceeded ||
+			if len(ev.Data) != 10 || got.Mode != "create" || got.UpdatedRows != 0 || got.UnchangedRows != 0 ||
+				got.ImportID != sess.ID || got.TypeID != "bug" || got.Status != importexport.RecordImportStatusPartiallySucceeded ||
 				got.TotalRows != 3 || got.CreatedRows != 2 || got.FailedRows != 1 || got.SkippedRows != 0 {
 				t.Fatalf("unexpected import_completed event data: %+v", got)
 			}
@@ -254,7 +272,7 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	installationID := installed.Installation.ID
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, installationID, project.ID, "editor")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, installationID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 
 	// Reject includeImported on non-work_item.created trigger.
@@ -267,10 +285,10 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 			TypeID:          "bug",
 			IncludeImported: true,
 		},
-		Action: automationmodel.AutomationAction{
+		Actions: []automationmodel.AutomationAction{{
 			Kind:   "set_fields",
 			Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"nope"`)},
-		},
+		}},
 	})
 	assertImportErrorCode(t, err, http.StatusBadRequest, "invalid_automation_definition")
 
@@ -283,10 +301,10 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 			EventType: "work_item.created",
 			TypeID:    "bug",
 		},
-		Action: automationmodel.AutomationAction{
+		Actions: []automationmodel.AutomationAction{{
 			Kind:   "set_fields",
 			Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"from-default"`)},
-		},
+		}},
 	})
 	must(t, err)
 
@@ -300,11 +318,11 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 			TypeID:          "bug",
 			IncludeImported: true,
 		},
-		Action: automationmodel.AutomationAction{
+		Actions: []automationmodel.AutomationAction{{
 			Kind:   "create_record",
 			TypeID: "requirement",
 			Title:  "导入自动生成的需求",
-		},
+		}},
 	})
 	must(t, err)
 
@@ -365,7 +383,7 @@ func TestRecordImportAutomationIncludeImportedOnPostgres(t *testing.T) {
 	}
 
 	// Now create 1 manual work item: BOTH rule-default and rule-imported must fire.
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug",
 		Title:  "手工触发自动化",
 		Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)},

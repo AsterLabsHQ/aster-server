@@ -36,7 +36,7 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	must(t, err)
 	createDelivery := func(projectID, name string) workitemmodel.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: name,
+		item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), projectID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: name,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {admin.MemberID}},
 		}, "")
 		must(t, err)
@@ -55,9 +55,9 @@ func TestWorkTimeTrackingConfigurationOnPostgres(t *testing.T) {
 	assertScope(project.ID, "task", configengine.WorkTimeTrackingWorkItem)
 	assertScope(project.ID, "notes", configengine.WorkTimeTrackingDisabled)
 	item := createDelivery(project.ID, "旧流程版本")
-	child, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "task", Title: "任务", OwnerID: item.ID}, "")
+	child, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "task", Title: "任务", OwnerID: item.ID}, "")
 	must(t, err)
-	notes, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "notes", Title: "资料"}, "")
+	notes, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "notes", Title: "资料"}, "")
 	must(t, err)
 	logTime := func(projectID, recordID, node, key string) (planningfixture.WorkTimeEntry, error) {
 		t.Helper()

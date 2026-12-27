@@ -97,7 +97,7 @@ func TestBusinessLineDetailFormsThroughImportedTemplateOnPostgres(t *testing.T) 
 
 	create := func(title, lineID string) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "issue", Title: title, BusinessLineID: lineID,
 			RoleAssignments: map[string][]string{"qa": {reviewer.MemberID}},
 			Values: map[string]json.RawMessage{

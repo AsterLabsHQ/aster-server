@@ -29,11 +29,11 @@ func TestRecordPlanDraftStoreAuthorizationBoundaryOnPostgres(t *testing.T) {
 	release := publishPlanTemplate(t, repo, admin, space.ID, definition)
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{Name: "计划草稿授权", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "公开计划"}, "")
+	root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "公开计划"}, "")
 	must(t, err)
-	hidden, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "hidden-draft-root", Title: "参与者计划"}, "")
+	hidden, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "hidden-draft-root", Title: "参与者计划"}, "")
 	must(t, err)
-	task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "draft-task", Title: "可见计划任务", OwnerID: root.ID}, "")
+	task, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "draft-task", Title: "可见计划任务", OwnerID: root.ID}, "")
 	must(t, err)
 
 	readScope, writeScope := "work_items:read", "work_items:write"

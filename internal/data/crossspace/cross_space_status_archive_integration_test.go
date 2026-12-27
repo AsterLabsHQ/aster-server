@@ -51,9 +51,9 @@ func TestCrossSpaceStatusCannotArchiveTargetOnPostgres(t *testing.T) {
 		}},
 	})
 	must(t, err)
-	from, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "来源项"}, "")
+	from, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "来源项"}, "")
 	must(t, err)
-	to, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "待联动归档项"}, "")
+	to, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "待联动归档项"}, "")
 	must(t, err)
 	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, from.ID, crossspacemodel.CreateCrossSpaceRecordLinkInput{
 		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: to.ID,

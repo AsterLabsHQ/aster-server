@@ -866,7 +866,6 @@ func TestRecordChangesOnPostgres(t *testing.T) {
 	if want20k != "b" {
 		t.Errorf("a cursor at the limit returned %q", want20k)
 	}
-	legacy := base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"p":%q,"s":3,"e":"event"}`, project))
 	// A restore can change the event at a previously issued position.
 	_, err = db.ExecContext(ctx, `UPDATE event_relay_queue SET event_id=gen_random_uuid()::text
 		WHERE (tenant_id,scope_kind,scope_id)=($1,'project',$2) AND stream_sequence=(
@@ -883,7 +882,6 @@ func TestRecordChangesOnPostgres(t *testing.T) {
 		"unknown event":    {project, latest, http.StatusGone, "record_change_cursor_expired", nil},
 		"other reader":     {project, adminStart, http.StatusBadRequest, "invalid_cursor", nil},
 		"other project":    {other, latest, http.StatusBadRequest, "invalid_cursor", nil},
-		"old cursor":       {project, legacy, http.StatusBadRequest, "invalid_cursor", nil},
 		"not a cursor":     {project, "next", http.StatusBadRequest, "invalid_cursor", nil},
 		"unknown project":  {"missing", "", http.StatusNotFound, "project_not_found", nil},
 		"not an item":      {project, "", http.StatusBadRequest, "invalid_record_changes", []string{"b"}},

@@ -43,12 +43,12 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, actor.MemberID, "editor")
 		must(t, err)
 	}
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "交付",
+	root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "交付",
 		RoleAssignments: map[string][]string{"lead": {publisher.MemberID}, "developer": {editor.MemberID}}}, "")
 	must(t, err)
 	makeTask := func(owner, title string) workitemmodel.Record {
 		t.Helper()
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "task", OwnerID: owner, Title: title}, "")
+		task, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "task", OwnerID: owner, Title: title}, "")
 		must(t, err)
 		return task
 	}
@@ -86,7 +86,7 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 		RecordPlanScheduleInput: duration, PreviewHash: strings.Repeat("0", 64)})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
 	// A task with its own workflow nodes still belongs to the plan above it.
-	staged, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "staged-task", OwnerID: root.ID, Title: "分阶段任务",
+	staged, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "staged-task", OwnerID: root.ID, Title: "分阶段任务",
 		RoleAssignments: map[string][]string{"developer": {editor.MemberID}}}, "")
 	must(t, err)
 	nodeRow := "node:" + staged.ID + ":work"

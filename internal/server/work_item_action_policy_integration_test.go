@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"encoding/json"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"slices"
 	"testing"
@@ -72,7 +73,7 @@ func TestWorkItemActionPolicyOnPostgres(t *testing.T) {
 	}
 	makeRecord := func(actor testworld.Actor, typeID, title string, assignees ...string) workitemmodel.Record {
 		t.Helper()
-		item, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: title, AssigneeIDs: assignees}, "")
+		item, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: title, AssigneeIDs: assignees}, "")
 		must(t, err)
 		return item
 	}
@@ -99,12 +100,12 @@ func TestWorkItemActionPolicyOnPostgres(t *testing.T) {
 	credential := installAutomationApp(t, world, admin, project, "动作权限应用", "editor", scopes)
 	app := issueReviewSubscriber(t, world.OpenPlatform, credential, scopes)
 	appReader := issueReviewSubscriber(t, world.OpenPlatform, credential, []string{"work_items:read"})
-	appIssue, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, app), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "旧授权下应用可创建"}, "")
+	appIssue, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, app), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "旧授权下应用可创建"}, "")
 	must(t, err)
 	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "action-policy-update", automationmodel.AutomationRuleInput{
 		Name: "通过应用编辑公开字段", InstallationID: credential.Installation.ID,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"},
-		Action:  automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)}},
+		Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)}}},
 	})
 	must(t, err)
 	history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, appIssue.ID, workitemmodel.RecordPageQuery{})
@@ -116,7 +117,7 @@ func TestWorkItemActionPolicyOnPostgres(t *testing.T) {
 	preview, err := world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "action-policy-update", automationInput)
 	must(t, err)
 	if preview.Status != "would_apply" {
-		t.Fatalf("policy-free type did not retain its legacy automation behavior: %+v", preview)
+		t.Fatalf("policy-free type did not allow the configured automation: %+v", preview)
 	}
 
 	draft := projectfixture.ActionPolicyDefinition()
@@ -176,16 +177,16 @@ func TestWorkItemActionPolicyOnPostgres(t *testing.T) {
 	before := actionPolicyCounts(t, db, admin.TenantID, project.ID)
 	_, err = world.WorkItems.CreateRecordForm(ctx, workItemActorForAPITest(t, creator), project.ID, "guarded-task")
 	assertForbidden(err)
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, creator), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "guarded-task", Title: "成员无法创建"}, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, creator), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "guarded-task", Title: "成员无法创建"}, "")
 	assertForbidden(err)
 	_, err = world.Planning.ApplyTaskTemplate(ctx, planningActorForAPITest(t, creator), project.ID, issue.ID, "partially-guarded", planningmodel.CreateTaskTemplateApplyInput{})
 	assertForbidden(err)
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, creator), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "父项创建也一起回滚",
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, creator), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "父项创建也一起回滚",
 		TaskTemplate: &workitemmodel.CreateRecordTaskTemplateInput{ID: "partially-guarded"}}, "action-policy-pack-rollback")
 	assertForbidden(err)
 	_, err = world.WorkItems.CreateRecordForm(ctx, workItemActorForAPITest(t, app), project.ID, "issue")
 	assertForbidden(err)
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, app), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "应用尚未明确获得类型创建权限"}, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, app), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "应用尚未明确获得类型创建权限"}, "")
 	assertForbidden(err)
 	preview, err = world.Automation.PreviewAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "action-policy-update", automationInput)
 	must(t, err)
@@ -320,7 +321,7 @@ func TestWorkItemActionPolicyOnPostgres(t *testing.T) {
 	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, app), project.ID, appIssue.ID, workitemtx.UpdateRecordTxInput{Revision: appIssue.Revision, Title: &appTitle})
 	assertForbidden(err)
 	assertUnchanged(before)
-	makeRecord(app, "open-entry", "省略动作规则保留应用旧行为")
+	makeRecord(app, "open-entry", "未配置动作规则时应用可创建工作项")
 	draft = *restrictedRelease.Definition
 	draft.Types[1].ActionPolicy.Create.Applications = true
 	draft.Types[1].ActionPolicy.Update.Applications = true
@@ -344,9 +345,9 @@ func TestWorkItemActionPolicyOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusForbidden, "insufficient_scope")
 	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, app), project.ID, appIssue.ID, workitemtx.UpdateRecordTxInput{Revision: appIssue.Revision, Status: &closed})
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, "viewer")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	must(t, err)
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, app), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "项目未授予写权限"}, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, app), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "项目未授予写权限"}, "")
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, assignee.MemberID, "viewer")
 	must(t, err)

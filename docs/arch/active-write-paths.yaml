@@ -16,7 +16,11 @@ baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
   desired_sha256: bf2741153405c864bd49cc6b868af6ae9831738fc2f1193aa45f285a8e707b7c
-  sql_sha256: 19fda2f5d779e7e729d5ad8b6a555e36a0d249c4f5fa6ef6c6692f78edc881f5
+  sql_sha256: e9c17015e2f609e83aa2832d4a28dfb5268af45694c974c09307e070d582e414
+  removed_views:
+    - name: runtime_schema_status
+      reads:
+        - runtime_table_write_policy
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -77,7 +81,7 @@ active_schema:
           owner: eventkit
           source: ""
           language: sql
-          definition_sha256: 915e71623f0c8abe7d5212676171ea00c422c8bf23625cc90ee4e54aca06fd67
+          definition_sha256: a0753863c994749110ce6c6eda92db00a3c0f751c478dde9d408c0172ed97915
           reads:
             - entity_types
             - record_import_sessions

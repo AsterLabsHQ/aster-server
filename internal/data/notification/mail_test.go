@@ -680,11 +680,12 @@ func TestCommentReplyMailRechecksProjectAccess(t *testing.T) {
 	}
 	comment := func(author, parent string) string {
 		t.Helper()
-		var id string
-		mustNotification(t, db.QueryRowContext(ctx, `INSERT INTO record_comments
-			(tenant_id,project_id,record_id,author_member_id,body,parent_comment_id)
-			VALUES ($1,$2,$3,$4,'仅限站内查看',NULLIF($5::text,'')::uuid) RETURNING id::text`,
-			tenant, project, record, author, parent).Scan(&id))
+		id, err := platformid.NewString()
+		mustNotification(t, err)
+		execNotification(t, db, `INSERT INTO record_comments
+			(tenant_id,project_id,record_id,author_member_id,body,parent_comment_id,id)
+			VALUES ($1,$2,$3,$4,'仅限站内查看',NULLIF($5::text,'')::uuid,$6)`,
+			tenant, project, record, author, parent, id)
 		return id
 	}
 	root := comment("lin", "")

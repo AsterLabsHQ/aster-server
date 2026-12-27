@@ -437,11 +437,6 @@ func rewriteProjectDetailMetricCharts(charts []ProjectDetailMetricChart, rewrite
 		chart.Source.WorkflowID = rewrite(projectDefinitionWorkflow, chart.Source.WorkflowID)
 		query := &chart.Query
 		query.Filter = CloneRecordFilter(query.Filter, field)
-		if query.Dimension != nil {
-			dimension := *query.Dimension
-			dimension.ColumnID = field(dimension.ColumnID)
-			query.Dimension = &dimension
-		}
 		query.Dimensions = slices.Clone(query.Dimensions)
 		for j := range query.Dimensions {
 			query.Dimensions[j].ColumnID = field(query.Dimensions[j].ColumnID)

@@ -74,7 +74,7 @@ func TestProjectRecordSchemaOnPostgres(t *testing.T) {
 	must(t, err)
 	credential, err := world.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformbiz.InstallApplicationInput{ApplicationID: application.ID, Scopes: scopes})
 	must(t, err)
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 	app := issueEventTestPrincipal(t, world, credential, nil)
 	eventsOnly := issueEventTestPrincipal(t, world, credential, []string{openplatformbiz.ApplicationScopeEventsRead})
@@ -184,21 +184,11 @@ func TestProjectRecordSchemaOnPostgres(t *testing.T) {
 	config.Modules = []configmodel.Module{{ID: "bugs", TypeID: "bug", Name: "内部模块名"}}
 	config, err = world.Definition.PublishConfig(ctx, definitionActorForAPITest(t, admin), project.ID, projectContent(config))
 	must(t, err)
-	// Reproduce a legacy raw-only row inside this subscription's retained interval.
-	changed, err := db.ExecContext(ctx, `UPDATE event_outbox SET customer_visible=true, customer_payload=NULL
-		WHERE (tenant_id,project_id,event_type)=($1,$2,$3) AND (payload #>> '{resource,revision}')::bigint=$4`,
-		admin.TenantID, project.ID, configPublished, config.Revision)
-	must(t, err)
-	count, err := changed.RowsAffected()
-	must(t, err)
-	if count != 1 {
-		t.Fatalf("expected one raw-only fixture row, got %d", count)
-	}
+	firstRevision := config.Revision
 	otherConfig, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), otherProject.ID)
 	must(t, err)
 	_, err = world.Definition.PublishConfig(ctx, definitionActorForAPITest(t, admin), otherProject.ID, projectContent(otherConfig))
 	must(t, err)
-	assertEmptyFeed()
 	config.Modules[0].Name = "新的模块名"
 	config, err = world.Definition.PublishConfig(ctx, definitionActorForAPITest(t, admin), project.ID, projectContent(config))
 	must(t, err)
@@ -208,13 +198,13 @@ func TestProjectRecordSchemaOnPostgres(t *testing.T) {
 	assertCatalog(adopted.Revision, true)
 	page, err := world.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, eventsOnly), pull.ID, openplatformbiz.EventFeedQuery{})
 	must(t, err)
-	if len(page.Items) != 2 || page.HasMore {
+	if len(page.Items) != 3 || page.HasMore {
 		t.Fatalf("expected only the current project's content and definition publications: %+v", page)
 	}
 	for i, want := range []struct {
 		eventType, key string
 		revision       int64
-	}{{configPublished, "revision", config.Revision}, {configPublished, "revision", adopted.Revision}} {
+	}{{configPublished, "revision", firstRevision}, {configPublished, "revision", config.Revision}, {configPublished, "revision", adopted.Revision}} {
 		event := page.Items[i]
 		if event.Type != want.eventType || event.ID == "" || event.SchemaVersion != 1 || event.TenantID != admin.TenantID || event.ProjectID != project.ID ||
 			event.Resource != (eventmodel.SubscriptionEventResource{Type: "project_config", ID: project.ID, Revision: want.revision}) ||
@@ -237,7 +227,7 @@ func TestProjectRecordSchemaOnPostgres(t *testing.T) {
 	job, err := world.OpenPlatform.LeaseWebhookDelivery(ctx)
 	must(t, err)
 	if job != nil {
-		t.Fatalf("legacy raw-only or other project event escaped into the webhook queue: %+v", job)
+		t.Fatalf("an extra project event escaped into the webhook queue: %+v", job)
 	}
 
 	adopted.Modules[0].Name = "撤权前发布"
@@ -259,14 +249,14 @@ func TestProjectRecordSchemaOnPostgres(t *testing.T) {
 		t.Fatal("a leased configuration event remained deliverable after grant revocation")
 	}
 	must(t, world.OpenPlatform.FinishWebhookDelivery(ctx, *job, webhookclient.DeliveryResult{StatusCode: 204}))
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, "viewer")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, credential.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	must(t, err)
 	_, err = world.WorkItems.ProjectRecordSchema(ctx, workItemActorForAPITest(t, app), project.ID)
 	must(t, err)
 	_, err = world.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, eventsOnly), pull.ID, openplatformbiz.EventFeedQuery{})
 	requireDomainError(t, err, http.StatusGone, "event_subscription_revoked")
 
-	// Publication normally rejects this combination. Simulate a materialized legacy selector tightening to verify fail-closed projection.
+	// Publication normally rejects this combination. Simulate a tightened selector to verify fail-closed projection.
 	_, err = db.ExecContext(ctx, `UPDATE field_defs SET read_role_ids=ARRAY['developer']
 		WHERE (tenant_id,project_id,type_id,id)=($1,$2,'requirement','priority')`, admin.TenantID, project.ID)
 	must(t, err)

@@ -46,58 +46,45 @@ func TestColdMixedUpgradeOnPostgres(t *testing.T) {
 	}
 }
 
-func TestRetainedMixedUpgradeOnPostgres(t *testing.T) {
+func TestProvisionedMixedUpgradeOnPostgres(t *testing.T) {
 	f := openUpgradeFixture(t)
-	if err := f.migrateB2(); err != nil {
+	if err := f.migrateV1(); err != nil {
 		t.Fatal(err)
 	}
-	for _, role := range []string{identityRole, "aster_runtime"} {
-		if err := f.provision(b2Scripts+"provision-runtime.sql", role, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	plan := mixedUpgradePlan(t)
-	reject := func(versions map[string]grantVersion, reason string) {
-		t.Helper()
-		err := migrateShared(t.Context(), f.db, plan, indexRecovery{}, versions, installServices)
-		if !errors.Is(err, RuntimeSchemaBehind) || !strings.Contains(err.Error(), reason) {
-			t.Fatalf("expected %q before bootstrap commit, got %v", reason, err)
-		}
-		f.assert(`SELECT count(*) = 1 AND to_regclass('runtime_active_grants') IS NULL
-			AND to_regclass('runtime_service_grants_desired') IS NULL AND to_regclass('mixed_probe') IS NULL
-			AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'schema_migrations'::regclass AND attname = 'version')
-			FROM schema_migrations`)
-	}
-	// Keep the row counts and declared checksums intact. Check a service
-	// without a login grant as well as the provisioned identity service.
-	manifest := readFixtureSQL(t, b2Scripts+"service_grants.sql")
-	for _, drift := range [][2]string{
-		{"'aster_identity_runtime', 'account_contacts'", "'aster_identity_runtime', 'replacement'"},
-		{"'account_contacts', 'identity', 'siud'", "'account_contacts', 'identity', 's'"},
-		{"'aster_insights_runtime', 'project_members', 'project', 'sl', 'B2-L3', 'runtime_lock'",
-			"'aster_insights_runtime', 'project_members', 'project', 'sl', 'B2-L3', 'wrong_lock'"},
-	} {
-		changed := strings.Replace(manifest, drift[0], drift[1], 1)
-		if changed == manifest {
-			t.Fatal("missing frozen grant row", drift[0])
-		}
-		f.exec(changed)
-		reject(currentGrantVersions(), "incomplete B2 grant backfill")
-	}
-	f.exec(manifest)
-	// The shared login has no service rows. Only the actual projection
-	// reveals a same-size substitution in its implicit object list.
-	f.exec("ALTER TABLE account_contacts RENAME TO renamed_contacts")
-	reject(currentGrantVersions(), "incomplete B2 grant backfill")
-	f.exec("ALTER TABLE renamed_contacts RENAME TO account_contacts")
-	versions := currentGrantVersions()
-	versions[identityRole] = grantVersion{Version: 1, Checksum: strings.Repeat("0", 64)}
-	reject(versions, "installed grants for "+identityRole)
-	f.checkB31a(nil, identityRole, "aster_runtime")
-	f.resumeMixedUpgrade(plan, 2)
-	f.checkB31a(nil, identityRole, "aster_runtime")
-	// The current reader may require permissions beyond the v1 backfill.
 	f.activate(identityRole, "aster_runtime")
+	f.checkBootstrapReader(nil, identityRole, "aster_runtime")
+
+	// Keep row counts and declared checksums intact while altering a required object, permission or lock.
+	manifest, versions := frozenV1(t)
+	for _, drift := range []struct{ object, change, restore string }{
+		{"account_contacts", "object_name = 'replacement'", "object_name = 'account_contacts'"},
+		{"account_contacts", "permissions = 's'", "permissions = 'siud'"},
+		{"project_members", "lock_column = 'wrong_lock'", "lock_column = 'runtime_lock'"},
+	} {
+		f.exec("UPDATE runtime_active_grants SET "+drift.change+" WHERE role_name = $1 AND object_name = $2", identityRole, drift.object)
+		status := f.readStatus(identityRole)
+		if err := status.checkGrantRelease(identityRole, versions[identityRole], manifest); !errors.Is(err, RuntimeSchemaBehind) || status.PrivilegesReady {
+			t.Fatalf("grant drift %s: grants %v, ACL ready %t", drift.change, err, status.PrivilegesReady)
+		}
+		f.exec("UPDATE runtime_active_grants SET "+drift.restore+" WHERE role_name = $1 AND object_name IN ($2, 'replacement')", identityRole, drift.object)
+	}
+	f.exec("ALTER TABLE account_contacts RENAME TO renamed_contacts")
+	if f.readStatus("aster_runtime").PrivilegesReady {
+		t.Fatal("shared role accepted a missing grant object")
+	}
+	f.exec("ALTER TABLE renamed_contacts RENAME TO account_contacts")
+	plan := mixedUpgradePlan(t)
+	versions[identityRole] = grantVersion{Version: 1, Checksum: strings.Repeat("0", 64)}
+	err := migrateShared(t.Context(), f.db, plan, indexRecovery{}, versions, installServices)
+	if !errors.Is(err, RuntimeSchemaBehind) || !strings.Contains(err.Error(), "installed grants for "+identityRole) {
+		t.Fatalf("expected a mismatched grant release to block migration, got %v", err)
+	}
+	f.assert(`SELECT count(*) = $1 AND to_regclass('mixed_probe') IS NULL FROM schema_migrations`, len(knownMigrations))
+	f.checkBootstrapReader(nil, identityRole, "aster_runtime")
+	f.resumeMixedUpgrade(plan, 2)
+	f.checkBootstrapReader(nil, identityRole, "aster_runtime")
+	f.activate(identityRole, "aster_runtime")
+	f.checkActiveGrants()
 	if err := CheckServiceRuntimeSchema(t.Context(), f.logins[identityRole], "identity"); err != nil {
 		t.Fatal(err)
 	}
@@ -116,12 +103,12 @@ func (f upgradeFixture) resumeMixedUpgrade(plan migrate.Plan, activeRoles int) {
 	}
 	f.assert("SELECT count(*) = $1 AND max(version) = $1 AND bool_and(state = 'applied') FROM schema_migrations", len(knownMigrations)+1)
 	f.assert("SELECT count(DISTINCT role_name) = $1 FROM runtime_active_grants", activeRoles)
-	f.assert(`SELECT NOT EXISTS (
-		(SELECT * FROM runtime_active_grants EXCEPT ALL SELECT * FROM runtime_service_grants_desired)
-		UNION ALL (SELECT * FROM runtime_service_grants_desired EXCEPT ALL SELECT * FROM runtime_active_grants)
-	)`)
-	if activeRoles > 0 {
-		f.checkB31a(nil, identityRole, "aster_runtime")
+	if activeRoles == 0 {
+		f.assert("SELECT NOT EXISTS (SELECT FROM runtime_service_grants_desired)")
+	} else {
+		f.checkActiveGrants()
+		f.assert("SELECT count(DISTINCT role_name) >= 6 AND bool_and(grants_version=1) FROM runtime_service_grants_desired")
+		f.checkBootstrapReader(nil, identityRole, "aster_runtime")
 	}
 	f.exec("DROP TABLE mixed_idx")
 	if err := apply(); err != nil {

@@ -160,25 +160,11 @@ type workflowNode struct {
 	Name             string   `json:"name"`
 	Completion       string   `json:"completion"`
 	Restricted       bool     `json:"restricted,omitempty"`
-	AssigneeMode     string   `json:"assigneeMode,omitempty"`
+	AssigneeMode     string   `json:"assigneeMode"`
 	RoleIDs          []string `json:"roleIds,omitempty"`
-	ScheduleMode     string   `json:"defaultScheduleMode,omitempty"`
+	ScheduleMode     string   `json:"defaultScheduleMode"`
 	TrackUnscheduled bool     `json:"trackUnscheduled,omitempty"`
 	Milestone        bool     `json:"milestone,omitempty"`
-}
-
-func effectiveNodeAssigneeMode(node workflowNode) string {
-	if node.AssigneeMode == "" {
-		return panoramaquery.NodeAssigneeModeRoleLinked
-	}
-	return node.AssigneeMode
-}
-
-func effectiveNodeScheduleMode(node workflowNode) string {
-	if node.ScheduleMode == "" {
-		return panoramaquery.NodeScheduleModeNodeTotal
-	}
-	return node.ScheduleMode
 }
 
 func recordNodeSupportsPersonalPlan(node workflowNode) bool {

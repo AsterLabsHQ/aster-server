@@ -72,7 +72,7 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 		encoded, err := json.Marshal(value)
 		must(t, err)
 		return automationmodel.AutomationRuleInput{Name: name, Enabled: true, InstallationID: installed.Installation.ID, Trigger: trigger,
-			Action: automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": encoded}}}
+			Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": encoded}}}}
 	}
 	for _, item := range []struct {
 		id      string
@@ -89,7 +89,7 @@ func TestAutomationNodeSelectionOnPostgres(t *testing.T) {
 			t.Fatalf("rule did not persist the canonical subset: %+v", saved.Trigger)
 		}
 	}
-	record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+	record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
 		Title: "同时到期的并行节点", TypeID: "delivery", RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "qa": {admin.MemberID}},
 	}, "")
 	must(t, err)

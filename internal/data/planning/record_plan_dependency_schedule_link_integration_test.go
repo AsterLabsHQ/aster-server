@@ -29,7 +29,7 @@ func TestRecordPlanDependencyScheduleLinkOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(typ, owner, title string) workitemmodel.Record {
 		t.Helper()
-		row, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: typ, OwnerID: owner, Title: title}, "")
+		row, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: typ, OwnerID: owner, Title: title}, "")
 		must(t, err)
 		return row
 	}

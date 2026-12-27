@@ -23,8 +23,8 @@ func BatchWorkflowMigrationDefinition() configmodel.ProjectDefinition {
 			}, NodeFlow: &configmodel.ProjectNodeFlow{
 				StartNodeID: "intake", InProgressStatusID: "building", CompletedStatusID: "released",
 				Nodes: []configmodel.ProjectWorkflowNode{
-					{ID: "intake", Name: "受理", Completion: "any", RoleIDs: []string{"lead"}},
-					{ID: "review", Name: "会签", Completion: "all", RoleIDs: []string{"qa"}},
+					{ID: "intake", Name: "受理", Completion: "any", AssigneeMode: "role_linked", DefaultScheduleMode: "node_total", RoleIDs: []string{"lead"}},
+					{ID: "review", Name: "会签", Completion: "all", AssigneeMode: "role_linked", DefaultScheduleMode: "node_total", RoleIDs: []string{"qa"}},
 				},
 				Edges: []configmodel.ProjectNodeEdge{{From: "intake", To: "review"}},
 			}},

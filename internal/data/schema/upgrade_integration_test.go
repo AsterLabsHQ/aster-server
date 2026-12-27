@@ -11,25 +11,24 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/AsterLabsHQ/aster-server/internal/data/schema/migrate"
 )
 
-// #111, c5c738fccf6bcedc780a2833bdc63b17de97b71b. Reuse the immutable
-// migrations/0001_baseline.sql bytes and the v1 generated grants snapshot.
-// The superseded deployment scripts are snapshots from the same commit.
 const (
-	b2Digest      = "f44273ef255ec9ae2519d64a2f817d42d36b14689dc618f1195fb148c12431ef"
-	b2Scripts     = "../../../test/testworld/pgfixture/testdata/b2/"
+	grantsV1Path  = "../../../test/testworld/pgfixture/testdata/b2/service_grants.sql"
 	provisionPath = "../../../deploy/postgres/provision-runtime.sql"
 	identityRole  = "aster_identity_runtime"
 	projectRole   = "aster_project_runtime"
 	relayRole     = "aster_relay_v2_runtime"
 )
 
-var b2Roles = []string{
+var v1Roles = []string{
 	"aster_runtime", identityRole, projectRole, "aster_planning_runtime",
 	"aster_workitem_runtime", "aster_insights_runtime",
 }
@@ -41,11 +40,10 @@ type upgradeFixture struct {
 	namespace string
 }
 
-// pgfixture.Open always migrates a fresh schema. We need the unmodified B2
-// ledger, and independent committed sessions for actual startup checks.
+// The fixture controls when migrations commit and uses separate login sessions for startup checks.
 func openUpgradeFixture(t *testing.T) upgradeFixture {
 	t.Helper()
-	return openUpgradeFixtureWithRoles(t, append(append([]string{}, b2Roles...), relayRole))
+	return openUpgradeFixtureWithRoles(t, append(append([]string{}, v1Roles...), relayRole))
 }
 
 func openUpgradeFixtureWithRoles(t *testing.T, roles []string) upgradeFixture {
@@ -117,8 +115,7 @@ func (f upgradeFixture) assert(query string, args ...any) {
 	}
 }
 
-// The rollout starts with #111 grants on schema head 2. Pin both ends of
-// the initial release so future grants cannot change the simulated rollout.
+// Start the simulated grant rollout with the first release on the current migration chain.
 func (f upgradeFixture) migrateV1() error {
 	manifest, versions := frozenV1(f.t)
 	return migrateWithGrants(f.t.Context(), f.db, manifest, versions)
@@ -145,8 +142,6 @@ func (f upgradeFixture) checkV1(want error, roles ...string) {
 	}
 }
 
-// Read the whole row as the actual login, including on B2 where B3 columns
-// are absent.
 func (f upgradeFixture) readStatus(role string) runtimeStatus {
 	f.t.Helper()
 	var raw []byte
@@ -164,12 +159,15 @@ func (f upgradeFixture) readStatus(role string) runtimeStatus {
 
 func frozenV1(t *testing.T) (string, map[string]grantVersion) {
 	t.Helper()
-	manifest := readFixtureSQL(t, b2Scripts+"service_grants.sql")
+	manifest := strings.ReplaceAll(readFixtureSQL(t, grantsV1Path), "\r\n", "\n")
+	if fmt.Sprintf("%x", sha256.Sum256([]byte(manifest))) != "2ee6b4a053c53d2938c2ad3f272225cb6ec21acb3f4e25a4a1283e0befbb207e" {
+		t.Fatal("unexpected v1 grants fixture digest")
+	}
 	digests, err := serviceDigests(manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	versions := map[string]grantVersion{"aster_runtime": {1, 0, b2Digest}}
+	versions := map[string]grantVersion{"aster_runtime": {1, 0, knownMigrations[0].Checksum}}
 	for role, digest := range digests {
 		versions[role] = grantVersion{1, 0, digest}
 	}
@@ -183,7 +181,6 @@ func TestFrozenV1GrantRelease(t *testing.T) {
 	v2 := releases[identityRole]
 	two, zero := int64(2), int64(0)
 	status := runtimeStatus{
-		Migrations:    []migration{{1, "0001_baseline.sql", b2Digest}},
 		Active:        manifestGrants(expanded, identityRole),
 		Checksum:      v2.Checksum,
 		GrantsVersion: &two, GrantsMinimum: &zero,
@@ -200,18 +197,18 @@ func TestFrozenV1GrantRelease(t *testing.T) {
 	}
 }
 
-// B3-1a (a434c7da) knew only 0001 and the #111 v1 grants.
-func (f upgradeFixture) checkB31a(want error, roles ...string) {
+// Check the bootstrap migration prefix and the v1 grant requirements independently.
+func (f upgradeFixture) checkBootstrapReader(want error, roles ...string) {
 	f.t.Helper()
-	prefix := []migration{{1, "0001_baseline.sql", b2Digest}}
+	prefix := knownMigrations[:2]
 	manifest, versions := frozenV1(f.t)
 	for _, role := range roles {
 		status := f.readStatus(role)
 		if err := status.checkSchema(prefix); err != nil || !status.PrivilegesReady {
-			f.t.Fatalf("B3-1a %s: schema %v, ACL ready %t", role, err, status.PrivilegesReady)
+			f.t.Fatalf("bootstrap reader %s: schema %v, ACL ready %t", role, err, status.PrivilegesReady)
 		}
 		if err := status.checkGrantRelease(role, versions[role], manifest); !errors.Is(err, want) {
-			f.t.Fatalf("B3-1a %s: grants %v, want %v", role, err, want)
+			f.t.Fatalf("bootstrap reader %s: grants %v, want %v", role, err, want)
 		}
 		if role == "aster_runtime" && status.GrantsVersion != nil && *status.GrantsVersion == 1 {
 			slices.SortFunc(status.Active, func(a, b runtimeGrant) int { return strings.Compare(a.Object, b.Object) })
@@ -234,7 +231,7 @@ func readFixtureSQL(t *testing.T, path string) string {
 
 // Run the checked-in psql block on its own transaction. beforeCommit can
 // restart a service on a separate connection while both changes are pending.
-func (f upgradeFixture) provision(path, role string, beforeCommit func()) error {
+func (f upgradeFixture) provision(role string, beforeCommit func()) error {
 	f.t.Helper()
 	ctx := f.t.Context()
 	tx, err := f.db.BeginTx(ctx, nil)
@@ -247,10 +244,10 @@ func (f upgradeFixture) provision(path, role string, beforeCommit func()) error 
 		return err
 	}
 	const start, end = "DO $provision$", "$provision$;"
-	_, rest, found := strings.Cut(readFixtureSQL(f.t, path), start)
+	_, rest, found := strings.Cut(readFixtureSQL(f.t, provisionPath), start)
 	body, _, complete := strings.Cut(rest, end)
 	if !found || !complete {
-		f.t.Fatal("missing provision block in " + path)
+		f.t.Fatal("missing provision block in " + provisionPath)
 	}
 	if _, err = tx.ExecContext(ctx, "SET LOCAL search_path = pg_catalog;"+start+body+end); err != nil {
 		return err
@@ -264,56 +261,10 @@ func (f upgradeFixture) provision(path, role string, beforeCommit func()) error 
 func (f upgradeFixture) activate(roles ...string) {
 	f.t.Helper()
 	for _, role := range roles {
-		if err := f.provision(provisionPath, role, nil); err != nil {
+		if err := f.provision(role, nil); err != nil {
 			f.t.Fatalf("provision %s: %v", role, err)
 		}
 	}
-}
-
-// Run the #111 migration protocol twice, first to build the volume and
-// then to prove an accidental B2 redeployment fails before refreshing views.
-func (f upgradeFixture) migrateB2() error {
-	ctx := f.t.Context()
-	tx, err := f.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(49464612282);
-		CREATE TABLE IF NOT EXISTS schema_migrations (
-			name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
-		)`); err != nil {
-		return err
-	}
-	var entries int
-	var applied sql.NullString
-	if err := tx.QueryRowContext(ctx, `SELECT count(*), max(checksum) FILTER (WHERE name = $1)
-		FROM schema_migrations`, "0001_baseline.sql").Scan(&entries, &applied); err != nil {
-		return err
-	}
-	grants := readFixtureSQL(f.t, b2Scripts+"service_grants.sql")
-	if entries == 0 {
-		baseline := readFixtureSQL(f.t, "migrations/0001_baseline.sql")
-		if fmt.Sprintf("%x", sha256.Sum256([]byte(baseline))) != b2Digest ||
-			fmt.Sprintf("%x", sha256.Sum256([]byte(grants))) != "2ee6b4a053c53d2938c2ad3f272225cb6ec21acb3f4e25a4a1283e0befbb207e" {
-			f.t.Fatal("fixture requires #111 baseline and v1 service grants")
-		}
-		if _, err := tx.ExecContext(ctx, baseline); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations(name, checksum) VALUES ('0001_baseline.sql', $1)", b2Digest); err != nil {
-			return err
-		}
-	} else if entries != 1 || applied.String != b2Digest {
-		return RuntimeSchemaBehind
-	}
-	if _, err := tx.ExecContext(ctx, grants); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, readFixtureSQL(f.t, b2Scripts+"runtime_status.sql")); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 func TestFreshRuntimeProvisionOnPostgres(t *testing.T) {
@@ -335,137 +286,101 @@ func TestFreshRuntimeProvisionOnPostgres(t *testing.T) {
 	f.install(2)
 	f.rejectOlderWriter()
 	f.assert("SELECT NOT EXISTS (SELECT FROM runtime_active_grants)")
-	f.activate(b2Roles...)
-	f.checkV1(nil, b2Roles...)
+	f.activate(v1Roles...)
+	f.checkV1(nil, v1Roles...)
 	f.activate(relayRole)
 	f.checkV1(nil, relayRole)
 	f.assert(`SELECT bool_and(NOT has_table_privilege(role_name::name, 'runtime_active_grants', 'SELECT')
 		AND NOT has_table_privilege(role_name::name, 'schema_migrations', 'SELECT')) FROM runtime_active_grants`)
 }
 
-func TestRetainedRuntimeUpgradeOnPostgres(t *testing.T) {
-	f := openUpgradeFixture(t)
-	if err := f.migrateB2(); err != nil {
+func TestSharedBootstrapLockGuardOnPostgres(t *testing.T) {
+	f := openUpgradeFixtureWithRoles(t, nil)
+	chain := make(fstest.MapFS)
+	for _, step := range knownMigrations[:2] {
+		path := "migrations/" + step.Name
+		data, err := files.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if step.Version == 1 {
+			data = append(data, []byte("\nALTER TABLE records RENAME COLUMN runtime_lock TO wrong_lock;")...)
+		}
+		chain[path] = &fstest.MapFile{Data: data}
+	}
+	plan, err := migrate.Embedded(chain)
+	if err != nil {
 		t.Fatal(err)
 	}
-	// An existing B2 ledger must never take the cold-install path, even
-	// when all four views exist but no login has been provisioned.
-	if err := f.migrateV1(); !errors.Is(err, RuntimeSchemaBehind) {
-		t.Fatalf("expected empty B2 backfill to fail, got %v", err)
+	if err := plan.Apply(t.Context(), f.db); err == nil || !strings.Contains(err.Error(), "unsafe or missing baseline runtime lock column: records") {
+		t.Fatalf("unsafe baseline lock column returned %v", err)
 	}
-	f.assert(`SELECT count(*) = 1 AND to_regclass('runtime_active_grants') IS NULL
-		AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'schema_migrations'::regclass
-			AND attname = 'version') FROM schema_migrations`)
-	for _, role := range b2Roles {
-		if err := f.provision(b2Scripts+"provision-runtime.sql", role, nil); err != nil {
-			t.Fatalf("B2 provision %s: %v", role, err)
-		}
+	f.assert(`SELECT to_regclass('schema_migrations') IS NULL AND to_regclass('records') IS NULL
+		AND to_regclass('runtime_active_grants') IS NULL`)
+}
+
+func TestRuntimeGrantRolloutOnPostgres(t *testing.T) {
+	f := openUpgradeFixture(t)
+	defaults := "ALTER DEFAULT PRIVILEGES IN SCHEMA " + f.namespace
+	f.exec(defaults + " GRANT SELECT ON TABLES TO aster_identity_runtime")
+	if err := f.migrateV1(); err == nil || !strings.Contains(err.Error(), "aster_identity_runtime has privileges on internal table") {
+		t.Fatalf("unexpected startup with default table grants: %v", err)
 	}
-	f.checkB31a(nil, b2Roles...)
-	f.exec("INSERT INTO tenants(id, name, slug) VALUES ('retained', 'Before migration', 'retained')")
+	f.assert("SELECT to_regclass('schema_migrations') IS NULL AND to_regclass('runtime_active_grants') IS NULL")
+	f.exec(defaults + " REVOKE SELECT ON TABLES FROM aster_identity_runtime")
+	if err := f.migrateV1(); err != nil {
+		t.Fatal(err)
+	}
 	f.assert(`SELECT count(*) = 20 AND bool_or(attrelid = 'records'::regclass)
 		FROM pg_attribute JOIN pg_class ON attrelid = oid
 		WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r'
 		AND attname = 'runtime_lock' AND atttypid = 'boolean'::regtype AND NOT attisdropped`)
+	f.assert(`SELECT count(*) = $2 AND bool_and(state = 'applied')
+		AND bool_or(version = 1 AND checksum = $1)
+		AND bool_or(version = 2 AND name = '0002_runtime_grant_state.sql') FROM schema_migrations`, knownMigrations[0].Checksum, len(knownMigrations))
 
-	// Reject an older digest. Then fail *inside* 0002: the ledger upgrade
-	// and active grants must roll back together, preserving the B2 volume.
 	reject := func(reason string) {
 		t.Helper()
 		if err := f.migrateV1(); err == nil || !strings.Contains(err.Error(), reason) {
-			t.Fatalf("expected upgrade to fail with %q, got %v", reason, err)
+			t.Fatalf("expected migration to fail with %q, got %v", reason, err)
 		}
-		f.assert(`SELECT count(*) = 1 AND to_regclass('runtime_active_grants') IS NULL
-			AND to_regclass('runtime_service_grants_desired') IS NULL AND NOT EXISTS (
-			SELECT FROM pg_attribute WHERE attrelid = 'schema_migrations'::regclass AND attname = 'version'
-		) FROM schema_migrations`)
+		f.assert("SELECT NOT EXISTS (SELECT FROM runtime_active_grants)")
 	}
-	f.exec("UPDATE schema_migrations SET checksum = repeat('0',64)")
+	f.exec("UPDATE schema_migrations SET checksum = repeat('0',64) WHERE version = 1")
 	reject("incompatible migration history")
-	f.exec("UPDATE schema_migrations SET checksum = $1", b2Digest)
-	f.exec("ALTER TABLE records RENAME COLUMN runtime_lock TO wrong_lock")
-	reject("unsafe or missing baseline runtime lock column")
-	f.exec("ALTER TABLE records RENAME COLUMN wrong_lock TO runtime_lock")
-	f.exec("ALTER VIEW runtime_service_grants RENAME TO missing_service_grants")
-	reject("incomplete B2 grant views")
-	f.exec("ALTER VIEW missing_service_grants RENAME TO runtime_service_grants")
+	f.exec("UPDATE schema_migrations SET checksum = $1 WHERE version = 1", knownMigrations[0].Checksum)
 	f.exec("GRANT SELECT(name) ON schema_migrations TO aster_runtime")
 	reject("privileges on internal table schema_migrations")
 	f.exec("REVOKE SELECT(name) ON schema_migrations FROM aster_runtime")
-	defaults := "ALTER DEFAULT PRIVILEGES IN SCHEMA " + f.namespace
-	f.exec(defaults + " GRANT SELECT ON TABLES TO aster_identity_runtime")
+	f.exec("GRANT SELECT ON runtime_active_grants TO aster_identity_runtime")
 	reject("privileges on internal table runtime_active_grants")
-	f.exec(defaults + " REVOKE SELECT ON TABLES FROM aster_identity_runtime")
-	before := f.b2Manifest()
-	if err := f.migrateV1(); err != nil {
-		t.Fatal(err)
-	}
-	f.assert(`SELECT count(*) = $2 AND bool_and(state = 'applied')
-		AND bool_or(version = 1 AND checksum = $1)
-		AND bool_or(version = 2 AND name = '0002_runtime_grant_state.sql') FROM schema_migrations`, b2Digest, len(knownMigrations))
-	f.assert("SELECT name = 'Before migration' FROM tenants WHERE id = 'retained'")
+	f.exec("REVOKE SELECT ON runtime_active_grants FROM aster_identity_runtime")
+
+	f.activate(v1Roles...)
 	f.assert(`SELECT count(DISTINCT role_name) = 6 AND bool_and(grants_version = 1
 		AND min_compatible_grants_version = 0) FROM runtime_active_grants`)
-	f.checkBackfill(before)
-	f.checkB31a(nil, b2Roles...)
-	f.checkV1(nil, b2Roles...)
+	f.checkActiveGrants()
+	f.checkBootstrapReader(nil, v1Roles...)
+	f.checkV1(nil, v1Roles...)
 	f.checkGrantRollout()
 
-	// A future in-flight schema Contract fences head 1 independently of
-	// the identity grant Contract. The current reader still starts.
+	// The in-flight floor fences a bootstrap reader. A current reader still starts.
 	f.exec(`INSERT INTO schema_migrations(version, name, checksum, min_compatible_version, state)
-		VALUES ($1, $2, repeat('a', 64), 2, 'applying')`, len(knownMigrations)+1, fmt.Sprintf("%04d_future_index.sql", len(knownMigrations)+1))
-	if err := f.readStatus(projectRole).checkSchema(knownMigrations[:1]); !errors.Is(err, RuntimeSchemaUpgradeRequired) {
-		t.Fatalf("B3-1a with applying schema Contract: %v", err)
+		VALUES ($1, $2, repeat('a', 64), 3, 'applying')`, len(knownMigrations)+1, fmt.Sprintf("%04d_future_index.sql", len(knownMigrations)+1))
+	if err := f.readStatus(projectRole).checkSchema(knownMigrations[:2]); !errors.Is(err, RuntimeSchemaUpgradeRequired) {
+		t.Fatalf("bootstrap reader with applying schema contract: %v", err)
 	}
 	f.checkV1(nil, projectRole)
 }
 
-// Snapshot B2 before 0002 creates any internal objects. The shared account
-// had implicit grants, so take its objects from the frozen B2 projection.
-func (f upgradeFixture) b2Manifest() []byte {
+func (f upgradeFixture) checkActiveGrants() {
 	f.t.Helper()
-	var snapshot []byte
-	err := f.db.QueryRowContext(f.t.Context(), `SELECT jsonb_agg(g) FROM (
-		SELECT role_name, object_name, owner_service, permissions, task,
-			grants_checksum AS role_grants_checksum, lock_column,
-			1 AS grants_version, 0 AS min_compatible_grants_version
-		FROM runtime_service_grants
-		UNION ALL
-		SELECT role_name, object_name, '',
-			CASE kind WHEN 'routine' THEN 'x' WHEN 'S' THEN 'USAGE' WHEN 'v' THEN 's' ELSE 'siud' END,
-			'', $1::text, NULL, 1, 0
-		FROM runtime_object_privileges
-		WHERE role_name = 'aster_runtime' AND object_name <> 'schema_migrations'
-	) g`, b2Digest).Scan(&snapshot)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return snapshot
-}
-
-// The target release is frozen at v1, so both active and desired must
-// reproduce the B2 snapshot exactly, before the first simulated expansion.
-func (f upgradeFixture) checkBackfill(before []byte) {
-	f.t.Helper()
-	var mismatch sql.NullString
-	err := f.db.QueryRowContext(f.t.Context(), `WITH original AS (
-		SELECT * FROM jsonb_populate_recordset(NULL::runtime_active_grants, $1::jsonb)
-	), desired AS (
-		SELECT * FROM runtime_service_grants_desired WHERE role_name IN (SELECT role_name FROM original)
-	), diff AS (
-		(SELECT * FROM original EXCEPT ALL SELECT * FROM runtime_active_grants)
-		UNION ALL (SELECT * FROM runtime_active_grants EXCEPT ALL SELECT * FROM original)
-		UNION ALL (SELECT * FROM original EXCEPT ALL SELECT * FROM desired)
-		UNION ALL (SELECT * FROM desired EXCEPT ALL SELECT * FROM original)
-	)
-	SELECT (SELECT to_jsonb(diff)::text FROM diff LIMIT 1)`, before).Scan(&mismatch)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if mismatch.Valid {
-		f.t.Fatalf("B2 grant differs from active or desired: %s", mismatch.String)
-	}
+	f.assert(`WITH desired AS (
+		SELECT * FROM runtime_service_grants_desired WHERE role_name IN (SELECT role_name FROM runtime_active_grants)
+	) SELECT NOT EXISTS (
+		(SELECT * FROM desired EXCEPT ALL SELECT * FROM runtime_active_grants)
+		UNION ALL (SELECT * FROM runtime_active_grants EXCEPT ALL SELECT * FROM desired)
+	)`)
 }
 
 // Produce real generated-manifest rows, including their ordered role
@@ -546,18 +461,14 @@ func (f upgradeFixture) checkGrantRollout() {
 	}
 	f.exec("CREATE TABLE zz_runtime_probe (id int)")
 	f.install(2)
-	// The old digest still matches. Only the second row fences B2.
-	if err := f.migrateB2(); !errors.Is(err, RuntimeSchemaBehind) {
-		t.Fatalf("B2 pre-refresh guard: %v", err)
-	}
 	f.rejectOlderWriter()
-	f.checkV1(nil, b2Roles...)
+	f.checkV1(nil, v1Roles...)
 	f.activate("aster_runtime")
 	f.assert(`SELECT NOT has_table_privilege('aster_runtime', 'zz_runtime_probe', 'SELECT, INSERT, UPDATE, DELETE')
 		AND NOT has_any_column_privilege('aster_runtime', 'zz_runtime_probe', 'SELECT, INSERT, UPDATE')`)
 
 	// Restart between the real REVOKE/GRANT + active replacement and commit.
-	if err := f.provision(provisionPath, identityRole, func() {
+	if err := f.provision(identityRole, func() {
 		f.checkV1(nil, identityRole)
 		f.assert("SELECT NOT has_table_privilege($1::name, 'zz_runtime_probe', 'SELECT')", identityRole)
 	}); err != nil {
@@ -569,18 +480,18 @@ func (f upgradeFixture) checkGrantRollout() {
 	// The per-login REVOKE cannot remove a PUBLIC column privilege. Fail
 	// only at the final comparison against active, after replacing the rows.
 	f.exec("GRANT UPDATE(id) ON zz_runtime_probe TO PUBLIC")
-	err := f.provision(provisionPath, projectRole, nil)
+	err := f.provision(projectRole, nil)
 	f.exec("REVOKE UPDATE(id) ON zz_runtime_probe FROM PUBLIC")
 	if err == nil || !strings.Contains(err.Error(), "privileges do not match the manifest: zz_runtime_probe") {
 		t.Fatalf("expected post-activation ACL mismatch: %v", err)
 	}
 	f.assert("SELECT NOT has_table_privilege($1::name, 'zz_runtime_probe', 'SELECT')", projectRole)
 	f.assert("SELECT bool_and(grants_version = 1) FROM runtime_active_grants WHERE role_name = $1", projectRole)
-	f.checkV1(nil, b2Roles...)
-	f.activate(b2Roles...)
+	f.checkV1(nil, v1Roles...)
+	f.activate(v1Roles...)
 	f.activate(relayRole)
 	f.assert(`SELECT count(*) = 3 FROM runtime_active_grants WHERE object_name = 'zz_runtime_probe'`)
-	f.checkV1(nil, b2Roles...)
+	f.checkV1(nil, v1Roles...)
 	f.checkV1(nil, relayRole)
 
 	// Grant-only expansion and contraction, with no new ledger entries.
@@ -588,13 +499,13 @@ func (f upgradeFixture) checkGrantRollout() {
 	f.checkV1(nil, identityRole)
 	f.activate(identityRole)
 	f.checkV1(nil, identityRole)
-	f.checkB31a(nil, identityRole)
+	f.checkBootstrapReader(nil, identityRole)
 	f.assert("SELECT has_table_privilege($1::name, 'zz_runtime_probe', 'INSERT')", identityRole)
 	f.install(4)
 	f.checkV1(nil, identityRole)
-	f.checkB31a(nil, identityRole)
+	f.checkBootstrapReader(nil, identityRole)
 	f.activate(identityRole)
-	f.checkB31a(RuntimeSchemaUpgradeRequired, identityRole)
+	f.checkBootstrapReader(RuntimeSchemaUpgradeRequired, identityRole)
 	f.assert("SELECT NOT has_table_privilege($1::name, 'zz_runtime_probe', 'INSERT')", identityRole)
 	f.checkV1(RuntimeSchemaUpgradeRequired, identityRole)
 	f.assert("SELECT count(*) = $1 FROM schema_migrations", len(knownMigrations))

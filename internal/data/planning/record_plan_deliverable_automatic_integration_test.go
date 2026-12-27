@@ -112,7 +112,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 		t.Helper()
 		value, err := json.Marshal(evidence)
 		must(t, err)
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "review", Title: title,
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "review", Title: title,
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}}, Values: map[string]json.RawMessage{"needs-evidence": value}}, "")
 		must(t, err)
 		return record
@@ -307,7 +307,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 	})
 
 	t.Run("initially complete generated evidence can finish the source", func(t *testing.T) {
-		source, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "instant-review", Title: "即时交付"}, "instant-review-create")
+		source, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "instant-review", Title: "即时交付"}, "instant-review-create")
 		must(t, err)
 		if actual := assertAutomaticNode(t, source, "completed", 1).Status; actual != "accepted" || artifact(t, source, instantProof).Status != "accepted" {
 			t.Fatalf("initially complete item did not finish the source: %s", actual)
@@ -325,7 +325,7 @@ func TestDeliverablesAutomaticallyCompleteNodeOnPostgres(t *testing.T) {
 
 	t.Run("live and simulated flows rescan parallel candidates after a completion", func(t *testing.T) {
 		assignments := map[string][]string{"lead": {admin.MemberID}}
-		source, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		source, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "parallel-task", Title: "并行交付验收", RoleAssignments: assignments,
 		}, "")
 		must(t, err)
@@ -428,9 +428,9 @@ func TestDeliverableAutomaticNodeCrossSpacePrerequisiteOnPostgres(t *testing.T) 
 			name = "remote prerequisite arrives first"
 		}
 		t.Run(name, func(t *testing.T) {
-			origin, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", WorkflowID: "regular", Title: "外部依赖"}, "")
+			origin, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", WorkflowID: "regular", Title: "外部依赖"}, "")
 			must(t, err)
-			receiver, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", WorkflowID: flowID, Title: "本地验收"}, "")
+			receiver, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", WorkflowID: flowID, Title: "本地验收"}, "")
 			must(t, err)
 			_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(editor), target.ID, receiver.ID, nodeID, workitemmodel.RecordNodeActionInput{
 				Revision: unrelatedNodeFixtureRevision, Attempt: 1, Action: "confirm",

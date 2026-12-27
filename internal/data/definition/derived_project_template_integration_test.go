@@ -46,7 +46,7 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 	}}
 	automation := []configmodel.AutomationTemplate{{ID: "fill-evidence", Name: "记录待验证",
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
-		Action:  automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}},
+		Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待验证"`)}}},
 	}}
 	sourceDraft, err := repo.Definition.SaveTemplateDraft(ctx, definitionActorForTest(owner), source.ID, configmodel.SaveProjectTemplateDraftInput{
 		DraftRevision: source.DraftRevision, Name: source.Name, Modules: &modules, TaskTemplates: &tasks, SharedViews: &views, AutomationTemplates: &automation,
@@ -80,7 +80,6 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 		func(input *configmodel.CreateTemplateInput) { input.SourceTemplateID = "" },
 		func(input *configmodel.CreateTemplateInput) { input.SourceTemplateRevision = 0 },
 		func(input *configmodel.CreateTemplateInput) { input.DraftOnly = false },
-		func(input *configmodel.CreateTemplateInput) { input.ProjectID = "another-source" },
 	} {
 		invalid := input
 		change(&invalid)
@@ -156,6 +155,13 @@ func TestDerivedProjectTemplateOnPostgres(t *testing.T) {
 	if config.Types[0].Name != "紧急缺陷" {
 		t.Fatalf("project failed to adopt the derivative's own definitions: %+v", config)
 	}
+	capture, err := repo.Definition.PreviewProjectTemplateCapture(ctx, definitionActorForTest(owner), project.ID)
+	must(t, err)
+	mixed := input
+	mixed.ProjectID, mixed.CapturePreviewHash = project.ID, capture.PreviewHash
+	_, err = repo.Definition.CreateTemplate(ctx, definitionActorForTest(owner), mixed)
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_template_source")
+
 	input.SourceTemplateID, input.SourceTemplateRevision = variant.ID, variantRelease.Revision
 	copy, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(owner), input)
 	must(t, err)

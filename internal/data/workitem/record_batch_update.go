@@ -464,7 +464,7 @@ func (s *Service) applyRecordBatchUpdate(ctx context.Context, actor workitembiz.
 	if idempotencyKey != "" && !workitembiz.ConfigIdentifier.MatchString(idempotencyKey) {
 		return workitembiz.WorkItemBatchResult{}, invalid("invalid_idempotency_key", "幂等键须使用 1 至 128 个有效字符")
 	}
-	receiptScope := newIdempotencyReceiptScope(actor, projectID, plan.operation, idempotencyKey)
+	receiptScope := workitemmodel.NewIdempotencyReceiptScope(actor, projectID, plan.operation, idempotencyKey)
 	var result workitembiz.WorkItemBatchResult
 	guardTenant := plan.operation == recordBatchTransitionOperation && !actor.IsApplication()
 	err := s.writeProjectWithTenantGuard(ctx, actor, projectID, applicationScopeWorkItemsWrite, guardTenant, func(tx *sql.Tx, revision int64) error {
@@ -640,7 +640,7 @@ type recordBatchUpdateReceipt struct {
 	ArchivedIDs []string `json:"archivedIds,omitempty"`
 }
 
-func (access recordAccess) replayWorkItemBatch(ctx context.Context, scope idempotencyReceiptScope, digest [sha256.Size]byte,
+func (access recordAccess) replayWorkItemBatch(ctx context.Context, scope workitemmodel.IdempotencyReceiptScope, digest [sha256.Size]byte,
 	result *workitembiz.WorkItemBatchResult,
 ) (bool, error) {
 	accepted, err := lookupIdempotencyReceipt(ctx, access.tx, scope)
@@ -648,14 +648,14 @@ func (access recordAccess) replayWorkItemBatch(ctx context.Context, scope idempo
 		return false, err
 	}
 	var receipt recordBatchUpdateReceipt
-	if err := json.Unmarshal(accepted.response, &receipt); err != nil {
+	if err := json.Unmarshal(accepted.Response, &receipt); err != nil {
 		return false, err
 	}
 	*result = receipt.WorkItemBatchResult
 	// The transition already ran. Recheck the current row and action policy
 	// without asking whether the already-applied transition can run again.
 	for _, item := range result.Items {
-		if err := access.requireRecordVisibility(ctx, item.ID, scope.operation != recordBatchTransitionOperation); err != nil {
+		if err := access.requireRecordVisibility(ctx, item.ID, scope.Operation != recordBatchTransitionOperation); err != nil {
 			return false, err
 		}
 		record, err := findFullRecordIncludingArchived(ctx, access.tx, access.actor.TenantID(), access.projectID, item.ID)
@@ -670,7 +670,7 @@ func (access recordAccess) replayWorkItemBatch(ctx context.Context, scope idempo
 			return false, err
 		}
 		rule := action.policy.Update
-		if scope.operation == recordBatchTransitionOperation {
+		if scope.Operation == recordBatchTransitionOperation {
 			rule = action.policy.Transition
 		}
 		if err := action.require(ctx, access, record, rule, access.writing); err != nil {
@@ -682,7 +682,7 @@ func (access recordAccess) replayWorkItemBatch(ctx context.Context, scope idempo
 			}
 		}
 	}
-	if err := accepted.requireHash(digest, idempotencyConflictMessage); err != nil {
+	if err := accepted.RequireHash(digest, idempotencyConflictMessage); err != nil {
 		return false, err
 	}
 	return true, nil

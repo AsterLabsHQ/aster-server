@@ -610,7 +610,7 @@ func containsNodeRole(roles []string, assignments map[string][]string, memberID 
 
 func recordNodeAssigneesFromEditors(roles map[string][]string, node workflowNode, explicit, editors []string) map[string]bool {
 	eligible := make(map[string]bool)
-	mode := effectiveNodeAssigneeMode(node)
+	mode := node.AssigneeMode
 	for _, memberID := range editors {
 		assigned := slices.Contains(explicit, memberID)
 		if mode == panoramaquery.NodeAssigneeModeRoleLinked {
@@ -688,7 +688,7 @@ type panoramaNodePlanEditors struct {
 
 func (editors panoramaNodePlanEditors) owners(record nodeRecord, node workflowNode, explicit []string) []string {
 	relevant := editors.manual
-	if effectiveNodeAssigneeMode(node) == panoramaquery.NodeAssigneeModeRoleLinked {
+	if node.AssigneeMode == panoramaquery.NodeAssigneeModeRoleLinked {
 		relevant = editors.linked
 	}
 	return slices.Sorted(maps.Keys(recordNodeAssigneesFromEditors(record.roleAssignments, node, explicit, relevant)))
@@ -699,7 +699,7 @@ func loadPanoramaNodePlanEditors(ctx context.Context, access readAccess, record 
 ) (panoramaNodePlanEditors, error) {
 	var linkedMembers, manualMembers []string
 	for _, node := range nodes {
-		if effectiveNodeAssigneeMode(node) == panoramaquery.NodeAssigneeModeRoleLinked {
+		if node.AssigneeMode == panoramaquery.NodeAssigneeModeRoleLinked {
 			for _, role := range node.RoleIDs {
 				linkedMembers = append(linkedMembers, record.roleAssignments[role]...)
 			}
@@ -730,7 +730,7 @@ func loadPanoramaPlanAssigneeSets(ctx context.Context, access readAccess, record
 	modes map[string]panoramaNodePersonalPlanMode,
 ) (map[string][]string, error) {
 	if !slices.ContainsFunc(nodes, func(node workflowNode) bool {
-		return modes[node.ID].mode != "" && effectiveNodeAssigneeMode(node) != panoramaquery.NodeAssigneeModeRoleLinked
+		return modes[node.ID].mode != "" && node.AssigneeMode != panoramaquery.NodeAssigneeModeRoleLinked
 	}) {
 		return nil, nil
 	}
@@ -742,7 +742,7 @@ func loadPanoramaNodePersonalPlanModes(ctx context.Context, access readAccess, r
 	for _, node := range definitions {
 		if recordNodeSupportsPersonalPlan(node) {
 			nodeIDs = append(nodeIDs, node.ID)
-			configuredModes = append(configuredModes, effectiveNodeScheduleMode(node))
+			configuredModes = append(configuredModes, node.ScheduleMode)
 		}
 	}
 	if len(nodeIDs) == 0 {

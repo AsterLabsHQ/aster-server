@@ -2,6 +2,7 @@ package automation_test
 
 import (
 	"database/sql"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"strings"
 	"testing"
@@ -95,15 +96,15 @@ func (f crossScopeCauseFixture) rules(t *testing.T, upstream definitionmodel.Pro
 	installationID := credential.Installation.ID
 	_, err := f.world.Automation.PutAutomationRule(ctx, automationActor(f.owner), upstream.ID, causeUpstream, automationmodel.AutomationRuleInput{Name: "关闭部署", InstallationID: installationID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.updated", TypeID: causeTaskKind},
-		Action:  automationmodel.AutomationAction{Kind: "transition_status", WorkflowID: causeTaskFlow, FromStatusID: "active", ToStatusID: "done"},
+		Actions: []automationmodel.AutomationAction{{Kind: "transition_status", WorkflowID: causeTaskFlow, FromStatusID: "active", ToStatusID: "done"}},
 	})
 	must(t, err)
 	for _, target := range targets {
-		_, err := f.world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(f.owner), f.owner.RequestID, installationID, target.ID, "editor")
+		_, err := f.world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(f.owner), f.owner.RequestID, installationID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 		must(t, err)
 		_, err = f.world.Automation.PutAutomationRule(ctx, automationActor(f.owner), target.ID, causeDownstream, automationmodel.AutomationRuleInput{Name: "独立验收后创建后续事项", InstallationID: installationID, Enabled: true,
 			Trigger: automationmodel.AutomationTrigger{EventType: "work_item.node_completed", TypeID: targetType, WorkflowID: causeReviewFlow, NodeID: causeProofNode},
-			Action:  automationmodel.AutomationAction{Kind: "create_record", TypeID: causeProofKind, Title: "独立验收后续事项"},
+			Actions: []automationmodel.AutomationAction{{Kind: "create_record", TypeID: causeProofKind, Title: "独立验收后续事项"}},
 		})
 		must(t, err)
 	}
@@ -115,7 +116,7 @@ func (f crossScopeCauseFixture) create(t *testing.T, project definitionmodel.Pro
 	if typeID == causeReviewKind {
 		input.RoleAssignments = map[string][]string{"lead": {f.owner.MemberID}}
 	}
-	item, err := f.world.WorkItems.CreateRecord(t.Context(), workItemActor(f.owner), project.ID, input, "")
+	item, err := f.world.WorkItems.CreateWorkItem(t.Context(), workItemActor(f.owner), project.ID, input, "")
 	must(t, err)
 	return item
 }
@@ -335,7 +336,7 @@ func TestAutomationCausationThroughLocalTaskDependencyOnPostgres(t *testing.T) {
 	plan := f.create(t, target, causePlanKind, "验收计划")
 	createTask := func(title string) workitemmodel.Record {
 		t.Helper()
-		item, err := f.world.WorkItems.CreateRecord(ctx, workItemActor(f.owner), target.ID, workitemmodel.CreateWorkItemInput{
+		item, err := f.world.WorkItems.CreateWorkItem(ctx, workItemActor(f.owner), target.ID, workitemmodel.CreateWorkItemInput{
 			Title: title, TypeID: causeReviewTask, OwnerID: plan.ID, RoleAssignments: map[string][]string{"lead": {f.owner.MemberID}},
 		}, "")
 		must(t, err)
@@ -381,7 +382,7 @@ func TestAutomationCausationAtMixedScopeStartGateOnPostgres(t *testing.T) {
 		automated := f.create(t, source, causeTaskKind, "自动完成的远程前置")
 		manual := f.create(t, source, causeTaskKind, "人工完成的远程前置")
 		receiver := f.create(t, target, causeReviewKind, "等待本地与远程前置的验收")
-		local, err := f.world.WorkItems.CreateRecord(ctx, workItemActor(f.owner), target.ID, workitemmodel.CreateWorkItemInput{
+		local, err := f.world.WorkItems.CreateWorkItem(ctx, workItemActor(f.owner), target.ID, workitemmodel.CreateWorkItemInput{
 			Title: "等待人工远程前置的本地任务", TypeID: causeReviewTask, OwnerID: receiver.ID, RoleAssignments: map[string][]string{"lead": {f.owner.MemberID}},
 		}, "")
 		must(t, err)

@@ -48,8 +48,8 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	notice := automationmodel.AutomationAction{Kind: "send_notification",
 		Recipients:           []automationmodel.AutomationNotificationRecipient{{Kind: "members", MemberIDs: []string{editor.MemberID}}},
 		NotificationTemplate: &notificationmodel.NotificationTemplate{Title: "查看工作项"}}
-	preset := automationmodel.AutomationTemplate{ID: "creation-notice", Name: "创建通知",
-		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"}, Action: notice}
+	preset := automationmodel.AutomationTemplate{ID: "creation-notice", Name: "创建通知", ConditionMatch: "all",
+		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"}, Actions: []automationmodel.AutomationAction{notice}}
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
 	config.AutomationTemplates = []automationmodel.AutomationTemplate{preset}
@@ -63,7 +63,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	must(t, err)
 	createIssue := func(title string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: title}, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: title}, "")
 		must(t, err)
 		return record
 	}
@@ -97,7 +97,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	_, err = world.Automation.PauseAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, rule.Revision)
 	requireDomainError(t, err, http.StatusNotFound, "automation_rule_not_found")
 	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, automationmodel.AutomationRuleInput{
-		Name: rule.Name, InstallationID: installationID, Enabled: true, Trigger: rule.Trigger, Action: rule.Action,
+		Name: rule.Name, InstallationID: installationID, Enabled: true, Trigger: rule.Trigger, Actions: rule.Actions,
 	})
 	requireDomainError(t, err, http.StatusConflict, "automation_rule_deleted")
 	historic, err := world.Automation.GetAutomationRuleRevision(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, rule.Revision)
@@ -159,7 +159,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 
 	slot := time.Now().UTC().AddDate(0, 0, 2).Truncate(24 * time.Hour).Add(8 * time.Hour)
 	collection, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "collection-before-delete", automationmodel.AutomationRuleInput{
-		Name: "定时提醒", InstallationID: installationID, Enabled: true, Action: notice,
+		Name: "定时提醒", InstallationID: installationID, Enabled: true, Actions: []automationmodel.AutomationAction{notice},
 		Trigger: automationmodel.AutomationTrigger{EventType: "automation.collection_scheduled", TypeID: "issue",
 			Collection: &automationmodel.AutomationCollectionSchedule{
 				Frequency: "day", Every: 1, StartDate: slot.Format(time.DateOnly), LocalTime: "08:00", TimeZone: "UTC",
@@ -196,7 +196,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	external, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "channel-before-delete", automationmodel.AutomationRuleInput{
 		Name: "外部通知", InstallationID: installationID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"},
-		Action:  automationmodel.AutomationAction{Kind: "send_channel_message", ChannelID: channel.Channel.ID, NotificationTemplate: notice.NotificationTemplate},
+		Actions: []automationmodel.AutomationAction{{Kind: "send_channel_message", ChannelID: channel.Channel.ID, NotificationTemplate: notice.NotificationTemplate}},
 	})
 	must(t, err)
 	externalIssue := createIssue("通知排队后删除规则")

@@ -255,7 +255,7 @@ func (capture *metricPublicCapture) addCandidates(ctx context.Context, tx *sql.T
 }
 
 func (capture *metricPublicCapture) candidateRows(ctx context.Context, tx *sql.Tx, caller queryCaller, plan metricPlan) (*sql.Rows, error) {
-	if plan.input.Object == "" {
+	if plan.input.Object == panoramaMetricObjectWorkItem {
 		specs, _, err := buildRecordSourceSpecs(plan)
 		if err != nil || len(specs) == 0 {
 			return nil, err

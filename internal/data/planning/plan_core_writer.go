@@ -32,9 +32,6 @@ func (w planCoreWriter) effectiveWorkItem(ctx context.Context) workitemtx.Writer
 	if writer.RecordNodeReads == nil {
 		writer.RecordNodeReads = ctxWriter.RecordNodeReads
 	}
-	if writer.IdempotencyReceipts == nil {
-		writer.IdempotencyReceipts = ctxWriter.IdempotencyReceipts
-	}
 	return writer
 }
 

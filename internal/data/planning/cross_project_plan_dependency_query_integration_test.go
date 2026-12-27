@@ -6,6 +6,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -49,7 +50,7 @@ func TestCrossProjectPlanDependencyProjectionOnPostgres(t *testing.T) {
 		if typeID == "delivery" {
 			input.RoleAssignments = map[string][]string{"lead": {admin.MemberID}}
 		}
-		row, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectID, input, "")
+		row, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), projectID, input, "")
 		must(t, err)
 		return row
 	}
@@ -124,7 +125,7 @@ func TestCrossProjectPlanDependencyProjectionOnPostgres(t *testing.T) {
 	if appPage := list(app, 1, ""); len(appPage.Items) != 0 || appPage.NextCursor != "" {
 		t.Fatalf("unilateral installation received cross-project data: %+v", appPage)
 	}
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, predecessor.ID, "viewer")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, predecessor.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	must(t, err)
 	appPage := list(app, 0, "")
 	if len(appPage.Items) != 2 || appPage.Items[0].ID != visibleEdge || appPage.Items[1].ID != nodeEdge {

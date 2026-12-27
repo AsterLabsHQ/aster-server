@@ -80,7 +80,7 @@ func TestCrossSpaceRelatedViewAttachAdjustmentsOnPostgres(t *testing.T) {
 	bind(nil)
 	create := func(project definitionmodel.Project, kind, name string, values map[string]json.RawMessage) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: name, Values: values}, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: name, Values: values}, "")
 		must(t, err)
 		return record
 	}

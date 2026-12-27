@@ -35,7 +35,7 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, owner), project.SpaceID, spaceAdmin.MemberID, "admin")
 	must(t, err)
-	record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "保留版本和工作项"}, "")
+	record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "保留版本和工作项"}, "")
 	must(t, err)
 	original, err := world.WorkItems.Workspace(ctx, workItemActorForAPITest(t, owner), project.ID)
 	must(t, err)

@@ -102,7 +102,7 @@ func TestBusinessLineRoleDefaultModesOnPostgres(t *testing.T) {
 	}
 	create := func(actor testworld.Actor, command workitemmodel.CreateWorkItemInput, key string) (workitemmodel.Record, error) {
 		command.TypeID, command.Title = "issue", "按父子业务线分配人员"
-		return repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, command, key)
+		return repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), project.ID, command, key)
 	}
 	assertRoles := func(item workitemmodel.Record, qa string, team ...string) {
 		t.Helper()

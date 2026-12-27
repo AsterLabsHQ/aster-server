@@ -349,7 +349,7 @@ func projectRecordPlanNodeDateAccess(ctx context.Context, access planAccess, roo
 			continue
 		}
 		allowed := !node.Restricted || access.admin || slices.Contains(row.AssigneeIDs, access.memberID())
-		manualAssignment := !node.Milestone && workitemmodel.EffectiveNodeAssigneeMode(node) != workitemmodel.NodeAssigneeModeRoleLinked
+		manualAssignment := !node.Milestone && node.AssigneeMode != workitemmodel.NodeAssigneeModeRoleLinked
 		if node.Restricted && !access.admin && !access.actor.IsApplication() && (!allowed || manualAssignment) {
 			if !checkedDelegation {
 				canManage, err := canManageRestrictedRecordNode(ctx, access, root)

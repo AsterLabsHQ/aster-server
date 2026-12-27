@@ -58,7 +58,7 @@ func newBatchUpdateFixture(t *testing.T) batchUpdateFixture {
 func (f batchUpdateFixture) create(t *testing.T, kind string) workitemmodel.WorkItemBatchItem {
 	t.Helper()
 	ctx := t.Context()
-	record, err := f.WorkItems.CreateRecord(ctx, f.actor, f.project, workitemmodel.CreateWorkItemInput{
+	record, err := f.WorkItems.CreateWorkItem(ctx, f.actor, f.project, workitemmodel.CreateWorkItemInput{
 		TypeID: kind, Title: "原标题", Values: map[string]json.RawMessage{
 			"notes": json.RawMessage(`"原值"`), "launch": json.RawMessage(`"2030-01-02"`), "body": json.RawMessage(`"**原文**"`),
 		},

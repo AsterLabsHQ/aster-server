@@ -35,7 +35,7 @@ const automationDwellStatusSourceSQL = `
 	WHERE settings.source = 'status' AND item.archived_at IS NULL AND item.deleted_at IS NULL AND item.terminated_at IS NULL AND item.frozen_at IS NULL
 	AND (item.tenant_id, item.project_id, item.type_id) = (kind.tenant_id, kind.project_id, kind.id)
 	AND item.status = r.trigger->>'statusId'
-	AND (NULLIF(r.trigger->>'workflowId', '') IS NULL OR item.flow_key = r.trigger->>'workflowId')
+	AND (NOT (r.trigger ? 'workflowId') OR item.flow_key = r.trigger->>'workflowId')
 	AND COALESCE(pinned.snapshot->'nodeFlow', 'null'::jsonb) = 'null'::jsonb
 	AND item.status_entered_at IS NOT NULL AND item.status_entered_revision > 0
 	AND ` + automationDwellNonterminalSQL + `

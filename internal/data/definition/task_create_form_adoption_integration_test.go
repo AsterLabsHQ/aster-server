@@ -39,7 +39,7 @@ func TestTaskCreateFormAdoptionOnPostgres(t *testing.T) {
 	}}}
 	config, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), project.ID, projectContent(config))
 	must(t, err)
-	legacyTemplate, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(admin), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "旧版已发布模板"})
+	legacyTemplate, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(admin), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "旧版已发布模板"})
 	must(t, err)
 
 	draft.Forms[1].Fields = []configmodel.ProjectFormField{{FieldID: "evidence", RequiredWhen: &configmodel.ProjectFormCondition{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)}}}

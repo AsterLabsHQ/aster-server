@@ -137,7 +137,7 @@ func TestTemplateSimulationAggregatesActiveElementConclusions(t *testing.T) {
 	config := reviewConclusion()
 	config.Rules = []ProjectNodeConclusionRule{{OptionID: "nogo", Comparison: NodeConclusionVeto, Source: NodeConclusionRuleSourceElements,
 		WhenOptionIDs: []string{NodeConclusionFailed}}}
-	node := ProjectWorkflowNode{ID: "review", Completion: "all", RoleIDs: []string{"reviewer"}, Conclusion: config, PlanDeliverables: &ProjectPlanDeliverables{
+	node := ProjectWorkflowNode{ID: "review", Completion: "all", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"reviewer"}, Conclusion: config, PlanDeliverables: &ProjectPlanDeliverables{
 		Generate: []ProjectPlanDeliverableGeneration{{ID: "evidence", ConclusionNodeID: "decide", ElementKey: "api", Trimmable: true,
 			Conditions: []ProjectNodeCondition{{FieldID: "urgent", Equals: json.RawMessage(`true`)}}}},
 	}}

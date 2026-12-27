@@ -24,11 +24,11 @@ func TestRecordPlanDraftReplacesDependenciesAsOneGraphOnPostgres(t *testing.T) {
 	release := publishPlanTemplate(t, repo, actor, space.ID, configuration)
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{Name: "草稿依赖", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
-	root, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "计划"}, "")
+	root, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "计划"}, "")
 	must(t, err)
 	create := func(title string) workitemmodel.Record {
 		t.Helper()
-		result, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "draft-task", Title: title, OwnerID: root.ID}, "")
+		result, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "draft-task", Title: title, OwnerID: root.ID}, "")
 		must(t, err)
 		return result
 	}

@@ -1,7 +1,6 @@
 package planning
 
 import (
-	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -10,27 +9,6 @@ import (
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 )
-
-func TestCrossProjectPlanScheduleKeepsLegacyFingerprintInput(t *testing.T) {
-	for _, test := range []struct {
-		input planningbiz.CrossProjectPlanScheduleInput
-		want  string
-	}{
-		{want: `{"plans":null,"anchorDate":"","direction":""}`},
-		{
-			input: planningbiz.CrossProjectPlanScheduleInput{
-				Plans:      []CrossProjectPlanReference{{ProjectID: "first", RecordID: "one"}, {ProjectID: "second", RecordID: "two"}},
-				AnchorDate: "2026-12-04", Direction: "forward",
-			},
-			want: `{"plans":[{"projectId":"first","recordId":"one"},{"projectId":"second","recordId":"two"}],"anchorDate":"2026-12-04","direction":"forward"}`,
-		},
-	} {
-		encoded, err := json.Marshal(test.input)
-		if err != nil || string(encoded) != test.want {
-			t.Fatalf("changed fingerprint input: got %s (%v), want %s", encoded, err, test.want)
-		}
-	}
-}
 
 func TestNormalizeCrossProjectPlanScheduleInput(t *testing.T) {
 	const otherRecordID = "01961409-0ed9-720a-902a-100000000003"

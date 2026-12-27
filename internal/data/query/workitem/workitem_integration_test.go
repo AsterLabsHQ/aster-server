@@ -232,7 +232,7 @@ func seedWorld(t *testing.T, ctx context.Context, db *sql.DB, suffix string, ext
 	// Saved view in projA.
 	execSQL(t, ctx, db, `INSERT INTO project_views (tenant_id, project_id, id, visibility, revision, access_mode, settings, created_by_member_id, created_at, updated_at, search_metadata_changed_at)
 		VALUES ($1, $2, 'view-high', 'shared', 1, 'project',
-			'{"name":"High Priority","visibility":"shared","criteriaAudience":"view_readers","typeId":"type-task","mode":"list","filter":{"fieldId":"f_prio","operator":"eq","value":"opt-high"}}'::jsonb,
+			'{"scope":"condition","name":"High Priority","visibility":"shared","criteriaAudience":"view_readers","typeId":"type-task","mode":"list","filter":{"fieldId":"f_prio","operator":"eq","value":"opt-high"}}'::jsonb,
 			$3, $4, $4, $4)`,
 		w.tenantID, w.projA, w.adminID, t0)
 

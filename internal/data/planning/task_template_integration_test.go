@@ -1,8 +1,6 @@
 package planning_test
 
 import (
-	"bytes"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -50,7 +48,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *projectfixture.World,
 	if len(config.TaskTemplates) != 1 {
 		t.Fatalf("publishing with omitted task templates removed the existing template: %+v", config)
 	}
-	parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "调整账单页面"}, "")
+	parent, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "调整账单页面"}, "")
 	must(t, err)
 	input := planningbiz.ApplyTaskTemplateInput{AnchorDate: "2026-12-10", AssigneeIDs: []string{actor.MemberID}}
 	input.ExpectedConfigRevision = &preview.ConfigRevision
@@ -112,18 +110,6 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *projectfixture.World,
 	if len(result.Items) != 2 {
 		t.Fatalf("expected two generated tasks: %+v", result)
 	}
-	legacyPayload, err := json.Marshal(struct {
-		AnchorDate  string   `json:"anchorDate,omitempty"`
-		AssigneeIDs []string `json:"assigneeIds,omitempty"`
-	}{AnchorDate: input.AnchorDate, AssigneeIDs: input.AssigneeIDs})
-	must(t, err)
-	legacyHash := sha256.Sum256(legacyPayload)
-	var storedHash []byte
-	must(t, db.QueryRowContext(ctx, `SELECT request_hash FROM task_template_applications WHERE project_id = $1`,
-		project.ID).Scan(&storedHash))
-	if !bytes.Equal(storedHash, legacyHash[:]) {
-		t.Fatal("the expected revision changed the legacy application hash")
-	}
 	first, second := result.Items[0], result.Items[1]
 	for _, item := range result.Items {
 		if item.OwnerID != parent.ID || !reflect.DeepEqual(item.AssigneeIDs, input.AssigneeIDs) ||
@@ -159,7 +145,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *projectfixture.World,
 	must(t, err)
 	_, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(actor), project.ID, second.ID, updateSecond)
 	must(t, err)
-	projectTemplate, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(actor), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "交付项目模板"})
+	projectTemplate, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(actor), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "交付项目模板"})
 	must(t, err)
 	clone, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{Name: "交付项目副本", SpaceID: project.SpaceID, TemplateID: projectTemplate.ID})
 	must(t, err)
@@ -203,7 +189,7 @@ func exerciseTaskTemplates(t *testing.T, db *sql.DB, repo *projectfixture.World,
 	contentConfig.TaskTemplates[0].Items[0].Values["task_step"] = json.RawMessage(`"not_a_step"`)
 	_, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(actor), content.ID, projectContent(contentConfig))
 	requireStatus(t, err, http.StatusBadRequest)
-	shot, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), content.ID, workitemmodel.CreateWorkItemInput{TypeID: "shot", Title: "SH010"}, "")
+	shot, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), content.ID, workitemmodel.CreateWorkItemInput{TypeID: "shot", Title: "SH010"}, "")
 	must(t, err)
 	production, err := repo.Planning.ApplyTaskTemplate(ctx, planningActor(actor), content.ID, shot.ID, "shot_production", planningbiz.ApplyTaskTemplateInput{})
 	must(t, err)

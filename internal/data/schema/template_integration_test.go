@@ -372,7 +372,7 @@ func TestTemplateProvisionOnPostgres(t *testing.T) {
 	f, history := openTemplateDatabase(t, shared)
 	reject := func() {
 		t.Helper()
-		if err := f.provision(provisionPath, sampleRole, nil); err == nil || !strings.Contains(err.Error(), "effective migration owner") {
+		if err := f.provision(sampleRole, nil); err == nil || !strings.Contains(err.Error(), "effective migration owner") {
 			t.Fatalf("expected migration owner guard, got %v", err)
 		}
 		f.assert("SELECT NOT EXISTS (SELECT FROM runtime_active_grants)")

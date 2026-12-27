@@ -30,7 +30,7 @@ func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
 	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, definitionActor(admin), configmodel.CreateProjectInput{
 		Name: "周期自动化验收", SpaceID: space.ID}, definition)
 	must(t, err)
-	record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "source", Title: "预览样本",
+	record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "source", Title: "预览样本",
 		Values: map[string]json.RawMessage{"eligible": json.RawMessage("true")}}, "")
 	must(t, err)
 	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
@@ -43,8 +43,8 @@ func TestDisabledAutomationCollectionTargetPreviewOnPostgres(t *testing.T) {
 		Trigger: automationmodel.AutomationTrigger{EventType: "automation.collection_scheduled", TypeID: "source", Collection: &automationmodel.AutomationCollectionSchedule{
 			Frequency: "day", Every: 1, StartDate: slot.Format(time.DateOnly), LocalTime: "08:00", TimeZone: "UTC",
 		}},
-		Conditions: []automationmodel.AutomationCondition{{FieldID: "eligible", Equals: json.RawMessage("true")}},
-		Action:     automationmodel.AutomationAction{Kind: "create_record", TypeID: "target", Title: "生成目标"},
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "eligible", Operator: "eq", Value: json.RawMessage("true")}},
+		Actions:    []automationmodel.AutomationAction{{Kind: "create_record", TypeID: "target", Title: "生成目标"}},
 	})
 	must(t, err)
 	check := func(wantIssue bool) {

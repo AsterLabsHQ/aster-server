@@ -10,16 +10,18 @@ import (
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
-func TestRecordPlanScheduleOrdinaryUndoFenceCompatibility(t *testing.T) {
+func TestRecordPlanScheduleOrdinaryUndoFence(t *testing.T) {
 	snapshot := recordPlanScheduleSnapshot{calendar: planningbiz.TenantWorkCalendar{Revision: 3}}
 	fence, err := snapshot.undoFence(9, nil)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || fence == "" {
+		t.Fatalf("missing undo fence: %q, %v", fence, err)
 	}
-	// Ordinary applications saved before node coverage used the fence without a containment field.
-	const storedFence = "21182ce630c4e2f513debdecd3a0208f1f8b18500cb6b6680356b10cf37d4ebf"
-	if fence != storedFence {
-		t.Fatalf("ordinary undo fence changed: %s", fence)
+	if next, err := snapshot.undoFence(10, nil); err != nil || next == fence {
+		t.Fatalf("configuration change did not invalidate the undo fence: %s, %v", next, err)
+	}
+	snapshot.calendar.Revision++
+	if next, err := snapshot.undoFence(9, nil); err != nil || next == fence {
+		t.Fatalf("calendar change did not invalidate the undo fence: %s, %v", next, err)
 	}
 }
 
@@ -76,11 +78,7 @@ func TestRecordPlanScheduleSingleChangeUndoFencesSelectedUnchangedMembers(t *tes
 	if err != nil || withBinding == empty {
 		t.Fatalf("new selected membership must invalidate the undo fence: %s, %v", withBinding, err)
 	}
-	snapshot.changeContainment = nil
-	legacy, err := snapshot.undoFence(9, changes)
-	if err != nil || legacy != empty {
-		t.Fatalf("legacy receipts still use incident coverage only: %s, %v", legacy, err)
-	}
+
 }
 
 func TestRecordPlanScheduleNodeContainmentUndoFence(t *testing.T) {

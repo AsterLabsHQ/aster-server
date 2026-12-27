@@ -40,11 +40,15 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	if policy.Revision != 1 || !slices.Equal(policy.ApproverMemberIDs, []string{owner.MemberID}) {
 		t.Fatalf("new space has no creator approver: %+v", policy)
 	}
-	legacy, err := repo.Definition.SpaceAccessPolicy(ctx, definitionActorForTest(owner), schema.DemoProjectID)
+	demoPolicy, err := repo.Definition.SpaceAccessPolicy(ctx, definitionActorForTest(owner), schema.DemoProjectID)
 	must(t, err)
-	if legacy.Revision != 0 || len(legacy.ApproverMemberIDs) != 0 || legacy.ApproverMemberIDs == nil {
-		t.Fatalf("existing space inferred a creator or omitted the empty list: %+v", legacy)
+	if demoPolicy.Revision != 1 || len(demoPolicy.ApproverMemberIDs) != 0 || demoPolicy.ApproverMemberIDs == nil {
+		t.Fatalf("demo space must have an explicit closed policy: %+v", demoPolicy)
 	}
+	_, err = repo.Definition.ReplaceSpaceAccessPolicy(ctx, definitionActorForTest(owner), space.ID, definitionfixture.ReplaceSpaceAccessPolicyInput{
+		ExpectedRevision: 0, ApproverMemberIDs: []string{},
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_space_access_policy")
 	_, err = repo.Definition.ReplaceSpaceAccessPolicy(ctx, definitionActorForTest(reviewer), space.ID, definitionfixture.ReplaceSpaceAccessPolicyInput{
 		ExpectedRevision: policy.Revision, ApproverMemberIDs: []string{reviewer.MemberID},
 	})
@@ -84,7 +88,7 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = repo.Definition.SubmitSpaceAccessRequest(ctx, definitionActorForTest(foreign), space.ID, "outside", requestInput)
 	requireStatus(t, err, http.StatusNotFound)
-	_, err = repo.Definition.SubmitSpaceAccessRequest(ctx, definitionActorForTest(applicant), schema.DemoProjectID, "legacy", requestInput)
+	_, err = repo.Definition.SubmitSpaceAccessRequest(ctx, definitionActorForTest(applicant), schema.DemoProjectID, "closed-demo", requestInput)
 	requireStatus(t, err, http.StatusNotFound)
 	_, err = repo.Definition.SubmitSpaceAccessRequest(ctx, definitionActorForTest(reviewer), space.ID, "already-member", requestInput)
 	requireStatus(t, err, http.StatusConflict)

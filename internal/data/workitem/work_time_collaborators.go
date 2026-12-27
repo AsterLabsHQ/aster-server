@@ -11,6 +11,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
 const createWorkTimeEntryOperation = "create_work_time_entry"
@@ -211,19 +212,19 @@ func workTimeSummaryForbidden() error {
 
 // LookupWorkTimeIdempotencyTx verifies the digest of a project-level work-time receipt.
 func LookupWorkTimeIdempotencyTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID, key string, digest [sha256.Size]byte) ([]byte, bool, error) {
-	scope := newIdempotencyReceiptScope(workitembiz.Actor{Subject: subject}, projectID, createWorkTimeEntryOperation, key)
+	scope := workitemmodel.NewIdempotencyReceiptScope(workitembiz.Actor{Subject: subject}, projectID, createWorkTimeEntryOperation, key)
 	receipt, err := lookupIdempotencyReceipt(ctx, tx, scope)
 	if err != nil || receipt == nil {
 		return nil, false, err
 	}
-	if err := receipt.requireHash(digest, "该幂等键已用于不同的登记请求"); err != nil {
+	if err := receipt.RequireHash(digest, "该幂等键已用于不同的登记请求"); err != nil {
 		return nil, false, err
 	}
-	return receipt.response, true, nil
+	return receipt.Response, true, nil
 }
 
 // SaveWorkTimeIdempotencyTx records the accepted work-time registration inside tx.
 func SaveWorkTimeIdempotencyTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID, key string, digest [sha256.Size]byte, response any) error {
-	scope := newIdempotencyReceiptScope(workitembiz.Actor{Subject: subject}, projectID, createWorkTimeEntryOperation, key)
+	scope := workitemmodel.NewIdempotencyReceiptScope(workitembiz.Actor{Subject: subject}, projectID, createWorkTimeEntryOperation, key)
 	return saveIdempotencyReceipt(ctx, tx, scope, digest, response)
 }

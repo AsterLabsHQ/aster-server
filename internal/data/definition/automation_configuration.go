@@ -70,6 +70,7 @@ func validateAutomationDefinition(ctx context.Context, tx *sql.Tx, tenantID, pro
 	if configengine.AutomationActionsNeedDefinition(actions, executing) || (checkWorkflow &&
 		(trigger.StatusID != "" || trigger.NodeID != "" || trigger.NodeIDs != nil || trigger.WorkflowID != "" ||
 			configengine.AutomationConditionsNeedWorkflow(conditions) ||
+			(trigger.Deadline != nil && trigger.Deadline.Recurrence != nil && configengine.AutomationConditionsNeedWorkflow(trigger.Deadline.Recurrence.StopWhen)) ||
 			(trigger.Collection != nil && slices.ContainsFunc(trigger.Collection.Filters, configengine.AutomationCollectionFilterNeedsWorkflow)))) {
 		loaded, err := loadProjectDefinition(ctx, tx, tenantID, projectID, revision)
 		if err != nil {
@@ -106,7 +107,7 @@ func ExpandAutomationConditionOptionsTx(ctx context.Context, tx *sql.Tx, tenantI
 		if cond.Property != "" || cond.FieldID == "" {
 			continue
 		}
-		switch cond.EffectiveOperator() {
+		switch cond.Operator {
 		case automationmodel.ConditionOperatorEquals, automationmodel.ConditionOperatorNotEquals,
 			automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf:
 			if !slices.Contains(fieldIDs, cond.FieldID) {
@@ -171,8 +172,8 @@ func ExpandAutomationConditionOptionsTx(ctx context.Context, tx *sql.Tx, tenantI
 		if tree == nil || len(tree.parents) == 0 {
 			continue
 		}
-		op := cond.EffectiveOperator()
-		operand := cond.EffectiveOperand()
+		op := cond.Operator
+		operand := cond.Value
 		switch op {
 		case automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf:
 			var ids []string
@@ -182,7 +183,7 @@ func ExpandAutomationConditionOptionsTx(ctx context.Context, tx *sql.Tx, tenantI
 					if err != nil {
 						return nil, err
 					}
-					cond.Value, cond.Equals = raw, nil
+					cond.Value = raw
 				}
 			}
 		case automationmodel.ConditionOperatorEquals, automationmodel.ConditionOperatorNotEquals:
@@ -196,7 +197,7 @@ func ExpandAutomationConditionOptionsTx(ctx context.Context, tx *sql.Tx, tenantI
 					if err != nil {
 						return nil, err
 					}
-					cond.Value, cond.Equals = raw, nil
+					cond.Value = raw
 					if op == automationmodel.ConditionOperatorEquals {
 						cond.Operator = automationmodel.ConditionOperatorAnyOf
 					} else {

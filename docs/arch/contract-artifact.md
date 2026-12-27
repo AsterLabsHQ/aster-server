@@ -94,7 +94,7 @@ HTTP 层收录[由已锁定模块投影](proto-contracts.md)并已提交的 [Ope
 | `permission` | 权限 ID，`added` 或 `removed` | 删除权限 |
 | `event` | 事件名或 `事件名#JSON 指针`。当前每个变化的事件按名称报告一项，取 `added`、`removed`、`schema-breaking`、`schema-changed` | 删除事件或 `schema-breaking`。事件版本、所需权限、已有字段类型或约束发生变化时保守判为破坏性。仅新增可选属性或更新说明归入 `schema-changed` |
 
-事件比较只在 schema 节点上将 `description` 视为说明，名为 `description` 的业务字段仍按字段规则比较。事件对象使用 `additionalProperties: false`，属于闭合对象。按[事件契约](../../api/events.md)的同版本扩展约定，增加可选字段报告为 `schema-changed`。消费者必须容忍未知字段，直接用旧版闭合 schema 严格校验新数据会拒绝这些字段。
+事件比较只在 schema 节点上将 `description` 视为说明，名为 `description` 的业务字段仍按字段规则比较。事件对象使用 `additionalProperties: false`，属于闭合对象。为[事件契约](../../api/events.md)增加可选字段报告为 `schema-changed`。消费者须按当前契约解析信封和数据。
 
 差异只覆盖相邻两版。前端跨版本升级时应比较自己锁定的版本和目标版本，在更新锁定摘要的 PR 中逐项确认，并重新生成 SDK 和执行类型检查。
 

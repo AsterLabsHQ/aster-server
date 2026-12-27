@@ -7,6 +7,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
@@ -33,7 +34,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 		project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
 			Name: title, SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 		must(t, err)
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: title}, "")
+		item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: title}, "")
 		must(t, err)
 		return project, item
 	}
@@ -110,7 +111,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	_, err = discover(app, a)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, "editor")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 	_, err = discover(app, a)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
@@ -194,7 +195,7 @@ func TestCrossProjectPlanScheduleScopeOnPostgres(t *testing.T) {
 
 	// Starting at a nested task cannot silently substitute its owner plan when the link is pinned there.
 	ownerProject, parent := create("拥有重叠子计划的项目", "scope-task")
-	child, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), ownerProject.ID, workitemmodel.CreateWorkItemInput{
+	child, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), ownerProject.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "scope-task", Title: "重叠子计划", OwnerID: parent.ID,
 	}, "")
 	must(t, err)

@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AsterLabsHQ/aster-server/internal/data/automation"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/backlog"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/backlog/queues"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -267,9 +266,9 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 		INSERT INTO automation_rules(tenant_id,project_id,id,current_revision)
 		SELECT tenant_id,id,'head',1 FROM projects WHERE id=$1 RETURNING tenant_id,project_id,id
 	) INSERT INTO automation_rule_revisions(tenant_id,project_id,rule_id,revision,name,installation_id,authorization_id,
-		enabled,trigger,conditions,action,start_position,created_by_member_id)
+		enabled,trigger,conditions,actions,start_position,created_by_member_id)
 		SELECT tenant_id,project_id,id,1,'Worker','worker-install-'||tenant_id,1,true,
-			'{"eventType":"work_item.created"}','[]','{}',0,'producer' FROM heads`, schema.DemoProjectID)
+			'{"eventType":"work_item.created"}','[]','[{"kind":"set_fields"}]',0,'producer' FROM heads`, schema.DemoProjectID)
 	exec(`INSERT INTO automation_rule_progress(tenant_id,project_id,rule_id,rule_revision,last_position)
 		SELECT tenant_id,project_id,id,1,1 FROM automation_rules WHERE id='head'`)
 	exec(`INSERT INTO event_relay_streams(tenant_id,scope_kind,scope_id,last_sequence)
@@ -326,30 +325,9 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 	check(1, "automation_event", "retry_pending", 1, 0)
 	check(2, "automation_event", "queued", 1, 10)
 	check(0, "automation_event", "queued", 3, 30)
-	// Replay the pre-upgrade lease adjustment against the same stream and
-	// lease rows as the new observer, first in backoff and then blocked.
-	checkLegacyAge := func() {
-		t.Helper()
-		var count int64
-		var age float64
-		err := db.QueryRowContext(ctx, `WITH scheduled(queue,tenant_id,scope_id,job_key,due_at) AS (`+automation.EventBacklogSQL+`),
-			legacy AS (
-				SELECT CASE WHEN s.due_at IS NOT NULL AND l.blocked_at IS NULL
-					THEN greatest(s.due_at,CASE WHEN l.attempts>0 THEN l.available_at END) END AS due_at
-				FROM scheduled s LEFT JOIN background_job_leases l
-					ON (l.queue_kind,l.tenant_id,l.scope_id,l.job_key)=(s.queue,s.tenant_id,s.scope_id,s.job_key)
-				WHERE s.tenant_id='worker-b')
-			SELECT count(*),coalesce(extract(epoch FROM statement_timestamp()-
-				min(due_at) FILTER (WHERE due_at<=statement_timestamp())),0)::double precision FROM legacy`).Scan(&count, &age)
-		if err != nil || count != 1 || age != 0 {
-			t.Fatalf("legacy head: count=%d age=%g err=%v", count, age, err)
-		}
-	}
-	checkLegacyAge()
 	exec(`UPDATE background_job_leases SET blocked_at=statement_timestamp()
 		WHERE queue_kind='automation_event' AND tenant_id='worker-b'`)
 	read("worker-b", "demo")
-	checkLegacyAge()
 	check(1, "automation_event", "queued", 1, 30)
 	check(1, "automation_event", "retry_pending", 0, 0)
 	check(1, "automation_event", "dead_letter", 1, 0)
@@ -358,9 +336,9 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 	exec(`WITH rule AS (
 		INSERT INTO automation_rules(tenant_id,project_id,id,current_revision) VALUES ('demo',$1,'batch',1)
 	) INSERT INTO automation_rule_revisions(tenant_id,project_id,rule_id,revision,name,installation_id,authorization_id,
-		enabled,trigger,conditions,action,start_position,created_by_member_id,collection_generation)
+		enabled,trigger,conditions,actions,start_position,created_by_member_id,collection_generation)
 		VALUES ('demo',$1,'batch',1,'Batch','worker-install-demo',1,false,
-			'{"eventType":"automation.collection_scheduled","collection":{}}','[]','{}',0,'producer',1)`, schema.DemoProjectID)
+			'{"eventType":"automation.collection_scheduled","collection":{}}','[]','[{"kind":"set_fields"}]',0,'producer',1)`, schema.DemoProjectID)
 	exec(`INSERT INTO automation_collection_batches(tenant_id,project_id,rule_id,generation,rule_revision,occurrence_date,scheduled_for,enrollment_cutoff)
 		VALUES ('demo',$1,'batch',1,1,current_date,$2::timestamptz-interval '1 minute',1)`, schema.DemoProjectID, start)
 	readAutomation(scheduled, 4, "automation_deadline_occurrences", "automation_dwell_occurrences", "automation_deadline_series")
@@ -373,10 +351,10 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 		SELECT 'demo',$1,id,1 FROM unnest(ARRAY['deadline','recurring','dwell','digest']) q(id)
 		RETURNING tenant_id,project_id,id
 	) INSERT INTO automation_rule_revisions(tenant_id,project_id,rule_id,revision,name,installation_id,authorization_id,
-		enabled,trigger,conditions,action,start_position,created_by_member_id,created_at,
+		enabled,trigger,conditions,actions,start_position,created_by_member_id,created_at,
 		recurrence_generation,recurrence_started_at,recurrence_active_since,schedule_generation,schedule_active_since)
 		SELECT tenant_id,project_id,id,1,id,'worker-install-demo',1,true,replace(trigger,'HH:MM',$2::text)::jsonb,'[]',
-			CASE WHEN id='digest' THEN '{"kind":"send_metric_digest"}' ELSE '{}' END::jsonb,0,'producer',$3,
+			CASE WHEN id='digest' THEN '[{"kind":"send_metric_digest"}]' ELSE '[{"kind":"set_fields"}]' END::jsonb,0,'producer',$3,
 			CASE WHEN id='recurring' THEN 1 END,CASE WHEN id='recurring' THEN $3::timestamptz END,CASE WHEN id='recurring' THEN $3::timestamptz END,
 			CASE WHEN id='digest' THEN 1 END,CASE WHEN id='digest' THEN $3::timestamptz END
 		FROM heads JOIN (VALUES
@@ -396,7 +374,10 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 	// and a due status dwell. The digest is recordless, on the same clock.
 	exec(`INSERT INTO application_project_grants(tenant_id,installation_id,project_id,role,authorization_id)
 		OVERRIDING SYSTEM VALUE VALUES ('demo','worker-install-demo',$1,'editor',1)`, schema.DemoProjectID)
-	exec(`UPDATE records SET planned_due_date=($1::timestamptz AT TIME ZONE 'UTC')::date,
+	exec(`INSERT INTO project_record_flows(tenant_id,project_id,config_revision,type_id,flow_key,snapshot)
+		SELECT tenant_id,project_id,config_revision,type_id,'shot-workflow',snapshot
+		FROM project_record_flows WHERE tenant_id='demo' AND project_id=$1 AND type_id='shot' AND flow_key=''`, schema.DemoProjectID)
+	exec(`UPDATE records SET flow_key='shot-workflow', planned_due_date=($1::timestamptz AT TIME ZONE 'UTC')::date,
 		status_entered_at=$1::timestamptz-interval '1 minute' WHERE tenant_id='demo' AND type_id='shot' AND status='todo'`, due)
 	readAutomation(scheduled, 7)
 	// All six queues have work. One clock, one event query, one shared

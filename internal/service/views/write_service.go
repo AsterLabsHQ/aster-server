@@ -21,7 +21,7 @@ const (
 )
 
 // Hooks supplies shared HTTP decoding, validation, and error helpers from the
-// server composition root so the views HTTP adapter stays free of legacy imports.
+// server composition root so the views HTTP adapter depends only on its own interfaces.
 type Hooks struct {
 	JSONBodyLimit             int64
 	RecordValueJSONBodyLimit  int64

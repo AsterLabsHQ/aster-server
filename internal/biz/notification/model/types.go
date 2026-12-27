@@ -1,4 +1,4 @@
-// Package model defines notification values shared with legacy transaction callers.
+// Package model defines notification values shared across transaction boundaries.
 package model
 
 import "time"

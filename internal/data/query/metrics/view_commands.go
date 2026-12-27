@@ -60,7 +60,7 @@ func unboundChartQuery(query metricsquery.PanoramaMetricQueryInput) metricsquery
 }
 
 func bindChartFields(query *metricsquery.PanoramaMetricQueryInput, plan metricPlan, err error) error {
-	if err != nil || plan.input.Object != "" {
+	if err != nil || plan.input.Object != panoramaMetricObjectWorkItem {
 		query.Bindings = nil
 		return err
 	}

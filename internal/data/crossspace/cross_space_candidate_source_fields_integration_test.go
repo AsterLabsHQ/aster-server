@@ -82,7 +82,7 @@ func TestCrossSpaceSourceFieldCandidateBranchesOnPostgres(t *testing.T) {
 	})
 	install := installLinkTestApplication(t, world, admin, source, "来源字段范围应用", "editor",
 		[]string{openplatformbiz.ApplicationScopeWorkItemsRead, openplatformbiz.ApplicationScopeWorkItemsWrite})
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, install.Installation.ID, target.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, install.Installation.ID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 	app := issueEventTestPrincipal(t, world, install, nil)
 	newRecord := func(project definitionmodel.Project, title, platform, evidence, priority string) workitemmodel.Record {
@@ -93,7 +93,7 @@ func TestCrossSpaceSourceFieldCandidateBranchesOnPostgres(t *testing.T) {
 				values[key] = json.RawMessage(raw)
 			}
 		}
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, Values: values}, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, Values: values}, "")
 		must(t, err)
 		return record
 	}
@@ -149,10 +149,10 @@ func TestCrossSpaceSourceFieldCandidateBranchesOnPostgres(t *testing.T) {
 		Values:                map[string]json.RawMessage{"platform": json.RawMessage(`["ios","android"]`)},
 		CrossSpaceFieldValues: map[string][]crossspacemodel.CrossSpaceFieldValue{"delivery": {{ProjectID: target.ID, RecordID: ios.ID}}},
 	}
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, create, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, create, "")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	create.CrossSpaceFieldValues["delivery"][0].RecordID = mixed.ID
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, create, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, create, "")
 	must(t, err)
 
 	draft := readProjectDefinition(t, world, admin, source.ID)

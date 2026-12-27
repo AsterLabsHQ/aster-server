@@ -169,7 +169,7 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 				SourceScope:   "domain-test",
 				QueryScope:    "count",
 				Result: viewsmodel.MetricChartSnapshotResult{
-					Buckets: []viewsmodel.PanoramaMetricBucket{{RowCount: 2, Values: map[string]*string{"count": &count}}},
+					Buckets: []viewsmodel.PanoramaMetricBucket{{Keys: []*string{}, RowCount: 2, Values: map[string]*string{"count": &count}}},
 					Display: viewsmodel.MetricChartDisplay{Type: "table"},
 				},
 				ProofJSON: json.RawMessage(`{"projectIds":["` + w.projectID + `"],"fields":[],"records":[],"nodes":[]}`),
@@ -177,6 +177,9 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 		}),
 		ProjectViews: viewstx.ProjectViewCollaborators{
 			NormalizeView: func(in *viewsmodel.ViewInput) error {
+				if in.Scope == "" {
+					in.Scope = "condition"
+				}
 				if in.Visibility == "shared" && in.CriteriaAudience == "" {
 					in.CriteriaAudience = "view_readers"
 				}

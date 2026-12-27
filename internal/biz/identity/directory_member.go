@@ -22,9 +22,9 @@ type TenantMember struct {
 	Revision    int64      `json:"revision"`
 	TenantAdmin bool       `json:"tenantAdmin"`
 	TenantRole  string     `json:"tenantRole"`
-	CreatedAt   *time.Time `json:"createdAt"`
-	UpdatedAt   *time.Time `json:"updatedAt"`
-	JoinedAt    *time.Time `json:"joinedAt"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	UpdatedAt   time.Time  `json:"updatedAt"`
+	JoinedAt    time.Time  `json:"joinedAt"`
 	DisabledAt  *time.Time `json:"disabledAt"`
 	LeftAt      *time.Time `json:"leftAt"`
 	LastLoginAt *time.Time `json:"lastLoginAt"`

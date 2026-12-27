@@ -105,7 +105,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 	_, err = updateAPITestRecord(t, repo.WorkItems, ctx, actor, source.ID, after.ID, workitemtx.UpdateRecordTxInput{Revision: after.Revision, Status: &backlog})
 	requireViewStatus(t, err, http.StatusConflict)
 
-	custom, err := repo.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, actor), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "研发定制模板"})
+	custom, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForAPITest(t, actor), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "研发定制模板"})
 	must(t, err)
 	clone, err := repo.Definition.CreateProject(ctx, definitionActorForAPITest(t, actor), configmodel.CreateProjectInput{Name: "研发复用项目", SpaceID: source.SpaceID, TemplateID: custom.ID})
 	must(t, err)
@@ -194,7 +194,7 @@ func TestConfigurationOnPostgres(t *testing.T) {
 		if updated.Status != received || len(links) != 1 || links[0] != edge || len(workspace.Types) != 2 {
 			t.Fatalf("configured status or relationship was not projected: record=%+v links=%+v", updated, links)
 		}
-		template, err := repo.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, actor), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "采购交付模板"})
+		template, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForAPITest(t, actor), configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "采购交付模板"})
 		must(t, err)
 		copiedProject, err := repo.Definition.CreateProject(ctx, definitionActorForAPITest(t, actor), configmodel.CreateProjectInput{Name: "采购交付二期", SpaceID: project.SpaceID, TemplateID: template.ID})
 		must(t, err)

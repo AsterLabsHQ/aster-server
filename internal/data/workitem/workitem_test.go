@@ -18,7 +18,7 @@ func TestAttachmentFieldRequiresCanonicalDistinctFileIDs(t *testing.T) {
 	if err != nil || len(ids) != 1 || ids[0] != id {
 		t.Fatalf("attachment IDs = %v, %v", ids, err)
 	}
-	for _, raw := range []string{`["legacy-id"]`, `["` + strings.ToUpper(id) + `"]`, `["` + id + `","` + id + `"]`} {
+	for _, raw := range []string{`["not-a-uuid"]`, `["` + strings.ToUpper(id) + `"]`, `["` + id + `","` + id + `"]`} {
 		if _, err := parseAttachmentFieldIDs(json.RawMessage(raw)); err == nil {
 			t.Fatalf("expected %s to be rejected", raw)
 		}

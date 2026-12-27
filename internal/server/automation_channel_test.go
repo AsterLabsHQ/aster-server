@@ -20,7 +20,7 @@ func TestAutomationChannelActionAuthoringJSON(t *testing.T) {
 	const trigger = `{"eventType":"work_item.updated","typeId":"task"}`
 	const action = `{"kind":"send_channel_message","channelId":"` + testNotificationChannelID + `","notificationTemplate":{"title":"{{workItem.title}}","fields":[{"label":"优先级","fieldId":"priority"}]}}`
 	ruleBody := func(action string) string {
-		return `{"name":"群通知","installationId":"executor","enabled":true,"trigger":` + trigger + `,"action":` + action + "}"
+		return `{"name":"群通知","installationId":"executor","enabled":true,"trigger":` + trigger + `,"actions":[` + action + "]}"
 	}
 	data := &deadlineAutomationTestStore{}
 	server := testServer(t, data)
@@ -35,11 +35,11 @@ func TestAutomationChannelActionAuthoringJSON(t *testing.T) {
 		strings.Replace(action, automationSendChannelMessage, automationSendNotification, 1),
 	} {
 		response := sendPanoramaMetricRequest(t, server, http.MethodPut, automationChannelRulePath, ruleBody(candidate), testToken, http.StatusBadRequest)
-		if data.rule.Action.Kind != "" || !strings.Contains(response.Body.String(), `"invalid_json"`) {
+		if len(data.rule.Actions) != 0 || !strings.Contains(response.Body.String(), `"invalid_json"`) {
 			t.Fatalf("invalid channel action reached Store or used wrong error: %s %s", candidate, response.Body)
 		}
 	}
-	template := `{"id":"group","name":"群通知","trigger":` + trigger + `,"action":` + action + "}"
+	template := `{"id":"group","name":"群通知","trigger":` + trigger + `,"actions":[` + action + "]}"
 	for _, route := range []struct{ path, prefix string }{
 		{"/open/v1/projects/project/configuration", `{"revision":2`},
 		{"/open/v1/templates/configured/draft", `{"name":"项目模板","draftRevision":1`},
@@ -50,7 +50,10 @@ func TestAutomationChannelActionAuthoringJSON(t *testing.T) {
 		}
 	}
 	sendPanoramaMetricRequest(t, server, http.MethodPut, automationChannelRulePath, ruleBody(action), testToken, http.StatusOK)
-	got := data.rule.Action
+	if len(data.rule.Actions) != 1 {
+		t.Fatalf("expected one channel action, got %+v", data.rule.Actions)
+	}
+	got := data.rule.Actions[0]
 	if got.Kind != automationSendChannelMessage || got.ChannelID != testNotificationChannelID || got.Recipients != nil ||
 		got.NotificationTemplate == nil || got.NotificationTemplate.Title != "{{workItem.title}}" ||
 		len(got.NotificationTemplate.Fields) != 1 || got.NotificationTemplate.Fields[0].FieldID != "priority" {

@@ -200,7 +200,7 @@ func TestCrossProjectRecordQueryScaleOnPostgres(t *testing.T) {
 
 	installation := installViewFixtureApp(t, repo, admin, definitionmodel.Project{ID: allProjects[0].ProjectID}, "规模查询应用", "viewer", []string{openplatformbiz.ApplicationScopeWorkItemsRead})
 	for _, project := range allProjects[1:] {
-		_, err := repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, project.ProjectID, "viewer")
+		_, err := repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, project.ProjectID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 		must(t, err)
 	}
 	app := issueViewFixtureApp(t, repo, installation, nil)

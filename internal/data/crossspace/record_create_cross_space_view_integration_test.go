@@ -59,7 +59,7 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.Definition.SetProjectMember(ctx, definitionActor(admin), peer.ID, editor.MemberID, "editor")
 	must(t, err)
-	anchor, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "来源事项"}, "")
+	anchor, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "来源事项"}, "")
 	must(t, err)
 	one := 1
 	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), source.SpaceID, crossspacemodel.CreateCrossSpaceRelationInput{
@@ -118,18 +118,18 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	copied.SourceID = "same-slot"
 	wrongSource := input
 	wrongSource.CrossSpaceRelatedView = &copied
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(admin), peer.ID, wrongSource, "copied-source-view")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), peer.ID, wrongSource, "copied-source-view")
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_view")
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), peer.ID, input, "copied-administrator-view")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), peer.ID, input, "copied-administrator-view")
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_view")
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(admin), peer.ID, input, "view-create-retry")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), peer.ID, input, "view-create-retry")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	if r, l, e := counts(); r != beforeRecords || l != beforeLinks || e != beforeEvents {
 		t.Fatalf("failed link leaked a record, link or event: %+v %+v %+v", r, l, e)
 	}
 	input.Title = "验收通过的新事项"
 	input.WorkflowID = "hotfix"
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(admin), peer.ID, input, "view-create-retry")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), peer.ID, input, "view-create-retry")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	input.WorkflowID = "regular"
 	overLimit := input
@@ -140,7 +140,7 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 		explicit = append(explicit, crossspacemodel.CrossSpaceFieldValue{ProjectID: source.ID, RecordID: id.String()})
 	}
 	overLimit.CrossSpaceFieldValues = map[string][]crossspacemodel.CrossSpaceFieldValue{requiredField: explicit}
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(admin), peer.ID, overLimit, "view-create-limit")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), peer.ID, overLimit, "view-create-limit")
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cross_space_field_values")
 	type outcome struct {
 		record workitemmodel.Record
@@ -149,7 +149,7 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	results := make(chan outcome, 2)
 	for range 2 {
 		go func() {
-			record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), peer.ID, input, "view-create-retry")
+			record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), peer.ID, input, "view-create-retry")
 			results <- outcome{record, err}
 		}()
 	}
@@ -169,18 +169,18 @@ func TestCreateRecordFromCrossSpaceRelatedViewOnPostgres(t *testing.T) {
 	}
 	original := input
 	input.Title = "另一个验收事项"
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(admin), peer.ID, input, "view-create-retry")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), peer.ID, input, "view-create-retry")
 	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(admin), peer.ID, input, "view-create-capacity")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), peer.ID, input, "view-create-capacity")
 	requireDomainError(t, err, http.StatusConflict, "relation_limit")
 	if r, l, e := counts(); r != beforeRecords+1 || l != beforeLinks+1 || e != beforeEvents+3 {
 		t.Fatalf("capacity error failed to roll back: records=%d links=%d events=%d", r, l, e)
 	}
 	_, err = crossSpace.RevokeCrossSpaceRelation(ctx, crossSpaceActor(admin), peer.SpaceID, relation.ID, relation.Revision)
 	must(t, err)
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(admin), peer.ID, input, "stale-view-relation")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), peer.ID, input, "stale-view-relation")
 	requireDomainError(t, err, http.StatusConflict, "stale_cross_space_relation_revision")
-	replayed, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), peer.ID, original, "view-create-retry")
+	replayed, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), peer.ID, original, "view-create-retry")
 	must(t, err)
 	if replayed.ID != created.record.ID {
 		t.Fatalf("idempotent replay after revocation returned a different record: %+v", replayed)

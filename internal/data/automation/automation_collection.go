@@ -102,7 +102,7 @@ func (s *Service) openAutomationCollection(ctx context.Context, tx *sql.Tx, rule
 	var cutoff int64
 	status := "running"
 	definitionErr := s.collaborators.Worker.ValidateExecutionDefinition(ctx, tx, rule.TenantID, rule.ProjectID, configRevision,
-		rule.Trigger, rule.EffectiveConditionMatch(), rule.Conditions, rule.EffectiveActions())
+		rule.Trigger, rule.ConditionMatch, rule.Conditions, rule.Actions)
 	if definitionErr != nil {
 		if automationDomainCode(definitionErr) == "" {
 			return false, definitionErr
@@ -190,7 +190,7 @@ func (s *Service) advanceAutomationCollection(ctx context.Context, tx *sql.Tx, c
 	}
 	// Validate current field policy before reading attributes for matching.
 	if err := s.collaborators.Worker.ValidateExecutionDefinition(ctx, tx, pinned.TenantID, pinned.ProjectID, configRevision,
-		pinned.Trigger, pinned.EffectiveConditionMatch(), pinned.Conditions, pinned.EffectiveActions()); err != nil {
+		pinned.Trigger, pinned.ConditionMatch, pinned.Conditions, pinned.Actions); err != nil {
 		if automationDomainCode(err) != "" {
 			return cancelAutomationCollection(ctx, tx, current, candidate.batchID)
 		}
@@ -245,7 +245,7 @@ func (s *Service) automationCollectionRecords(ctx context.Context, tx *sql.Tx, r
 		AND `+automationCollectionFilterPredicateSQL+` AS visible) matched
 	ORDER BY item.collection_position`, rule.TenantID, rule.ProjectID, rule.Trigger.TypeID, after, cutoff, limit,
 		string(conditions), string(filters), occurrenceDate.Format(time.DateOnly), rule.Trigger.Collection.TimeZone,
-		rule.EffectiveConditionMatch())
+		rule.ConditionMatch)
 	if err != nil {
 		return nil, err
 	}

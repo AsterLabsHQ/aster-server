@@ -45,7 +45,7 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 	}
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, participant.MemberID, "viewer")
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		Title: "动态估分工序", TypeID: "delivery",
 		RoleAssignments: map[string][]string{"lead": {ownerA.MemberID, ownerB.MemberID, ownerC.MemberID}},
 	}, "")
@@ -69,7 +69,7 @@ func TestRecordNodeDynamicPlanOnPostgres(t *testing.T) {
 	must(t, err)
 	createTask := func(kind, node, title string, estimate int, assignee string) workitemmodel.Record {
 		t.Helper()
-		task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		task, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: kind, Title: title, OwnerID: item.ID, OwnerNodeID: node, AssigneeIDs: []string{assignee},
 			Schedule: &workitemmodel.Schedule{StartDate: "2026-12-03", DueDate: "2026-12-05", EstimateMinutes: &estimate},
 		}, "")

@@ -51,7 +51,7 @@ func exercisePanoramaConditionalMetrics(t *testing.T, repo *projectfixture.World
 		}
 	}
 	result := read(input)
-	if len(result.Buckets) != 1 || result.Buckets[0].Key != nil {
+	if len(result.Buckets) != 1 || result.Buckets[0].Keys == nil || len(result.Buckets[0].Keys) != 0 {
 		t.Fatalf("conditional metric total returned unexpected groups: %+v", result)
 	}
 	expected := map[string]string{"all": "5", "pending": "2", "done": "2", "done-sum": "-2.5",

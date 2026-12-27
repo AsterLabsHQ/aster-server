@@ -52,10 +52,21 @@ func (v AuthoringValidation) Templates(value json.RawMessage) error {
 }
 
 func (v AuthoringValidation) template(raw []byte) error {
-	if err := v.ValidateObjectProperties(raw, "id", "name", "trigger", "conditionMatch", "conditions", "action", "actions"); err != nil {
+	if err := v.ValidateObjectProperties(raw, "id", "name", "trigger", "conditionMatch", "conditions", "actions"); err != nil {
 		return err
 	}
-	var trigger, conditionMatch, matchConditions, action, actions json.RawMessage
+	return v.authoring(raw, true)
+}
+
+func (v AuthoringValidation) rule(raw []byte) error {
+	if err := v.ValidateObjectProperties(raw, "expectedRevision", "name", "installationId", "enabled", "trigger", "conditionMatch", "conditions", "actions"); err != nil {
+		return err
+	}
+	return v.authoring(raw, false)
+}
+
+func (v AuthoringValidation) authoring(raw []byte, templateAction bool) error {
+	var trigger, conditionMatch, conditions, actions json.RawMessage
 	if err := v.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		switch name {
 		case "trigger":
@@ -63,34 +74,7 @@ func (v AuthoringValidation) template(raw []byte) error {
 		case "conditionMatch":
 			conditionMatch = value
 		case "conditions":
-			matchConditions = value
-		case "action":
-			action = value
-		case "actions":
-			actions = value
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	return v.authoring(trigger, conditionMatch, matchConditions, action, actions, true)
-}
-
-func (v AuthoringValidation) rule(raw []byte) error {
-	if err := v.ValidateObjectProperties(raw, "expectedRevision", "name", "installationId", "enabled", "trigger", "conditionMatch", "conditions", "action", "actions"); err != nil {
-		return err
-	}
-	var trigger, conditionMatch, conditions, action, actions json.RawMessage
-	if err := v.ValidateObjectMembers(raw, true, func(name string, value json.RawMessage) error {
-		switch name {
-		case "trigger":
-			trigger = value
-		case "conditionMatch":
-			conditionMatch = value
-		case "conditions":
 			conditions = value
-		case "action":
-			action = value
 		case "actions":
 			actions = value
 		}
@@ -98,10 +82,6 @@ func (v AuthoringValidation) rule(raw []byte) error {
 	}); err != nil {
 		return err
 	}
-	return v.authoring(trigger, conditionMatch, conditions, action, actions, false)
-}
-
-func (v AuthoringValidation) authoring(trigger, conditionMatch, conditions, action, actions json.RawMessage, templateAction bool) error {
 	var origin struct {
 		EventType string `json:"eventType"`
 	}
@@ -117,35 +97,25 @@ func (v AuthoringValidation) authoring(trigger, conditionMatch, conditions, acti
 			return errors.New("conditionMatch must be all or any")
 		}
 	}
-	if action != nil && actions != nil {
-		return errors.New("action and actions are mutually exclusive")
-	}
 	if conditions != nil {
 		if err := v.conditions(conditions); err != nil {
 			return err
 		}
 	}
 	recurring := origin.EventType == automationRecurringScheduled
-	if recurring && (templateAction || (action == nil && actions == nil)) {
+	if recurring && templateAction {
 		return errors.New("recurring schedules require a project metric digest action")
 	}
-	if action != nil {
-		if err := v.action(action, trigger, templateAction, recurring); err != nil {
-			return err
-		}
+	var steps []json.RawMessage
+	if err := json.Unmarshal(actions, &steps); err != nil || len(steps) < 1 || len(steps) > automationmodel.MaxAutomationActions {
+		return errors.New("actions must be an array of 1 to 10 steps")
 	}
-	if actions != nil {
-		var steps []json.RawMessage
-		if err := json.Unmarshal(actions, &steps); err != nil || len(steps) < 1 || len(steps) > automationmodel.MaxAutomationActions {
-			return errors.New("actions must be an array of 1 to 10 steps")
-		}
-		if recurring && len(steps) != 1 {
-			return errors.New("recurring schedules allow only one metric digest action")
-		}
-		for _, step := range steps {
-			if err := v.action(step, trigger, templateAction, recurring); err != nil {
-				return err
-			}
+	if recurring && len(steps) != 1 {
+		return errors.New("recurring schedules allow only one metric digest action")
+	}
+	for _, step := range steps {
+		if err := v.action(step, trigger, templateAction, recurring); err != nil {
+			return err
 		}
 	}
 	if trigger == nil {
@@ -175,6 +145,12 @@ func (v AuthoringValidation) action(raw, trigger []byte, templateAction, recurri
 		return errors.New("仅指派负责人动作可设置指派对象")
 	}
 	switch kind {
+	case "transition_status":
+		var workflow string
+		if json.Unmarshal(fields["workflowId"], &workflow) != nil || !automationmodel.ValidIdentifier(workflow) {
+			return errors.New("status transitions require a workflow identifier")
+		}
+		return v.ValidateObjectProperties(raw, "kind", "workflowId", "fromStatusId", "toStatusId")
 	case automationmodel.AutomationSetAssignees:
 		if len(fields) != 2 || fields["assignees"] == nil {
 			return errors.New("指派负责人动作须且只能填写 kind 和 assignees")
@@ -363,15 +339,7 @@ func (v AuthoringValidation) trigger(raw, conditionMatch, conditions []byte) err
 			return err
 		}
 	}
-	if fields["nodeIds"] != nil {
-		if err := v.nodeIDs(fields, eventType); err != nil {
-			return err
-		}
-	}
-	if eventType == "work_item.dwell_elapsed" {
-		return v.dwellSelector(fields)
-	}
-	return nil
+	return v.triggerSelectors(fields, eventType)
 }
 
 func (v AuthoringValidation) recurringTrigger(raw, conditionMatch, conditions, calendar json.RawMessage) error {
@@ -531,7 +499,7 @@ func (v AuthoringValidation) conditionList(conditions []json.RawMessage) error {
 		return errors.New("automation conditions exceed maximum count")
 	}
 	for _, rawCondition := range conditions {
-		if err := v.ValidateObjectProperties(rawCondition, "fieldId", "property", "operator", "equals", "value"); err != nil {
+		if err := v.ValidateObjectProperties(rawCondition, "fieldId", "property", "operator", "value"); err != nil {
 			return err
 		}
 		var fields map[string]json.RawMessage
@@ -562,33 +530,17 @@ func (v AuthoringValidation) conditionList(conditions []json.RawMessage) error {
 			}
 			op = parsed
 		}
-		hasEquals := fields["equals"] != nil
-		hasValue := fields["value"] != nil
-		if hasEquals && hasValue {
-			return errors.New("automation condition cannot specify both equals and value")
-		}
 		switch op {
 		case automationmodel.ConditionOperatorIsEmpty, automationmodel.ConditionOperatorIsSet:
-			if hasEquals || hasValue {
+			if fields["value"] != nil {
 				return errors.New("presence condition operators do not accept an operand")
 			}
-		case automationmodel.ConditionOperatorEquals:
-			operand := fields["equals"]
-			if !hasEquals {
-				operand = fields["value"]
-			}
-			if !validConditionScalar(operand) {
-				return errors.New("automation condition equals must be a scalar")
-			}
-		case automationmodel.ConditionOperatorNotEquals, automationmodel.ConditionOperatorGreater,
-			automationmodel.ConditionOperatorLess, automationmodel.ConditionOperatorContains:
-			if hasEquals || !validConditionScalar(fields["value"]) {
+		case automationmodel.ConditionOperatorEquals, automationmodel.ConditionOperatorNotEquals,
+			automationmodel.ConditionOperatorGreater, automationmodel.ConditionOperatorLess, automationmodel.ConditionOperatorContains:
+			if !validConditionScalar(fields["value"]) {
 				return errors.New("automation condition operator requires a scalar value")
 			}
 		case automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf:
-			if hasEquals || !hasValue {
-				return errors.New("set condition operator requires a value array")
-			}
 			var rawItems []json.RawMessage
 			if err := json.Unmarshal(fields["value"], &rawItems); err != nil ||
 				len(rawItems) == 0 || len(rawItems) > automationmodel.MaxAutomationConditionListItems {
@@ -639,90 +591,48 @@ func validConditionScalar(raw json.RawMessage) bool {
 	}
 }
 
-func (v AuthoringValidation) nodeIDs(fields map[string]json.RawMessage, eventType string) error {
-	if fields["nodeId"] != nil {
-		return errors.New("nodeId and nodeIds are mutually exclusive")
-	}
-	if fields["fieldId"] != nil || fields["statusId"] != nil {
-		return errors.New("nodeIds does not accept fieldId or statusId")
-	}
-	var source struct {
-		Source string `json:"source"`
-	}
-	switch eventType {
-	case "work_item.date_reached":
-		if fields["dwell"] != nil {
-			return errors.New("node date triggers do not accept dwell")
-		}
-		if err := json.Unmarshal(fields["deadline"], &source); err != nil {
-			return err
-		}
-		if source.Source != "node_planned_start" && source.Source != "node_planned_due" {
-			return errors.New("nodeIds requires a node date source")
-		}
-	case "work_item.dwell_elapsed":
-		if fields["deadline"] != nil {
-			return errors.New("node dwell triggers do not accept deadline")
-		}
-		if err := json.Unmarshal(fields["dwell"], &source); err != nil {
-			return err
-		}
-		if source.Source != "node" {
-			return errors.New("nodeIds requires a node dwell source")
-		}
-	default:
-		return errors.New("nodeIds is limited to node date and node dwell triggers")
-	}
-	var workflowID string
-	if json.Unmarshal(fields["workflowId"], &workflowID) != nil || !automationmodel.ValidIdentifier(workflowID) {
-		return errors.New("nodeIds requires a valid workflow identifier")
-	}
-	var ids []string
-	if json.Unmarshal(fields["nodeIds"], &ids) != nil || len(ids) < 1 || len(ids) > 50 {
-		return errors.New("nodeIds requires 1 to 50 identifiers")
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !automationmodel.ValidIdentifier(id) || seen[id] {
-			return errors.New("nodeIds requires unique, valid node identifiers")
-		}
-		seen[id] = true
-	}
-	return nil
-}
-
-func (v AuthoringValidation) dwellSelector(fields map[string]json.RawMessage) error {
-	if fields["fieldId"] != nil || fields["deadline"] != nil {
-		return errors.New("dwell triggers do not accept fieldId or deadline")
-	}
-	var dwell struct {
-		Source string `json:"source"`
-	}
-	if raw := fields["dwell"]; raw != nil {
-		if err := json.Unmarshal(raw, &dwell); err != nil {
-			return err
-		}
-	}
-	var allowed []string
-	switch dwell.Source {
-	case "status":
-		if fields["nodeId"] != nil {
-			return errors.New("status dwell triggers do not accept nodeId")
-		}
-		allowed = []string{"statusId", "workflowId"}
-	case "node":
-		if fields["statusId"] != nil {
-			return errors.New("node dwell triggers do not accept statusId")
-		}
-		allowed = []string{"workflowId", "nodeId"}
-	}
-	for _, name := range allowed {
+func (v AuthoringValidation) triggerSelectors(fields map[string]json.RawMessage, eventType string) error {
+	for _, name := range []string{"fieldId", "statusId", "workflowId", "nodeId"} {
 		if raw := fields[name]; raw != nil {
 			var id string
 			if json.Unmarshal(raw, &id) != nil || !automationmodel.ValidIdentifier(id) {
-				return errors.New("invalid dwell trigger selector identifier")
+				return errors.New("invalid trigger selector identifier")
 			}
 		}
+	}
+	if fields["nodeId"] != nil && eventType != "work_item.node_activated" && eventType != "work_item.node_completed" {
+		return errors.New("nodeId requires a node activation or completion trigger")
+	}
+	var settings struct {
+		Source string `json:"source"`
+	}
+	var nodeTrigger bool
+	switch eventType {
+	case "work_item.date_reached":
+		if err := json.Unmarshal(fields["deadline"], &settings); err != nil {
+			return err
+		}
+		if fields["dwell"] != nil || fields["statusId"] != nil || (fields["fieldId"] != nil && settings.Source != "date_field") {
+			return errors.New("invalid date trigger selectors")
+		}
+		nodeTrigger = settings.Source == "node_planned_start" || settings.Source == "node_planned_due"
+	case "work_item.dwell_elapsed":
+		if err := json.Unmarshal(fields["dwell"], &settings); err != nil {
+			return err
+		}
+		if fields["fieldId"] != nil || fields["deadline"] != nil || (fields["statusId"] != nil && settings.Source != "status") {
+			return errors.New("invalid dwell trigger selectors")
+		}
+		nodeTrigger = settings.Source == "node"
+	}
+	if nodeTrigger && fields["workflowId"] == nil {
+		return errors.New("scheduled node triggers require a workflow identifier")
+	}
+	if ids := fields["nodeIds"]; ids != nil {
+		if !nodeTrigger {
+			return errors.New("nodeIds requires a node date or node dwell trigger")
+		}
+		return v.ValidateIdentifierList(ids, 1, 50, automationmodel.ValidIdentifier)
 	}
 	return nil
 }

@@ -492,7 +492,7 @@ func (s *Service) ImportExportWriteAccessTx(ctx context.Context, tx *sql.Tx, act
 	pipeline := s.Pipeline()
 	return importexportmodel.WriteProjectAccess{
 		ProjectAccess: s.bindImportExportProjectAccess(access),
-		CreateRecord: func(ctx context.Context, revision int64, importID string, input importexportmodel.CreateRecordInput, datePlan importexportmodel.DateRulePlan, lockedProjects map[string]bool) (string, error) {
+		CreateWorkItem: func(ctx context.Context, revision int64, importID string, input importexportmodel.CreateRecordInput, datePlan importexportmodel.DateRulePlan, lockedProjects map[string]bool) (string, error) {
 			accessCtx := importWorkItemScope(access)
 			normalized, err := pipeline.NormalizeCreateInput(accessCtx.Actor, projectID, fromImportExportCreateInput(input))
 			if err != nil {

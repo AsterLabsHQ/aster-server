@@ -30,16 +30,16 @@ func TestTaskTemplateScheduleExclusions(t *testing.T) {
 		t.Fatal("normalized exclusions alias their input")
 	}
 
-	legacy := TaskTemplateItem{ID: "review", Title: "Review", TypeID: "task", DependsOn: []string{"first"}}
-	empty := legacy
+	defaultItem := TaskTemplateItem{ID: "review", Title: "Review", TypeID: "task", DependsOn: []string{"first"}}
+	empty := defaultItem
 	empty.ScheduleExcludedPredecessorIDs = []string{}
 	if err := normalizeTaskTemplateScheduleExclusions(&empty); err != nil {
 		t.Fatal(err)
 	}
-	const legacyJSON = `{"id":"review","title":"Review","typeId":"task","dependsOn":["first"]}`
-	for _, value := range []TaskTemplateItem{legacy, empty} {
+	const defaultJSON = `{"id":"review","title":"Review","typeId":"task","dependsOn":["first"]}`
+	for _, value := range []TaskTemplateItem{defaultItem, empty} {
 		data, err := json.Marshal(value)
-		if err != nil || string(data) != legacyJSON || !value.ScheduleLinksPredecessor("first") {
+		if err != nil || string(data) != defaultJSON || !value.ScheduleLinksPredecessor("first") {
 			t.Fatalf("default scheduling changed: %s, %v", data, err)
 		}
 	}

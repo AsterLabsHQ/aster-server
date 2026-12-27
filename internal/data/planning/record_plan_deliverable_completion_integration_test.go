@@ -75,10 +75,10 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, member.MemberID, "editor")
 		must(t, err)
 	}
-	source, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "review", Title: "双人会签",
+	source, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "review", Title: "双人会签",
 		RoleAssignments: map[string][]string{"reviewer": {first.MemberID, last.MemberID}}}, "")
 	must(t, err)
-	task, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "task", OwnerID: source.ID, Title: "提交任务"}, "")
+	task, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "task", OwnerID: source.ID, Title: "提交任务"}, "")
 	must(t, err)
 	plan, err := repo.Planning.RecordPlan(ctx, planningActor(admin), project.ID, source.ID)
 	must(t, err)
@@ -126,7 +126,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 		return counts
 	}
 	beforeCreation := creationCounts()
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "done-task", OwnerID: source.ID, Title: "初始即完成的任务"}, "")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "done-task", OwnerID: source.ID, Title: "初始即完成的任务"}, "")
 	requireDomainError(t, err, http.StatusConflict, "plan_deliverable_incomplete")
 	if after := creationCounts(); after != beforeCreation {
 		t.Fatalf("blocked creation left records, deliverable provenance or events: before=%v after=%v", beforeCreation, after)
@@ -219,7 +219,7 @@ func TestPlanDeliverableCompletionOnPostgres(t *testing.T) {
 	must(t, err)
 	assertTaskBlocked()
 
-	nodeTask, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "node-task", OwnerID: source.ID, Title: "节点流任务",
+	nodeTask, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "node-task", OwnerID: source.ID, Title: "节点流任务",
 		RoleAssignments: map[string][]string{"reviewer": {last.MemberID}}}, "")
 	must(t, err)
 	plan, err = repo.Planning.RecordPlan(ctx, planningActor(admin), project.ID, source.ID)

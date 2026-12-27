@@ -454,7 +454,7 @@ func TestRecordImportCascadingOptionResolution(t *testing.T) {
 	}
 }
 
-func TestRecordImportUpdateValueParsingAndHashCompatibility(t *testing.T) {
+func TestRecordImportUpdateValueParsingAndPreviewHash(t *testing.T) {
 	fieldRange := Field{
 		ID: "window", Name: "窗口期", Kind: "date_range",
 		ValidateValue: func(json.RawMessage) error { return nil },
@@ -487,19 +487,12 @@ func TestRecordImportUpdateValueParsingAndHashCompatibility(t *testing.T) {
 		t.Fatalf("overflowing display code = %+v", parsed)
 	}
 
-	// Create-mode preview hash omits update-only fields and differs from update-mode hash.
+	// The mode alone must distinguish otherwise identical previews.
 	createHash, err := computeRecordImportPreviewHash("t1", "p1", "imp1", importexportbiz.Actor{}, importexportbiz.RecordImportModeCreate, "bug", 1, 1, cols, 1, 1, 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyHash, err := computeRecordImportPreviewHash("t1", "p1", "imp1", importexportbiz.Actor{}, "", "bug", 1, 1, cols, 1, 1, 0, 0, 0, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if createHash != legacyHash {
-		t.Fatalf("create-mode preview hash drifted from legacy empty mode: %s vs %s", createHash, legacyHash)
-	}
-	updateHash, err := computeRecordImportPreviewHash("t1", "p1", "imp1", importexportbiz.Actor{}, importexportbiz.RecordImportModeUpdate, "bug", 1, 1, cols, 1, 0, 1, 0, 0, nil)
+	updateHash, err := computeRecordImportPreviewHash("t1", "p1", "imp1", importexportbiz.Actor{}, importexportbiz.RecordImportModeUpdate, "bug", 1, 1, cols, 1, 1, 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

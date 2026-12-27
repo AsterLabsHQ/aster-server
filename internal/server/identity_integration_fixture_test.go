@@ -103,7 +103,7 @@ func planningActorForAPITest(t *testing.T, principal testworld.Actor) planningmo
 
 func createAPITestRecord(t *testing.T, workItems *workitemdata.Service, ctx context.Context, actor testworld.Actor, projectID string, input workitemmodel.CreateWorkItemInput, key string) (workitemmodel.Record, error) {
 	t.Helper()
-	return workItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), projectID, input, key)
+	return workItems.CreateWorkItem(ctx, workItemActorForAPITest(t, actor), projectID, input, key)
 }
 
 func updateAPITestRecord(t *testing.T, workItems *workitemdata.Service, ctx context.Context, actor testworld.Actor, projectID, recordID string, input workitemtx.UpdateRecordTxInput) (workitemmodel.Record, error) {

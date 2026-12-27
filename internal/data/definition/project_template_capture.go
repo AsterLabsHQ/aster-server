@@ -49,16 +49,16 @@ func (s *Service) PreviewProjectTemplateCapture(ctx context.Context, actor defin
 var projectTemplateCaptureHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func validateProjectTemplateCaptureHash(projectID, hash string) error {
-	if hash != "" && (projectID == "" || !projectTemplateCaptureHashPattern.MatchString(hash)) {
+	if projectID == "" && hash == "" {
+		return nil
+	}
+	if projectID == "" || !projectTemplateCaptureHashPattern.MatchString(hash) {
 		return invalid("invalid_template_capture_preview", "另存模板的预览摘要须为 64 位小写十六进制字符，并与来源项目一同提交")
 	}
 	return nil
 }
 
 func checkProjectTemplateCaptureHash(actor definitionbiz.Actor, projectID string, template definitionbiz.Template, contents projectTemplateContents, expected string) error {
-	if expected == "" {
-		return nil
-	}
 	snapshot, err := contents.snapshot()
 	if err != nil {
 		return err

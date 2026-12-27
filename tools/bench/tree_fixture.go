@@ -68,7 +68,7 @@ func buildBenchTreeViewSettings(ctx context.Context, db *sql.DB, admin authz.Sub
 	actor := viewsmodel.Actor{Subject: admin}
 	rootColumns := []string{"__status", "__assignees"}
 	childColumns := []string{"__status", "requirement_priority"}
-	view := viewsmodel.ViewInput{Name: "Bench Delivery Tree", Visibility: "shared", TypeID: "iteration", Mode: "tree", Columns: &rootColumns,
+	view := viewsmodel.ViewInput{Scope: "condition", Name: "Bench Delivery Tree", Visibility: "shared", TypeID: "iteration", Mode: "tree", Columns: &rootColumns,
 		Tree: &viewsmodel.ProjectTreeViewSettings{TreeID: benchTreeID, Depth: 2, RootSort: "created_desc",
 			Levels: []viewsmodel.ProjectTreeViewLevel{{Level: 2, Columns: &childColumns}}}}
 	read := func(input viewsmodel.ViewInput) ([]byte, error) {

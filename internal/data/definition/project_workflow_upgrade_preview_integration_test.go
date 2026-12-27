@@ -27,7 +27,7 @@ func TestWorkflowUpgradePreviewUsesCandidateDefinitionOnPostgres(t *testing.T) {
 	release := publishDefinitionTemplate(t, repo, actor, space.ID, definition)
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(actor), configmodel.CreateProjectInput{Name: "交付物升级", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
 	must(t, err)
-	item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "现有交付",
+	item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "现有交付",
 		RoleAssignments: map[string][]string{"lead": {actor.MemberID}, "developer": {actor.MemberID}}}, "")
 	must(t, err)
 

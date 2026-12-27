@@ -61,7 +61,7 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 		SourceProjectID: target.ID, SourceTypeID: link.TargetTypeID})
 	requireWorkItemTypeReuseError(t, err, "work_item_type_reuse_cycle")
 
-	oldRecord, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), target.ID, workitemmodel.CreateWorkItemInput{TypeID: link.TargetTypeID, Title: "Old record"}, "")
+	oldRecord, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), target.ID, workitemmodel.CreateWorkItemInput{TypeID: link.TargetTypeID, Title: "Old record"}, "")
 	must(t, err)
 	def.Fields[0].Name = "Rejected local change"
 	_, err = repo.Definition.SaveProjectDefinitionDraft(ctx, definitionActorForTest(actor), target.ID, configmodel.SaveProjectDefinitionDraftInput{
@@ -102,7 +102,7 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 	}
 	updatedOld, err := repo.WorkItems.Record(ctx, workItemActor(actor), target.ID, oldRecord.ID)
 	must(t, err)
-	newRecord, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), target.ID, workitemmodel.CreateWorkItemInput{TypeID: link.TargetTypeID, Title: "New record"}, "")
+	newRecord, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), target.ID, workitemmodel.CreateWorkItemInput{TypeID: link.TargetTypeID, Title: "New record"}, "")
 	must(t, err)
 	if updatedOld.Workflow.Statuses[0].Name != oldRecord.Workflow.Statuses[0].Name ||
 		newRecord.Workflow.Statuses[0].Name == oldRecord.Workflow.Statuses[0].Name || newRecord.WorkflowID != oldRecord.WorkflowID {
@@ -112,7 +112,7 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 	if noChange.TargetProjectRevision != synced.TargetProjectRevision {
 		t.Fatalf("replay published an additional revision: %+v", noChange)
 	}
-	localRecord, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "local-change", Title: "Local record"}, "")
+	localRecord, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "local-change", Title: "Local record"}, "")
 	must(t, err)
 	_, err = editProjectDefinition(ctx, repo, actor, target.ID, func(def *configmodel.ProjectDefinition) {
 		for i := range def.Workflows {
@@ -122,7 +122,7 @@ func TestWorkItemTypeReuseProjectOnPostgres(t *testing.T) {
 		}
 	})
 	must(t, err)
-	sourceRecord, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "Source record"}, "")
+	sourceRecord, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "Source record"}, "")
 	must(t, err)
 	sourceDraft, err := repo.Definition.ProjectDefinitionDraft(ctx, definitionActorForTest(actor), source.ID)
 	must(t, err)
@@ -208,7 +208,7 @@ func TestWorkItemTypeReuseCrossSpaceConsentAndTemplateOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = publishProjectDefinition(ctx, repo, sourceAdmin, source.ID, projectfixture.SampleDefinition())
 	must(t, err)
-	template, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(sourceAdmin), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "Reusable template"})
+	template, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(sourceAdmin), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "Reusable template"})
 	must(t, err)
 	input := configmodel.CreateWorkItemTypeReuseInput{SourceTemplateID: template.ID, SourceTypeID: "bug"}
 	_, err = repo.Definition.CreateWorkItemTypeReuse(ctx, definitionActorForTest(targetAdmin), target.ID, input)
@@ -238,7 +238,7 @@ func TestWorkItemTypeReuseCrossSpaceConsentAndTemplateOnPostgres(t *testing.T) {
 	if link.State != "active" || link.SourceRevision != template.Revision || link.TargetTypeID == "" {
 		t.Fatalf("approved template did not synchronize: %+v", link)
 	}
-	oldRecord, err := repo.WorkItems.CreateRecord(ctx, workItemActor(targetAdmin), target.ID, workitemmodel.CreateWorkItemInput{TypeID: link.TargetTypeID, Title: "Template record"}, "")
+	oldRecord, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(targetAdmin), target.ID, workitemmodel.CreateWorkItemInput{TypeID: link.TargetTypeID, Title: "Template record"}, "")
 	must(t, err)
 	draft, err := repo.Definition.TemplateDraft(ctx, definitionActorForTest(sourceAdmin), template.ID)
 	must(t, err)
@@ -324,7 +324,7 @@ func TestWorkItemTypeReuseNewWorkflowCancelsEarlierAutoUpgradeOnPostgres(t *test
 			input := configmodel.CreateWorkItemTypeReuseInput{SourceProjectID: source.ID, SourceTypeID: "bug"}
 			templateID := ""
 			if templateSource {
-				template, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(actor), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "Type source"})
+				template, err := projectfixture.CaptureTemplate(ctx, repo.Definition, definitionActorForTest(actor), configmodel.CreateTemplateInput{ProjectID: source.ID, Name: "Type source"})
 				must(t, err)
 				templateID = template.ID
 				input.SourceProjectID, input.SourceTemplateID = "", templateID
@@ -332,7 +332,7 @@ func TestWorkItemTypeReuseNewWorkflowCancelsEarlierAutoUpgradeOnPostgres(t *test
 			link, err := repo.Definition.CreateWorkItemTypeReuse(ctx, definitionActorForTest(actor), target.ID, input)
 			must(t, err)
 			link = runWorkItemTypeReuse(t, ctx, db, repo, actor, target.ID, link.ID)
-			item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(actor), target.ID, workitemmodel.CreateWorkItemInput{TypeID: link.TargetTypeID, Title: "Pinned record"}, "")
+			item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(actor), target.ID, workitemmodel.CreateWorkItemInput{TypeID: link.TargetTypeID, Title: "Pinned record"}, "")
 			must(t, err)
 			publish := func(automatic bool) {
 				t.Helper()

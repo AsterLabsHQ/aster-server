@@ -399,7 +399,7 @@ func TestMigrationControlsTransaction(t *testing.T) {
 			t.Errorf("accepted %q", sql)
 		}
 	}
-	if err := checkMigrationSQL("DO $$ BEGIN PERFORM 1; END $$; SELECT 'COMMIT'; CREATE VIEW runtime_schema_status AS SELECT checksum FROM schema_migrations;"); err != nil {
+	if err := checkMigrationSQL("DO $$ BEGIN PERFORM 1; END $$; SELECT 'COMMIT'; CREATE VIEW projection AS SELECT 1 AS value;"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -412,6 +412,7 @@ func TestMigrationLedgerWritesAndProcedures(t *testing.T) {
 		"MERGE INTO schema_migrations AS m USING t ON true WHEN MATCHED THEN DELETE;",
 		"TRUNCATE TABLE t, ONLY public.schema_migrations CASCADE;",
 		"COPY schema_migrations FROM STDIN;",
+		"CREATE VIEW runtime_schema_status AS SELECT checksum FROM schema_migrations;",
 		"CREATE VIEW runtime_schema_status AS WITH changed AS (UPDATE schema_migrations SET version=2 RETURNING version) SELECT * FROM changed;",
 		"DO $$ BEGIN DROP TABLE public.schema_migrations; END $$;",
 		"DO LANGUAGE plpgsql 'BEGIN DELETE FROM schema_migrations; END';",
@@ -533,7 +534,7 @@ func TestFunctionInventoryRecognizesStaticExecute(t *testing.T) {
 	}
 }
 
-func TestMigrationGrantUpgradeExceptionIsImmutable(t *testing.T) {
+func TestMigrationGrantStateExceptionIsImmutable(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("../..", ActiveSchemaPath, "migrations/0002_runtime_grant_state.sql"))
 	if err != nil {
 		t.Fatal(err)
@@ -543,7 +544,7 @@ func TestMigrationGrantUpgradeExceptionIsImmutable(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := checkMigrationSQL(strings.Replace(source, "BEGIN", "BEGIN\nDELETE FROM schema_migrations;", 1)); err == nil {
-		t.Fatal("modified upgrade block retained the frozen exception")
+		t.Fatal("modified grant state block retained the frozen exception")
 	}
 }
 

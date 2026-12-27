@@ -20,9 +20,11 @@ type panoramaMetricDrilldownHTTPStore struct {
 
 func (s *panoramaMetricDrilldownHTTPStore) QueryPanoramaMetrics(ctx context.Context, caller metricsquery.Caller, viewID string, input metricsquery.PanoramaMetricQueryInput) (metricsquery.PanoramaMetricResult, error) {
 	result, err := s.panoramaMetricsHTTPStore.QueryPanoramaMetrics(ctx, caller, viewID, input)
-	if len(input.Dimensions) != 0 {
-		project := "project-a"
-		result.Buckets[0].Keys = []*string{nil, &project}
+	for i, dimension := range input.Dimensions {
+		if dimension.Kind == "project" {
+			project := "project-a"
+			result.Buckets[0].Keys[i] = &project
+		}
 	}
 	return result, err
 }
@@ -170,7 +172,7 @@ func TestPanoramaMetricDimensionsTransport(t *testing.T) {
 		measurePrefix + `,"dimensions":[` + groupProject + `,` + groupProject + `]}`,
 		measurePrefix + `,"dimensions":[` + groupColumn + `,` + groupColumn + `]}`,
 		measurePrefix + `,"dimensions":[` + strings.Repeat(groupProject+`,`, 4) + groupColumn + `]}`,
-		measurePrefix + `,"dimension":` + groupProject + `,"dimensions":[` + groupColumn + `]}`,
+		measurePrefix + `,"dimensions":` + groupProject + `}`,
 	} {
 		sendPanoramaMetricRequest(t, server, http.MethodPost, path, invalid, testToken, http.StatusBadRequest)
 	}
@@ -178,13 +180,17 @@ func TestPanoramaMetricDimensionsTransport(t *testing.T) {
 		t.Fatal("malformed dimension input reached the store")
 	}
 	result := sendPanoramaMetricRequest(t, server, http.MethodPost, path, measurePrefix+`,"dimensions":[`+groupColumn+`,`+groupProject+`]}`, testToken, http.StatusOK)
-	if data.adHoc.Dimension != nil || len(data.adHoc.Dimensions) != 2 || data.adHoc.Dimensions[0].ColumnID != "stage" || data.adHoc.Dimensions[1].Kind != "project" ||
-		!strings.Contains(result.Body.String(), `"key":null`) || !strings.Contains(result.Body.String(), `"keys":[null,"project-a"]`) {
+	if data.adHoc == nil || len(data.adHoc.Dimensions) != 2 || data.adHoc.Dimensions[0].ColumnID != "stage" || data.adHoc.Dimensions[1].Kind != "project" ||
+		strings.Contains(result.Body.String(), `"key":`) || !strings.Contains(result.Body.String(), `"keys":[null,"project-a"]`) {
 		t.Fatalf("dimension order or keyed aggregate shape changed: %+v %s", data.adHoc, result.Body)
 	}
-	legacy := sendPanoramaMetricRequest(t, server, http.MethodPost, path, measurePrefix+`,"dimension":`+groupProject+`}`, testToken, http.StatusOK)
-	if data.adHoc.Dimension == nil || data.adHoc.Dimensions != nil || strings.Contains(legacy.Body.String(), `"keys"`) {
-		t.Fatalf("legacy dimension walked the array response path: %+v %s", data.adHoc, legacy.Body)
+	single := sendPanoramaMetricRequest(t, server, http.MethodPost, path, measurePrefix+`,"dimensions":[`+groupProject+`]}`, testToken, http.StatusOK)
+	if data.adHoc == nil || len(data.adHoc.Dimensions) != 1 || data.adHoc.Dimensions[0].Kind != "project" || !strings.Contains(single.Body.String(), `"keys":["project-a"]`) {
+		t.Fatalf("single dimension or bucket keys changed: %+v %s", data.adHoc, single.Body)
+	}
+	total := sendPanoramaMetricRequest(t, server, http.MethodPost, path, measurePrefix+`}`, testToken, http.StatusOK)
+	if data.adHoc == nil || len(data.adHoc.Dimensions) != 0 || !strings.Contains(total.Body.String(), `"keys":[]`) {
+		t.Fatalf("grand total must have zero keys: %+v %s", data.adHoc, total.Body)
 	}
 }
 

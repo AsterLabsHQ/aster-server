@@ -104,10 +104,7 @@ func (s *Service) ReplaceProjectCrossSpaceFieldBindings(ctx context.Context, act
 		if !ok {
 			return crossspacebiz.ProjectCrossSpaceFieldBindings{}, invalid("invalid_cross_space_field_binding", "请选择当前字段可用且已获双边授权的跨空间关系")
 		}
-		if binding.CandidateScope == nil {
-			// Pre-scope clients can save an unchanged binding without widening it.
-			binding.CandidateScope = previous[fieldBindingKey(*binding)]
-		} else if binding.CandidateScope.Empty() {
+		if binding.CandidateScope != nil && binding.CandidateScope.Empty() {
 			binding.CandidateScope = nil
 		}
 		if path := changedCrossSpaceSharedPath(binding.CandidateScope, previous[fieldBindingKey(*binding)]); path != nil &&

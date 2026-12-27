@@ -107,7 +107,7 @@ func followerLinkedNodeAssignmentChanged(ctx context.Context, tx *sql.Tx, event 
 		return false, err
 	}
 	affected := slices.DeleteFunc(slices.Clone(flow.NodeFlow.Nodes), func(node configmodel.ProjectWorkflowNode) bool {
-		return node.Completion == automaticNodeCompletion || effectiveNodeAssigneeMode(node) == nodeAssigneeModeDirect ||
+		return node.Completion == automaticNodeCompletion || node.AssigneeMode == nodeAssigneeModeDirect ||
 			!slices.ContainsFunc(node.RoleIDs, func(id string) bool { return slices.Contains(source.roleChange.RoleIDs, id) })
 	})
 	if len(affected) == 0 {
@@ -125,7 +125,7 @@ func followerLinkedNodeAssignmentChanged(ctx context.Context, tx *sql.Tx, event 
 	var selected map[string][]string
 	var previousScopedEditors []string
 	if slices.ContainsFunc(affected, func(node configmodel.ProjectWorkflowNode) bool {
-		return effectiveNodeAssigneeMode(node) == nodeAssigneeModeRoleScope
+		return node.AssigneeMode == nodeAssigneeModeRoleScope
 	}) {
 		selected, err = loadRecordNodeAssigneeSets(ctx, tx, event.TenantID, event.ProjectID, source.recordID)
 		if err != nil {
@@ -133,7 +133,7 @@ func followerLinkedNodeAssignmentChanged(ctx context.Context, tx *sql.Tx, event 
 		}
 		var candidates []string
 		for _, node := range affected {
-			if effectiveNodeAssigneeMode(node) == nodeAssigneeModeRoleScope {
+			if node.AssigneeMode == nodeAssigneeModeRoleScope {
 				candidates = append(candidates, selected[node.ID]...)
 			}
 		}
@@ -145,7 +145,7 @@ func followerLinkedNodeAssignmentChanged(ctx context.Context, tx *sql.Tx, event 
 	}
 	for _, node := range affected {
 		var before map[string]bool
-		if effectiveNodeAssigneeMode(node) == nodeAssigneeModeRoleScope {
+		if node.AssigneeMode == nodeAssigneeModeRoleScope {
 			before = workitemmodel.RecordNodeAssigneesFromEditors(beforeRecord.RoleAssignments, node, selected[node.ID], previousScopedEditors)
 		} else {
 			before, _, err = resolveRecordNodeAssigneesWithReady(ctx, tx, event.TenantID, event.ProjectID, source.recordID,

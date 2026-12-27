@@ -60,13 +60,14 @@ func TestNormalizeTenantWorkCalendarAndEvaluator(t *testing.T) {
 
 	negLimit := -1
 	for _, bad := range []planningbiz.TenantWorkCalendar{
-		{Revision: -1, WorkingWeekdays: []int{1}},
-		{Revision: 0, WorkingWeekdays: nil},
-		{Revision: 0, WorkingWeekdays: []int{1, 1}},
+		{WorkingWeekdays: []int{1}},
+		{StandardDailyMinutes: 480, Revision: -1, WorkingWeekdays: []int{1}},
+		{StandardDailyMinutes: 480, Revision: 0, WorkingWeekdays: nil},
+		{StandardDailyMinutes: 480, Revision: 0, WorkingWeekdays: []int{1, 1}},
 		{Revision: 0, WorkingWeekdays: []int{1}, StandardDailyMinutes: 1441},
-		{Revision: 0, WorkingWeekdays: []int{1}, DailyWorkTimeLimitMinutes: &negLimit},
-		{Revision: 0, WorkingWeekdays: []int{1}, HolidayRegion: "cn"},
-		{Revision: 0, WorkingWeekdays: []int{1}, Rules: []planningbiz.WorkCalendarRule{{Date: "2026-10-05", Working: true, UntilDate: "2026-10-06"}}},
+		{StandardDailyMinutes: 480, Revision: 0, WorkingWeekdays: []int{1}, DailyWorkTimeLimitMinutes: &negLimit},
+		{StandardDailyMinutes: 480, Revision: 0, WorkingWeekdays: []int{1}, HolidayRegion: "cn"},
+		{StandardDailyMinutes: 480, Revision: 0, WorkingWeekdays: []int{1}, Rules: []planningbiz.WorkCalendarRule{{Date: "2026-10-05", Working: true, UntilDate: "2026-10-06"}}},
 	} {
 		if _, err := planningbiz.NormalizeTenantWorkCalendar(bad); !errs.HasCode(err, "invalid_work_calendar") {
 			t.Fatalf("expected invalid_work_calendar for %+v, got %v", bad, err)

@@ -133,7 +133,7 @@ func TestRecordExportOnPostgres(t *testing.T) {
 	must(t, err)
 	installation, err := repo.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, project.ID, "viewer")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	must(t, err)
 	appActor := issueViewFixtureApp(t, repo, installation, scopes)
 	result, err = repo.WorkItemQuery.ExportRecords(ctx, viewFixtureWorkItemCaller(t, appActor), project.ID, workitemquery.RecordExportInput{})

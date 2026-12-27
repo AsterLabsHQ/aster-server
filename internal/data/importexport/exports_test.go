@@ -126,7 +126,7 @@ func newExportWorld(t *testing.T) exportWorld {
 	_, err = w.Definition.SetProjectMember(ctx, owner, project.ID, w.editor.MemberID, "editor")
 	must(t, err)
 	create := func(input workitemmodel.CreateWorkItemInput) string {
-		record, err := w.WorkItems.CreateRecord(ctx, workItemActor(w.admin), project.ID, input, "")
+		record, err := w.WorkItems.CreateWorkItem(ctx, workItemActor(w.admin), project.ID, input, "")
 		must(t, err)
 		return record.ID
 	}

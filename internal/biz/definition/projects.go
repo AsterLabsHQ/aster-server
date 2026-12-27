@@ -13,7 +13,7 @@ type ProjectSettings struct {
 type UpdateProjectSettingsInput struct {
 	Name                  string `json:"name"`
 	ExpectedName          string `json:"expectedName"`
-	AccessRequestsEnabled *bool  `json:"accessRequestsEnabled,omitempty"`
+	AccessRequestsEnabled bool   `json:"accessRequestsEnabled"`
 }
 
 func (input UpdateProjectSettingsInput) Apply(before ProjectSettings) (ProjectSettings, []string) {
@@ -23,8 +23,8 @@ func (input UpdateProjectSettingsInput) Apply(before ProjectSettings) (ProjectSe
 		after.Name = input.Name
 		changed = append(changed, "name")
 	}
-	if input.AccessRequestsEnabled != nil && *input.AccessRequestsEnabled != before.AccessRequestsEnabled {
-		after.AccessRequestsEnabled = *input.AccessRequestsEnabled
+	if input.AccessRequestsEnabled != before.AccessRequestsEnabled {
+		after.AccessRequestsEnabled = input.AccessRequestsEnabled
 		changed = append(changed, "accessRequestsEnabled")
 	}
 	return after, changed

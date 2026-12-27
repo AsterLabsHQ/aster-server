@@ -16,9 +16,9 @@
 
 使用 PostgreSQL 17。先按[数据库初始化说明](../README.md#database-initialization)迁移并授权运行角色。按[配置样例](../configs/server.env.example)准备 `.env.local`，其中 `ONES_DATABASE_URL` 使用独立工作进程和单体入口的 `aster_runtime` 账号。单租户模式要求恰好一个组织，空库先用 `bin/ones create-tenant` 创建，详见[运行说明](../README.md)。
 
-独立 HTTP 入口只接受本服务账号或回滚用的 `aster_runtime`。单体、CLI 和独立工作进程的全量自检只接受 `aster_runtime`、`ones_rt_*` 测试账号及迁移属主。入口与账号不符或服务账号未登记时返回 `RuntimeSchemaInsufficientPrivileges`。缺少状态视图时返回 `RuntimeSchemaMissing`。旧库缺少服务自检所需的 `role_grants_checksum` 列（SQLSTATE 42703）、基线或本账号摘要不匹配时返回 `RuntimeSchemaBehind`。基线一致时重新执行迁移和授权即可。
+独立 HTTP 入口只接受本服务账号或回滚用的 `aster_runtime`。单体、CLI 和独立工作进程的全量自检只接受 `aster_runtime`、`ones_rt_*` 测试账号及迁移属主。入口与账号不符或服务账号未登记时返回 `RuntimeSchemaInsufficientPrivileges`。缺少状态视图时返回 `RuntimeSchemaMissing`。迁移记录、基线或本账号摘要不匹配时返回 `RuntimeSchemaBehind`。基线一致时重新执行迁移和授权即可。
 
-B2 的过渡授权列 `runtime_lock` 已纳入单一基线。B1b 为 `records` 补充该列后共 20 张表使用。旧库校验和不匹配，需要重建空库并重新初始化。使用 Compose 时，确认本项目的全部卷可丢弃后执行 `docker compose down -v` 和 `docker compose up -d --build`。切换共享账号只适用于同一基线。详见[重建说明](compose.md)。
+共享库的 20 张表使用 `runtime_lock` 列授予锁读权限。基线摘要不同的数据库需要从空库重建。使用 Compose 时，确认本项目的全部卷可丢弃后执行 `docker compose down -v` 和 `docker compose up -d --build`。切换共享账号只适用于同一基线。详见[重建说明](compose.md)。
 
 五个服务各使用同一数据库、同一 schema 中的 `aster_<服务名>_runtime` 账号。在仅当前用户可读的 `.ones-db-local/` 目录中按服务名分别存放连接串。每个文件只写一行 URL，例如 `.ones-db-local/project` 只含 `aster_project_runtime` 的连接串。不要提交凭据。在仓库根目录运行以下 Bash 命令，按 Ctrl+C 结束本次启动的所有进程。
 
@@ -86,7 +86,7 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 1. 按[边界清单](arch/service-boundaries.yaml)核对调度方和任务类型。受共享装配影响的服务先完成 B1b 拆分。完成下列适配器改造后，为目标 Worker 登记任务和积压查询。全量入口 `backlog.Observe` 仅供旧 `ones` 使用。独立服务给 `queues.Observe` 只传本服务的读取函数，例如项目服务传 `queues.Project`。通过 `cmd/archmap` 复核最小读写权限，按角色原子切换授权，验证认领、续租、结算和只读采集。
 2. 在所有旧副本设置 `ONES_WORKER_DISABLED_QUEUES=record_import,workflow_upgrade` 并重启，内联部署包括 `ones serve`。确认旧任务停止认领、在途任务排空，对应查询及全库和租户样本均已停止，再启新进程。
 3. 分别启动 `workitem worker --only=record_import` 和 `project worker --only=workflow_upgrade`，核对新服务的积压与执行指标。以上仅示例交接后的命令。启动时先校验全部已装配队列，未知、重复或归属其他服务的队列均会导致启动失败。默认运行全部已注册队列，`--only` 优先于 `ONES_WORKER_QUEUES`，选择未注册的队列也会导致启动失败。
-4. 回退到带库标签的版本时保持原别名。若旧镜像无库标签，先恢复能覆盖目标库新旧样本的单库告警、缺样和扩缩容规则，确认生效后暂停受影响的跨库告警，再回退镜像。先停新 Worker，确认任务排空、采集停止和旧账号权限可用，逐队列从禁用列表移除并重启旧进程。核对旧端新样本，自动化另按[告警切换顺序](arch/background-jobs.md#自动化告警切换)操作。
+4. 回退到带库标签的版本时保持原别名。若旧镜像无库标签，先恢复能覆盖目标库新旧样本的单库告警、缺样和扩缩容规则，确认生效后暂停受影响的跨库告警，再回退镜像。先停新 Worker，确认任务排空、采集停止和旧账号权限可用，逐队列从禁用列表移除并重启旧进程。核对旧端新样本，复核[自动化队头告警](arch/background-jobs.md#自动化队头告警)。
 
 新 Worker 默认最多打开 8 个数据库连接、保留 4 个空闲连接，可通过 `ONES_DB_MAX_OPEN_CONNS` 和 `ONES_DB_MAX_IDLE_CONNS` 调整。以下适配器交接前必须完成改造并验证排空行为。
 
@@ -165,7 +165,7 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 两种模式的身份 RPC 都强制双向 TLS，客户端校验服务名 `aster.identity`。身份 RPC 默认监听 `127.0.0.1:9101`，通过 `ONES_IDENTITY_GRPC_ADDR` 调整。五个后端的业务端口在 `k8s` 下使用双向 TLS 的 HTTPS，在 `static` 和 `dynamic` 下仍使用明文 HTTP。
 
-滚动升级时，先升级全部 `identity` 副本，再升级四个调用方。回退时先回退调用方，再回退 `identity`。旧版身份服务返回的业务错误 `Unavailable` 不带 `identity.aster` 域的 `ErrorInfo`，新客户端会将其误判为传输失败。
+身份服务的业务错误 `Unavailable` 携带 `identity.aster` 域的 `ErrorInfo`。调用方通过该信息区分业务错误和传输失败。
 
 调用方在后台维护连接池，每次 RPC 轮询一次，跳过处于 `TransientFailure` 的连接（全部如此时仍按顺序选取），不在另一副本重放失败请求。摘除地址后立即停止新调用，等在途请求结束再关闭连接。
 

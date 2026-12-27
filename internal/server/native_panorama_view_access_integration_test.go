@@ -218,11 +218,11 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	if firstPage.NextCursor == "" {
 		t.Fatal("expected a resumable query before the access-only change")
 	}
-	changedPolicy := viewsmodel.PanoramaViewAccessInput{Revision: beforeACL.Revision, ViewAccessSettings: viewsmodel.ViewAccessSettings{Mode: "restricted", Grants: []viewsmodel.ViewAccessGrant{}}}
+	changedPolicy := viewsmodel.PanoramaViewAccessInput{Revision: beforeACL.Revision, ViewAccessSettings: viewsmodel.ViewAccessSettings{Mode: "restricted", Grants: []viewsmodel.ViewAccessGrant{}, GroupGrants: beforeACL.GroupGrants}}
 	policy, err := repo.Views.UpdatePanoramaViewAccess(ctx, viewFixtureActor(t, admin), view.ID, changedPolicy)
 	must(t, err)
 	if len(policy.Grants) != 0 || len(policy.GroupGrants) != 2 || policy.Revision == beforeACL.Revision {
-		t.Fatalf("omitting groupGrants in an old client lost group policy: %+v", policy)
+		t.Fatalf("explicit group grants did not round-trip: %+v", policy)
 	}
 	continued, err = repo.Panorama.QueryPanoramaView(ctx, viewFixtureSubject(t, reader), view.ID, panoramafixture.ViewQueryInput{Limit: 1, Cursor: firstPage.NextCursor})
 	must(t, err)
@@ -297,7 +297,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	must(t, err)
 	assertHidden(reader)
 	clear := viewsmodel.PanoramaViewAccessInput{
-		Revision: policy.Revision, ViewAccessSettings: viewsmodel.ViewAccessSettings{Mode: "space", Grants: []viewsmodel.ViewAccessGrant{}, GroupGrants: []viewsmodel.ViewAccessGroupGrant{}},
+		Revision: policy.Revision, ViewAccessSettings: viewsmodel.ViewAccessSettings{Mode: "space", Grants: []viewsmodel.ViewAccessGrant{}},
 	}
 	_, err = db.ExecContext(ctx, `ALTER TABLE space_event_outbox ADD CONSTRAINT test_panorama_acl_rollback
 		CHECK (event_type <> 'space.panorama_view_updated') NOT VALID`)
@@ -316,7 +316,7 @@ func TestPanoramaViewAccessOnPostgres(t *testing.T) {
 	cleared, err := repo.Views.UpdatePanoramaViewAccess(ctx, viewFixtureActor(t, admin), view.ID, clear)
 	must(t, err)
 	if cleared.Mode != "space" || len(cleared.GroupGrants) != 0 || cleared.Revision == policy.Revision {
-		t.Fatalf("explicit empty group policy did not clear existing grants: %+v", cleared)
+		t.Fatalf("omitting group grants did not clear existing grants: %+v", cleared)
 	}
 	visible, err = repo.Views.PanoramaView(ctx, viewFixtureActor(t, outsider), view.ID)
 	must(t, err)

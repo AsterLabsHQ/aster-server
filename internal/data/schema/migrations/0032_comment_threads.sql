@@ -1,5 +1,5 @@
 -- aster:phase=expand
--- Existing writers continue to create roots.
+-- A null parent identifies the root of a discussion.
 ALTER TABLE record_comments
     ADD COLUMN parent_comment_id uuid,
     ADD CONSTRAINT record_comments_parent_check CHECK (parent_comment_id <> id),

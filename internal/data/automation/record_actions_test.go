@@ -48,7 +48,7 @@ func assignmentProject(t *testing.T) (*projectfixture.World, testworld.Actor, de
 func grantAssignment(t *testing.T, world *projectfixture.World, admin testworld.Actor, projectID, installationID string, allowed bool) {
 	t.Helper()
 	_, err := world.OpenPlatform.PutApplicationProjectGrant(t.Context(), actorSubject(admin), "grant-assignment", installationID, projectID,
-		openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: &allowed})
+		openplatformbiz.SetApplicationProjectGrantInput{Role: "editor", AutomationAssign: allowed})
 	must(t, err)
 }
 
@@ -81,13 +81,13 @@ func TestAutomationAssignmentStepsOnPostgres(t *testing.T) {
 	must(t, err)
 	saved, err := world.Automation.GetAutomationRule(ctx, caller, project.ID, rule.ID)
 	must(t, err)
-	if len(saved.Actions) != 5 || !saved.Action.IsZero() || saved.Actions[0].Assignees == nil ||
+	if len(saved.Actions) != 5 || saved.Actions[0].Assignees == nil ||
 		!slices.Equal(saved.Actions[0].Assignees.MemberIDs, []string{"lin", "chen"}) ||
 		saved.Actions[1].Assignees == nil || saved.Actions[1].Assignees.RoleID != "qa" || saved.Actions[1].Assignees.Mode != "add" ||
 		saved.Actions[3].Assignees == nil || !saved.Actions[3].Assignees.OnlyIfUnassigned {
 		t.Fatalf("lost ordered assignment settings: %+v", saved)
 	}
-	record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+	record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "delivery", Title: "待验收", RoleAssignments: map[string][]string{"qa": {"zhou"}},
 	}, "")
 	must(t, err)
@@ -169,15 +169,15 @@ func TestAutomationAssignmentGuardsOnPostgres(t *testing.T) {
 	rule := automationmodel.AutomationRuleInput{
 		Name: "指派权限", InstallationID: installationID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{TypeID: "delivery", EventType: event},
-		Action: automationmodel.AutomationAction{Kind: "set_assignees", Assignees: &automationmodel.AutomationAssignees{
+		Actions: []automationmodel.AutomationAction{{Kind: "set_assignees", Assignees: &automationmodel.AutomationAssignees{
 			Kind: "members", Mode: "replace", MemberIDs: []string{"lin"},
-		}},
+		}}},
 	}
 	due := "2026-05-01"
-	_, err := world.Automation.PutAutomationRule(ctx, caller, project.ID, "legacy", automationmodel.AutomationRuleInput{
+	_, err := world.Automation.PutAutomationRule(ctx, caller, project.ID, "set-date", automationmodel.AutomationRuleInput{
 		Name: "设置日期", InstallationID: installationID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{TypeID: "review", EventType: event},
-		Action:  automationmodel.AutomationAction{Kind: "set_dates", DueDate: &due},
+		Actions: []automationmodel.AutomationAction{{Kind: "set_dates", DueDate: &due}},
 	})
 	must(t, err)
 	grant := func(allow bool) { grantAssignment(t, world, admin, project.ID, installationID, allow) }
@@ -190,7 +190,7 @@ func TestAutomationAssignmentGuardsOnPostgres(t *testing.T) {
 	}
 	create := func() workitemmodel.Record {
 		t.Helper()
-		source, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		source, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "delivery", Title: "待指派", Schedule: &workitemmodel.Schedule{StartDate: "2026-06-10"},
 		}, "")
 		must(t, err)
@@ -228,7 +228,7 @@ func TestAutomationAssignmentGuardsOnPostgres(t *testing.T) {
 	grant(false)
 	grant(true)
 	checkFailure(queued, 0, "automation_assignment_forbidden")
-	unrelated, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID,
+	unrelated, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID,
 		workitemmodel.CreateWorkItemInput{TypeID: "review", Title: "复核"}, "")
 	must(t, err)
 	drainAutomation(t, ctx, world)
@@ -264,7 +264,7 @@ func TestAutomationAssignmentGuardsOnPostgres(t *testing.T) {
 	_, err = world.Automation.PutAutomationRule(ctx, caller, project.ID, "assign", rule)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_assignee")
 
-	rule.Action.Assignees.MemberIDs = []string{"chen"}
+	rule.Actions[0].Assignees.MemberIDs = []string{"chen"}
 	publisher := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
 	_, err = world.Definition.SetProjectMember(ctx, definitionActor(admin), project.ID, publisher.MemberID, "admin")
 	must(t, err)
@@ -274,8 +274,7 @@ func TestAutomationAssignmentGuardsOnPostgres(t *testing.T) {
 	must(t, err)
 	checkFailure(queued, 0, "automation_assignment_forbidden")
 
-	rule.Actions = []automationmodel.AutomationAction{rule.Action, {Kind: "set_dates", DueDate: &due}}
-	rule.Action = automationmodel.AutomationAction{}
+	rule.Actions = append(rule.Actions, automationmodel.AutomationAction{Kind: "set_dates", DueDate: &due})
 	save(admin)
 	rolledBack := checkFailure(create(), 1, "invalid_schedule_range")
 	if step := rolledBack.Steps[0]; step.Status != "skipped" || step.AssigneeResult != nil || step.ResultRecordID != "" {
@@ -323,7 +322,7 @@ func TestAutomationAssignmentCollectionPreviewOnPostgres(t *testing.T) {
 	world, admin, project, credential := assignmentProject(t)
 	installationID := credential.Installation.ID
 	grantAssignment(t, world, admin, project.ID, installationID, true)
-	item, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID,
+	item, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID,
 		workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "待交接"}, "")
 	must(t, err)
 	rule, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "queue", automationmodel.AutomationRuleInput{
@@ -356,12 +355,12 @@ func TestAutomationAssignmentConcurrentEditOnPostgres(t *testing.T) {
 	rule, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "guarded", automationmodel.AutomationRuleInput{
 		Name: "仅指派空缺", InstallationID: installationID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{TypeID: "delivery", EventType: "work_item.created"},
-		Action: automationmodel.AutomationAction{Kind: "set_assignees", Assignees: &automationmodel.AutomationAssignees{
+		Actions: []automationmodel.AutomationAction{{Kind: "set_assignees", Assignees: &automationmodel.AutomationAssignees{
 			Kind: "members", MemberIDs: []string{"lin"}, Mode: "replace", OnlyIfUnassigned: true,
-		}},
+		}}},
 	})
 	must(t, err)
-	item, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID,
+	item, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID,
 		workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "并发指派"}, "")
 	must(t, err)
 	edited := make(chan error, 1)

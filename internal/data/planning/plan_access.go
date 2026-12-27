@@ -1213,7 +1213,7 @@ func memberNotificationNodeLinkVisible(ctx context.Context, access planAccess, r
 		return false, err
 	}
 	var explicit []string
-	if workitemmodel.EffectiveNodeAssigneeMode(node) != workitemmodel.NodeAssigneeModeRoleLinked {
+	if node.AssigneeMode != workitemmodel.NodeAssigneeModeRoleLinked {
 		sets, err := reader.LoadRecordNodeAssigneeSetsTx(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
 		if err != nil {
 			return false, err

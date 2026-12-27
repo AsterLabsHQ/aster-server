@@ -122,10 +122,7 @@ func (s *Service) UpdateView(ctx context.Context, actor Actor, projectID, viewID
 	if input.Access != nil {
 		return SavedView{}, invalidViewAccess("请通过视图权限接口修改授权")
 	}
-	scopeSpecified := input.Scope != ""
 	requestedAudience := input.CriteriaAudience
-	// Normalization collapses an explicit empty board into nil.
-	edit.BoardSpecified = input.Board != nil
 	if err := s.collaborators.ProjectViews.NormalizeView(&input); err != nil {
 		return SavedView{}, err
 	}
@@ -154,10 +151,9 @@ func (s *Service) UpdateView(ctx context.Context, actor Actor, projectID, viewID
 		if item.Visibility != input.Visibility {
 			return SavedView{}, invalid("immutable_view_visibility", "可见范围不可修改，可另存为新视图")
 		}
-		if scopeSpecified && item.Scope != input.Scope {
+		if item.Scope != input.Scope {
 			return SavedView{}, conflict("immutable_view_scope", "不能修改已保存视图的范围方式，请另存为新视图")
 		}
-		input.Scope = item.Scope
 		if input.Scope == viewScopeFixed && item.TypeID != input.TypeID {
 			return SavedView{}, conflict("immutable_fixed_view_type", "不能修改固定范围视图的工作项类型")
 		}

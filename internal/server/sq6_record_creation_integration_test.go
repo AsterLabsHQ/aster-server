@@ -402,7 +402,7 @@ func TestRecordCopyOnPostgres(t *testing.T) {
 			Name:           "复制触发创建规则",
 			InstallationID: credential.Installation.ID, Enabled: true,
 			Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "story"},
-			Action:  automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"auto_flag": json.RawMessage(`true`)}},
+			Actions: []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"auto_flag": json.RawMessage(`true`)}}},
 		})
 		must(t, err)
 

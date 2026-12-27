@@ -70,7 +70,7 @@ func TestCreateWorkItemDateDefaultsRespectSourceVisibilityOnPostgres(t *testing.
 	projectInput := configmodel.CreateProjectInput{Name: "上游项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: release.Revision}
 	upstreamProject, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), projectInput)
 	must(t, err)
-	upstream, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), upstreamProject.ID, workitemmodel.CreateWorkItemInput{
+	upstream, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), upstreamProject.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "restricted-task", Title: "预备交付", Schedule: &workitemmodel.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
 	}, "")
 	must(t, err)

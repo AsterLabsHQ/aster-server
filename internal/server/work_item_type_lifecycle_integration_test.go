@@ -47,11 +47,11 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	must(t, err)
 
 	bugInput := workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "停用前创建的缺陷"}
-	bug, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, bugInput, "historical-bug")
+	bug, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, bugInput, "historical-bug")
 	must(t, err)
 	createRequirement := func(title string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "requirement", Title: title, Values: map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)},
 		}, "")
 		must(t, err)
@@ -66,7 +66,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, ruleID, automationmodel.AutomationRuleInput{
 		Name: "按需求生成缺陷", InstallationID: install.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "requirement"},
-		Action:  automationmodel.AutomationAction{Kind: "create_record", TypeID: "bug", Title: "自动创建的缺陷"},
+		Actions: []automationmodel.AutomationAction{{Kind: "create_record", TypeID: "bug", Title: "自动创建的缺陷"}},
 	})
 	must(t, err)
 
@@ -164,12 +164,12 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	for _, actor := range []testworld.Actor{admin, app} {
 		_, err := world.WorkItems.CreateRecordForm(ctx, workItemActorForAPITest(t, actor), project.ID, "bug")
 		requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
-		_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, bugInput, "")
+		_, err = world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, actor), project.ID, bugInput, "")
 		requireDomainError(t, err, http.StatusConflict, "work_item_type_disabled")
 	}
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), sibling.ID, bugInput, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), sibling.ID, bugInput, "")
 	must(t, err)
-	replayed, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, bugInput, "historical-bug")
+	replayed, err := world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, bugInput, "historical-bug")
 	must(t, err)
 	if replayed.ID != bug.ID {
 		t.Fatalf("creation replay lost the original record: %+v", replayed)
@@ -210,7 +210,7 @@ func TestWorkItemTypeLifecycleOnPostgres(t *testing.T) {
 	enabled := publish(false)
 	next := adopt(enabled, config.Revision)
 	checkSchema(false, next.Revision)
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, app), project.ID, bugInput, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, app), project.ID, bugInput, "")
 	must(t, err)
 	resumed := createRequirement("重新启用后触发自动化")
 	drainAutomation(t, ctx, world)

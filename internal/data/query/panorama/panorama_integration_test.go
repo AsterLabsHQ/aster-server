@@ -132,6 +132,7 @@ func TestPanoramaViewQueryOperationsAndTwoWorldCursorNonInterferenceOnPostgres(t
 	flowJSON := `{"statuses":[{"id":"open","name":"Open","category":"todo"},{"id":"done","name":"Done","category":"done"}]}`
 	defJSON := `{"revision":1,"types":[{"id":"bug","workflowIds":["wf-bug"]},{"id":"secret_bug","visibility":"participants","workflowIds":["wf-bug"]}],"workflows":[{"id":"wf-bug","statuses":[{"id":"open","name":"Open","category":"todo"},{"id":"done","name":"Done","category":"done"}]}]}`
 	viewSettingsJSON := `{
+		"scope": "condition",
 		"name": "Cross-project Bug Panorama",
 		"spaceId": "` + spaceID + `",
 		"visibility": "shared",
@@ -371,8 +372,8 @@ func TestPanoramaWorkloadTimelineSpaceNavigationSourceOptionsAndTwoWorldNonInter
 			"inProgressStatusId":"working",
 			"completedStatusId":"done",
 			"nodes":[
-				{"id":"intake","name":"Intake","completion":"any","roleIds":["lead"],"defaultScheduleMode":"dynamic","trackUnscheduled":true},
-				{"id":"secret_node","name":"Secret Node","completion":"any","roleIds":["lead"],"restricted":true,"trackUnscheduled":true}
+				{"id":"intake","name":"Intake","completion":"any","assigneeMode":"role_linked","roleIds":["lead"],"defaultScheduleMode":"dynamic","trackUnscheduled":true},
+				{"id":"secret_node","name":"Secret Node","completion":"any","assigneeMode":"role_linked","defaultScheduleMode":"node_total","roleIds":["lead"],"restricted":true,"trackUnscheduled":true}
 			],
 			"edges":[{"from":"intake","to":"secret_node"}]
 		}
@@ -389,12 +390,13 @@ func TestPanoramaWorkloadTimelineSpaceNavigationSourceOptionsAndTwoWorldNonInter
 			{"id":"retired_task","name":"Retired Task","isTask":true,"disabled":true,"workflowIds":["wf-task"],"defaultWorkflowId":"wf-task"}
 		],
 		"workflows":[
-			{"id":"wf-node","statuses":[{"id":"open","name":"Open","category":"todo"},{"id":"working","name":"Working","category":"in_progress"},{"id":"done","name":"Done","category":"done"}],"nodeFlow":{"startNodeId":"intake","inProgressStatusId":"working","completedStatusId":"done","nodes":[{"id":"intake","name":"Intake","completion":"any","roleIds":["lead"]},{"id":"secret_node","name":"Secret Node","completion":"any","roleIds":["lead"],"restricted":true}],"edges":[{"from":"intake","to":"secret_node"}]}},
+			{"id":"wf-node","statuses":[{"id":"open","name":"Open","category":"todo"},{"id":"working","name":"Working","category":"in_progress"},{"id":"done","name":"Done","category":"done"}],"nodeFlow":{"startNodeId":"intake","inProgressStatusId":"working","completedStatusId":"done","nodes":[{"id":"intake","name":"Intake","completion":"any","assigneeMode":"role_linked","defaultScheduleMode":"node_total","roleIds":["lead"]},{"id":"secret_node","name":"Secret Node","completion":"any","assigneeMode":"role_linked","defaultScheduleMode":"node_total","roleIds":["lead"],"restricted":true}],"edges":[{"from":"intake","to":"secret_node"}]}},
 			{"id":"wf-task","statuses":[{"id":"open","name":"Open","category":"todo"},{"id":"done","name":"Done","category":"done"}]}
 		]
 	}`
 	actionPolicyJSON := `{"teamWorkload":{"groupIds":["` + groupID + `"]}}`
 	pubViewSettings := `{
+		"scope": "condition",
 		"name": "Published Workload View",
 		"spaceId": "` + spaceID + `",
 		"visibility": "shared",
@@ -406,6 +408,7 @@ func TestPanoramaWorkloadTimelineSpaceNavigationSourceOptionsAndTwoWorldNonInter
 		]
 	}`
 	pinViewSettings := `{
+		"scope": "condition",
 		"name": "Pinned Workload View",
 		"spaceId": "` + spaceID + `",
 		"visibility": "shared",

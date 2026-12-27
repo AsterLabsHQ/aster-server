@@ -38,7 +38,7 @@ func TestRecordPlanScheduleUndoOnPostgres(t *testing.T) {
 
 	create := func(typeID, ownerID, title string, schedule *planningbiz.Schedule) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: typeID, OwnerID: ownerID, Title: title, Schedule: (*workitemmodel.Schedule)(schedule),
 		}, "")
 		must(t, err)

@@ -46,9 +46,7 @@ func loadTenantWorkCalendar(ctx context.Context, tx *sql.Tx, tenantID string, re
 	if err := json.Unmarshal(settings, &calendar); err != nil {
 		return tenantWorkCalendar{}, err
 	}
-	if calendar.StandardDailyMinutes == 0 {
-		calendar.StandardDailyMinutes = panoramaquery.DefaultTenantStandardMinutes
-	}
+
 	calendar.Revision = revision
 	if calendar.HolidayRegion != "" {
 		read := planning.LoadRegionalHolidayLookupTx

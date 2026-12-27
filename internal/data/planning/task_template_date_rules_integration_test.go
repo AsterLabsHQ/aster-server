@@ -55,7 +55,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(title string, selection *workitemmodel.CreateRecordTaskTemplateInput) workitemmodel.Record {
 		t.Helper()
-		parent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: title,
+		parent, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: title,
 			TaskTemplate: selection, RoleAssignments: map[string][]string{"lead": {admin.MemberID}}}, "")
 		must(t, err)
 		return parent
@@ -130,7 +130,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 	updateRules(overridden, nil)
 	assertRules(read(manual.ID), []string{result.Items[0].ID, result.Items[1].ID}, 1)
 
-	replayParent, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "受限引用重试",
+	replayParent, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "受限引用重试",
 		TaskTemplate:    &workitemmodel.CreateRecordTaskTemplateInput{Skip: true},
 		RoleAssignments: map[string][]string{"lead": {editor.MemberID}}}, "")
 	must(t, err)
@@ -149,7 +149,7 @@ func TestTaskTemplateDateRulesPinToGeneratedTasksOnPostgres(t *testing.T) {
 			NodeID: "intake", Schedule: planningbiz.Schedule{StartDate: "2026-12-07", DueDate: "2026-12-07"},
 		}}}})
 	must(t, err)
-	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5},
+	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1, 2, 3, 4, 5},
 		Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-08", Working: false}}})
 	must(t, err)
 	preview, err := repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(admin), project.ID, old.ID, planningbiz.RecordPlanScheduleInput{

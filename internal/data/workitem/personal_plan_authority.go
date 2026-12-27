@@ -6,7 +6,6 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
@@ -45,7 +44,7 @@ func loadRecordManualNodeAccess(ctx context.Context, access recordAccess, record
 	}
 	node := flow.NodeFlow.Nodes[index]
 	var explicit []string
-	if configengine.EffectiveNodeAssigneeMode(node) != nodeAssigneeModeRoleLinked {
+	if node.AssigneeMode != nodeAssigneeModeRoleLinked {
 		sets, err := loadRecordNodeAssigneeSets(ctx, tx, tenantID, projectID, recordID)
 		if err != nil {
 			return recordManualNodeAccess{}, err
@@ -102,7 +101,7 @@ func AuthorizeRecordNodePersonalPlanTx(ctx context.Context, tx *sql.Tx, actor pl
 		return planningmodel.PersonalPlanAuthority{}, err
 	}
 	return planningmodel.PersonalPlanAuthority{
-		ConfiguredMode:   configengine.EffectiveNodeScheduleMode(node),
+		ConfiguredMode:   node.DefaultScheduleMode,
 		RecordRevision:   record.Revision,
 		WorkItemRevision: planningmodel.WorkItemRevision(revision),
 		Owners:           slices.Sorted(maps.Keys(scope.eligible)),

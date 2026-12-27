@@ -68,7 +68,7 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 	}
 	create := func(project definitionmodel.Project, title, workflowID, priority string) workitemmodel.Record {
 		t.Helper()
-		item, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, WorkflowID: workflowID,
+		item, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, WorkflowID: workflowID,
 			Values: map[string]json.RawMessage{"priority": json.RawMessage(priority)}}, "")
 		must(t, err)
 		return item
@@ -198,10 +198,10 @@ func TestCrossSpaceRelatedViewWorkflowScopeOnPostgres(t *testing.T) {
 		CrossSpaceRelatedView: &crossspacemodel.CreateRecordCrossSpaceRelatedView{AnchorProjectID: left.ID, AnchorRecordID: anchor.ID, CrossSpaceRelatedViewGuard: *options.Guard},
 		Values:                map[string]json.RawMessage{"priority": json.RawMessage(`"normal"`)},
 	}
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(admin), right.ID, createInput, "guarded-routing")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), right.ID, createInput, "guarded-routing")
 	requireDomainError(t, err, http.StatusNotFound, unavailable)
 	createInput.Values = nil
-	created, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), right.ID, createInput, "guarded-routing")
+	created, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), right.ID, createInput, "guarded-routing")
 	must(t, err)
 	if created.WorkflowID != "regular" {
 		t.Fatalf("guarded creation did not use an allowed workflow: %+v", created)

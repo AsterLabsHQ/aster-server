@@ -76,7 +76,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	must(t, err)
 	newRecord := func(project definitionmodel.Project, title, workflow string) workitemmodel.Record {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, WorkflowID: workflow}, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title, WorkflowID: workflow}, "")
 		must(t, err)
 		return record
 	}
@@ -147,7 +147,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 		"roadmap":   {{ProjectID: roadmap.ID, RecordID: roadA.ID}},
 		"iteration": {{ProjectID: iteration.ID, RecordID: other.ID}},
 	}}
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, create, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, create, "")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	var count int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM records WHERE (tenant_id, project_id, title) = ($1, $2, $3)`,
@@ -156,13 +156,13 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 		t.Fatal("failed path did not roll back its new record")
 	}
 	create.CrossSpaceFieldValues["iteration"][0].RecordID = first.ID
-	anchor, err := world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, create, "")
+	anchor, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, create, "")
 	must(t, err)
 	create.Title = "到达上限后的路径校验"
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, create, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, create, "")
 	requireDomainError(t, err, http.StatusConflict, "relation_limit")
 	create.CrossSpaceFieldValues["roadmap"][0].RecordID = roadB.ID
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, create, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, create, "")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	create.CrossSpaceFieldValues["roadmap"][0].RecordID = roadA.ID
 	badAnchor := newRecord(source, "没有路径的需求", "regular")
@@ -206,7 +206,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	must(t, err)
 	preview(editor, "roadmap", roadA)
 	create.Title = "不能通过同批次循环自证"
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActor(editor), source.ID, create, "")
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActor(editor), source.ID, create, "")
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), source.ID, crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{
 		ExpectedRevision: cycleBindings.Revision,
@@ -219,7 +219,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 
 	writeOnly := installLinkTestApplication(t, world, admin, source, "只写路径应用", "editor", []string{openplatformbiz.ApplicationScopeWorkItemsWrite})
 	for _, project := range []definitionmodel.Project{iteration, roadmap} {
-		_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, writeOnly.Installation.ID, project.ID, "editor")
+		_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, writeOnly.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 		must(t, err)
 	}
 	writeApp := issueEventTestPrincipal(t, world, writeOnly, nil)
@@ -230,12 +230,12 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 
 	readWrite := installLinkTestApplication(t, world, admin, source, "读写路径应用", "editor",
 		[]string{openplatformbiz.ApplicationScopeWorkItemsRead, openplatformbiz.ApplicationScopeWorkItemsWrite})
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, readWrite.Installation.ID, iteration.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, readWrite.Installation.ID, iteration.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 	app := issueEventTestPrincipal(t, world, readWrite, nil)
 	_, err = link(app, main, source, anchor, iteration, second)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, readWrite.Installation.ID, roadmap.ID, "viewer")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, readWrite.Installation.ID, roadmap.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 	must(t, err)
 	secondLink, err := link(app, main, iteration, second, source, anchor)
 	must(t, err)

@@ -145,7 +145,7 @@ func AppendWorkItemNodeAssignedNotificationsTx(ctx context.Context, tx *sql.Tx, 
 		JOIN LATERAL jsonb_array_elements(flow.snapshot #> '{nodeFlow,nodes}') node(def)
 			ON node.def->>'id' = attempt.node_id
 			AND COALESCE(node.def->>'completion', 'any') <> 'automatic'
-			AND COALESCE(node.def->>'assigneeMode', '') IN ('', 'role_linked', 'direct', 'role_scope')
+			AND node.def->>'assigneeMode' IN ('role_linked', 'direct', 'role_scope')
 		JOIN project_members recipient
 			ON (recipient.tenant_id, recipient.project_id, recipient.member_id) =
 				(item.tenant_id, item.project_id, req.member_id)
@@ -162,7 +162,7 @@ func AppendWorkItemNodeAssignedNotificationsTx(ctx context.Context, tx *sql.Tx, 
 			AND project_scope_is_active(item.tenant_id, item.project_id)
 			AND NOT ('` + notificationmodel.WorkItemNodeAssignedKind + `' = ANY(COALESCE(pref.muted_kinds, '{}'::text[])))
 			AND NOT (item.project_id = ANY(COALESCE(pref.muted_project_ids, '{}'::text[])))
-			AND (COALESCE(node.def->>'assigneeMode', '') IN ('', 'role_linked') OR EXISTS (
+			AND (node.def->>'assigneeMode' = 'role_linked' OR EXISTS (
 				SELECT 1 FROM record_node_assignees assigned
 				WHERE (assigned.tenant_id, assigned.project_id, assigned.record_id, assigned.type_id,
 					assigned.flow_config_revision, assigned.flow_key, assigned.node_id, assigned.member_id) =
@@ -214,7 +214,7 @@ func loadActiveNodeHandlers(ctx context.Context, tx *sql.Tx, event notificationm
 	JOIN LATERAL jsonb_array_elements(flow.snapshot #> '{nodeFlow,nodes}') node(def)
 		ON node.def->>'id' = attempt.node_id
 		AND COALESCE(node.def->>'completion', 'any') <> 'automatic'
-		AND COALESCE(node.def->>'assigneeMode', '') IN ('', 'role_linked', 'direct', 'role_scope')
+		AND node.def->>'assigneeMode' IN ('role_linked', 'direct', 'role_scope')
 	JOIN project_members recipient
 		ON (recipient.tenant_id, recipient.project_id) = (item.tenant_id, item.project_id)
 		AND recipient.role IN ('admin', 'editor')
@@ -229,7 +229,7 @@ func loadActiveNodeHandlers(ctx context.Context, tx *sql.Tx, event notificationm
 		AND project_scope_is_active(item.tenant_id, item.project_id)
 		AND NOT ('` + notificationmodel.WorkItemNodeAssignedKind + `' = ANY(COALESCE(pref.muted_kinds, '{}'::text[])))
 		AND NOT (item.project_id = ANY(COALESCE(pref.muted_project_ids, '{}'::text[])))
-		AND (COALESCE(node.def->>'assigneeMode', '') IN ('', 'role_linked') OR EXISTS (
+		AND (node.def->>'assigneeMode' = 'role_linked' OR EXISTS (
 			SELECT 1 FROM record_node_assignees assigned
 			WHERE (assigned.tenant_id, assigned.project_id, assigned.record_id, assigned.type_id,
 				assigned.flow_config_revision, assigned.flow_key, assigned.node_id, assigned.member_id) =
@@ -271,7 +271,7 @@ func loadRoleAddedActiveNodeHandlers(ctx context.Context, tx *sql.Tx, event noti
 	JOIN LATERAL jsonb_array_elements(flow.snapshot #> '{nodeFlow,nodes}') node(def)
 		ON node.def->>'id' = attempt.node_id
 		AND COALESCE(node.def->>'completion', 'any') <> 'automatic'
-		AND COALESCE(node.def->>'assigneeMode', '') IN ('', 'role_linked', 'role_scope')
+		AND node.def->>'assigneeMode' IN ('role_linked', 'role_scope')
 		AND (node.def->'roleIds') ?| $4::text[]
 	JOIN project_members recipient
 		ON (recipient.tenant_id, recipient.project_id) = (item.tenant_id, item.project_id)
@@ -287,7 +287,7 @@ func loadRoleAddedActiveNodeHandlers(ctx context.Context, tx *sql.Tx, event noti
 		AND project_scope_is_active(item.tenant_id, item.project_id)
 		AND NOT ('` + notificationmodel.WorkItemNodeAssignedKind + `' = ANY(COALESCE(pref.muted_kinds, '{}'::text[])))
 		AND NOT (item.project_id = ANY(COALESCE(pref.muted_project_ids, '{}'::text[])))
-		AND (COALESCE(node.def->>'assigneeMode', '') IN ('', 'role_linked') OR EXISTS (
+		AND (node.def->>'assigneeMode' = 'role_linked' OR EXISTS (
 			SELECT 1 FROM record_node_assignees assigned
 			WHERE (assigned.tenant_id, assigned.project_id, assigned.record_id, assigned.type_id,
 				assigned.flow_config_revision, assigned.flow_key, assigned.node_id, assigned.member_id) =

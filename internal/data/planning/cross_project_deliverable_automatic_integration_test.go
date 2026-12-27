@@ -46,7 +46,7 @@ func TestCrossProjectFinishWakesDeliverableAutomaticNodeOnPostgres(t *testing.T)
 	upstream, downstream := project("外部部署"), project("下游验收")
 	create := func(projectID, typeID string) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), projectID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: typeID}, "")
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), projectID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: typeID}, "")
 		must(t, err)
 		return record
 	}

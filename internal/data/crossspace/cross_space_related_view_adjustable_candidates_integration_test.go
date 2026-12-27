@@ -118,7 +118,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 		if editorMayAdjust {
 			input.RoleAssignments = map[string][]string{"qa": {editor.MemberID}}
 		}
-		item, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, "")
+		item, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, input, "")
 		must(t, err)
 		return item
 	}
@@ -184,7 +184,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 
 	scopes := []string{openplatformbiz.ApplicationScopeWorkItemsRead, openplatformbiz.ApplicationScopeWorkItemsWrite}
 	installation := installLinkTestApplication(t, world, admin, source, "查询待调整候选", "editor", scopes)
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, target.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 	app := issueEventTestPrincipal(t, world, installation, nil)
 	if page := list(app, adjusted); len(page.Items) != 0 {
@@ -246,7 +246,7 @@ func TestCrossSpaceRelatedViewAdjustableCandidatesOnPostgres(t *testing.T) {
 
 	seedSibling := func(name, reviewEnabled string) workitemmodel.Record {
 		t.Helper()
-		item, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: name,
+		item, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: name,
 			Values: map[string]json.RawMessage{
 				"priority": json.RawMessage(`"urgent"`), "review-priority": json.RawMessage(`"waiting"`), "review-enabled": json.RawMessage(reviewEnabled),
 			},

@@ -8,6 +8,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
@@ -48,7 +49,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	source, target := createProject("上游"), createProject("下游")
 	create := func(project definitionmodel.Project, kind, owner, title string, dates *planningbiz.Schedule) workitemmodel.Record {
 		t.Helper()
-		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		item, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: kind, OwnerID: owner, Title: title, Schedule: (*workitemmodel.Schedule)(dates),
 		}, "")
 		must(t, err)
@@ -80,7 +81,8 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	_, err = repo.Planning.UpdateRecordPlan(ctx, planningActor(admin), target.ID, right.ID, planningbiz.UpdateRecordPlanInput{RecordRevision: planRootRevisionFixture(t, repo, admin, target.ID, right.ID), SettingsRevision: planSettingsRevisionFixture(t, repo, admin, target.ID, right.ID), RecordPlanSettings: settings})
 	must(t, err)
 	calendar, err := repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, planningfixture.TenantWorkCalendar{
-		WorkingWeekdays: []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-10", Working: false}},
+		StandardDailyMinutes: 480,
+		WorkingWeekdays:      []int{1, 2, 3, 4, 5}, Rules: []planningfixture.WorkCalendarRule{{Date: "2026-12-10", Working: false}},
 	})
 	must(t, err)
 	readTarget := func() planningbiz.RecordPlan {
@@ -226,7 +228,7 @@ func TestCrossProjectPlanScheduleChangeOnPostgres(t *testing.T) {
 	app := issueEventTestPrincipal(t, repo, credential, nil)
 	_, err = preview(app, input)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
-	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, "editor")
+	_, err = repo.OpenPlatform.PutApplicationProjectGrant(ctx, testSubject(admin), admin.RequestID, credential.Installation.ID, target.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 	_, err = preview(app, input)
 	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")

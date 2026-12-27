@@ -92,7 +92,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	}
 	// A relation connects two projects, so every linked delivery lives in the one peer project.
 	north := createProject("北区", peerSpace.ID, peerDefinition("north", 1))
-	anchor, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "request", Title: "需求"}, "")
+	anchor, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "request", Title: "需求"}, "")
 	must(t, err)
 	asked, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(admin), sourceSpace.ID, crossspacemodel.CreateCrossSpaceRelationInput{
 		Name: "交付", ReverseName: "来源", Source: crossspacemodel.CrossSpaceRelationEndpoint{SpaceID: sourceSpace.ID, ProjectID: source.ID, TypeID: "request"},
@@ -122,7 +122,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 		if secret != "" {
 			values["secret-"+suffix] = valueOf(secret)
 		}
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: title, Values: values}, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: title, Values: values}, "")
 		must(t, err)
 		_, err = db.ExecContext(ctx, `UPDATE records SET created_at=$1::timestamptz WHERE (tenant_id,project_id,id)=($2,$3,$4)`,
 			"2025-01-"+added+"T00:00:00Z", admin.TenantID, project.ID, record.ID)
@@ -230,7 +230,7 @@ func TestCrossSpaceRelatedViewPortableFilterOnPostgres(t *testing.T) {
 	appBinding, err := world.OpenPlatform.InstallApplication(ctx, actorSubject(admin), admin.RequestID, openplatformbiz.InstallApplicationInput{ApplicationID: appDef.ID, Scopes: scopes})
 	must(t, err)
 	for _, project := range []definitionmodel.Project{source, north} {
-		_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, appBinding.Installation.ID, project.ID, "viewer")
+		_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, appBinding.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "viewer"})
 		must(t, err)
 	}
 	token, err := world.OpenPlatform.IssueApplicationToken(ctx, appBinding.Installation.TenantID, appBinding.ClientID, appBinding.ClientSecret, scopes)

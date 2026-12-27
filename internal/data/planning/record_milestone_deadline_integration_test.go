@@ -40,7 +40,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 	must(t, err)
 	newRoot := func(title string) workitemmodel.Record {
 		t.Helper()
-		record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			Title: title, TypeID: "delivery",
 			RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {editor.MemberID}},
 		}, "")
@@ -99,7 +99,7 @@ func TestRecordMilestoneDeadlineOnPostgres(t *testing.T) {
 
 	create := func(kind, title, ownerNode, due string) (workitemmodel.Record, error) {
 		t.Helper()
-		return repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		return repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 			Title: title, TypeID: kind, OwnerID: root.ID, OwnerNodeID: ownerNode, Schedule: &workitemmodel.Schedule{DueDate: due},
 		}, "")
 	}

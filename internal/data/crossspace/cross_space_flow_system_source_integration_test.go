@@ -80,7 +80,7 @@ func TestCrossSpaceFlowSystemSourceOnPostgres(t *testing.T) {
 			Source: crossspacemodel.CrossSpaceFlowSource{WorkflowID: graph, Kind: crossspacemodel.CrossSpaceFlowNodeActivated, NodeID: review}})
 	create := func(project definitionmodel.Project, workflowID, title string) workitemmodel.Record {
 		t.Helper()
-		item, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", WorkflowID: workflowID, Title: title}, "")
+		item, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", WorkflowID: workflowID, Title: title}, "")
 		must(t, err)
 		return item
 	}

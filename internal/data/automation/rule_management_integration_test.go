@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,12 +102,27 @@ func TestRuleManagementTransactionOnPostgres(t *testing.T) {
 	input := automationmodel.AutomationRuleInput{
 		Name: "  Check record  ", Enabled: true, InstallationID: "install",
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "record"},
-		Action:  automationmodel.AutomationAction{Kind: "create_record", TypeID: "record", Title: "Review"},
+		Actions: []automationmodel.AutomationAction{{Kind: "create_record", TypeID: "record", Title: "Review"}},
 	}
 	created, err := service.PutAutomationRule(ctx, actor, project, ruleID, input)
 	mustAutomation(t, err)
 	if created.Revision != 1 || !created.Enabled || created.Name != "Check record" {
 		t.Fatalf("unexpected initial revision: %+v", created)
+	}
+	for _, invalid := range []struct {
+		actions any
+		state   string
+	}{
+		{nil, "23502"},
+		{`[]`, platformdb.SQLStateCheckViolation},
+		{`[` + strings.Repeat(`{"kind":"set_fields"},`, 10) + `{"kind":"set_fields"}]`, platformdb.SQLStateCheckViolation},
+		{`[{"kind":"set_fields"},{"kind":"send_metric_digest"}]`, platformdb.SQLStateCheckViolation},
+	} {
+		_, err := db.ExecContext(ctx, `UPDATE automation_rule_revisions SET actions=$4::jsonb
+			WHERE (tenant_id,project_id,rule_id,revision)=($1,$2,$3,1)`, tenant, project, ruleID, invalid.actions)
+		if state, _ := platformdb.SQLState(err); state != invalid.state {
+			t.Fatalf("updating event rule actions to %v: got %v, want SQLSTATE %s", invalid.actions, err, invalid.state)
+		}
 	}
 	var sequence, visibleSequence int64
 	mustAutomation(t, db.QueryRowContext(ctx, `SELECT last_position FROM automation_rule_progress

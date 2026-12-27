@@ -472,7 +472,7 @@ func dimSlotForSource(source querypanorama.MetricSource, dim metricsquery.Panora
 }
 
 func buildRecordSourceSpecs(plan metricPlan) ([]metricRecordSourceJSON, bool, error) {
-	dims := metricDimensions(plan.input)
+	dims := plan.input.Dimensions
 	simple := plan.input.Search == "" && plan.input.Filter == nil && plan.detailScope == nil &&
 		!slices.ContainsFunc(plan.baseMeasures, func(m PanoramaMetricMeasure) bool { return m.Filter != nil })
 
@@ -579,11 +579,11 @@ func queryPreparedMetrics[V metricsquery.MetricViewRevision](
 		Buckets:            []metricsquery.PanoramaMetricBucket{},
 		PermissionFiltered: plan.permissionFiltered,
 	}
-	dims := metricDimensions(plan.input)
-	if plan.input.Object == "" && len(plan.sources) == 0 {
+	dims := plan.input.Dimensions
+	if plan.input.Object == panoramaMetricObjectWorkItem && len(plan.sources) == 0 {
 		if len(dims) == 0 {
 			zero := "0"
-			bucket := metricsquery.PanoramaMetricBucket{Values: make(map[string]*string, len(plan.input.Measures))}
+			bucket := metricsquery.PanoramaMetricBucket{Keys: []*string{}, Values: make(map[string]*string, len(plan.input.Measures))}
 			for _, measure := range plan.baseMeasures {
 				bucket.Values[measure.ID] = &zero
 			}
@@ -603,7 +603,7 @@ func queryPreparedMetrics[V metricsquery.MetricViewRevision](
 
 	var rows *sql.Rows
 	var err error
-	if plan.input.Object != "" {
+	if plan.input.Object != panoramaMetricObjectWorkItem {
 		var cal querypanorama.WorkCalendar
 		if plan.input.DateRange != nil {
 			cal, err = querypanorama.LoadWorkCalendarTx(ctx, tx, caller.tenantID(), caller.regionalHolidays)
@@ -635,7 +635,7 @@ func queryPreparedMetrics[V metricsquery.MetricViewRevision](
 		if len(specs) == 0 {
 			if len(dims) == 0 {
 				zero := "0"
-				bucket := metricsquery.PanoramaMetricBucket{Values: make(map[string]*string, len(plan.input.Measures))}
+				bucket := metricsquery.PanoramaMetricBucket{Keys: []*string{}, Values: make(map[string]*string, len(plan.input.Measures))}
 				for _, measure := range plan.baseMeasures {
 					bucket.Values[measure.ID] = &zero
 				}
@@ -681,17 +681,12 @@ func (plan metricPlan) scanBucketRow(row platformdb.RowScanner) (metricsquery.Pa
 		return metricsquery.PanoramaMetricBucket{}, errs.Invalid("panorama_metric_key_limit", "全景指标的分组值超过 4096 字节，请缩小范围或更换分组列")
 	}
 	allKeys := [4]*string{k0, k1, k2, k3}
-	dimCount := len(metricDimensions(plan.input))
-	var bucket metricsquery.PanoramaMetricBucket
-	bucket.RowCount = rowCount
-	if plan.input.Dimensions != nil {
-		bucket.Keys = make([]*string, dimCount)
-		copy(bucket.Keys, allKeys[:dimCount])
-	} else if dimCount > 0 {
-		bucket.Key = allKeys[0]
+	bucket := metricsquery.PanoramaMetricBucket{
+		Keys:     allKeys[:len(plan.input.Dimensions)],
+		RowCount: rowCount,
+		Values:   make(map[string]*string, len(plan.input.Measures)),
 	}
 	allCells := [8]*string{c0, c1, c2, c3, c4, c5, c6, c7}
-	bucket.Values = make(map[string]*string, len(plan.input.Measures))
 	for i, measure := range plan.baseMeasures {
 		cell := allCells[i]
 		if cell != nil && len(*cell) > maxPanoramaMetricScalarBytes {
@@ -741,7 +736,7 @@ func querySimpleRecordBucketsRowsTx(
 		WHERE ` + lifecycle + ` AND ((src.public_only AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
 			OR (NOT src.public_only AND (src.unrestricted OR ` + rowVisible + `)))
 	) `
-	if len(metricDimensions(plan.input)) == 0 {
+	if len(plan.input.Dimensions) == 0 {
 		grandQuery := candidatesCTE + `SELECT
 			NULL::text, NULL::text, NULL::text, NULL::text,
 			false,
@@ -996,7 +991,7 @@ func queryGeneralRecordBucketsRowsTx(
 			''::text,''::text,source_index FROM candidates LIMIT $5`,
 			caller.tenantID(), caller.memberID(), string(rawSpecs), string(rawQ), maxMetricSnapshotRecords+1)
 	}
-	if len(metricDimensions(plan.input)) == 0 {
+	if len(plan.input.Dimensions) == 0 {
 		grandQuery := candidatesCTE + `SELECT
 			NULL::text, NULL::text, NULL::text, NULL::text,
 			false,
@@ -1055,7 +1050,7 @@ func queryObjectBucketsRowsTx(
 		MF0:  mFilters[0], MF1: mFilters[1], MF2: mFilters[2], MF3: mFilters[3],
 		MF4: mFilters[4], MF5: mFilters[5], MF6: mFilters[6], MF7: mFilters[7],
 	}
-	for i, dim := range metricDimensions(plan.input) {
+	for i, dim := range plan.input.Dimensions {
 		mode := objectDimMode(dim)
 		switch i {
 		case 0:
@@ -1137,7 +1132,7 @@ func queryObjectBucketsRowsTx(
 			COALESCE(parent_record_id,''),COALESCE(node_id,''),source_index FROM candidates LIMIT $3`,
 			string(rawObjects), string(rawQ), maxMetricSnapshotRecords+1)
 	}
-	if len(metricDimensions(plan.input)) == 0 {
+	if len(plan.input.Dimensions) == 0 {
 		grandQuery := candidatesCTE + `SELECT
 			NULL::text, NULL::text, NULL::text, NULL::text,
 			false,

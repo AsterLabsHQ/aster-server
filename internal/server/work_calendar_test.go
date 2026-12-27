@@ -16,11 +16,11 @@ func TestWorkCalendarAndScheduleRequestValidation(t *testing.T) {
 	const calendar = "/open/v1/tenant/work-calendar"
 	const taskTemplate = "/open/v1/projects/project/records/" + httpTestRecordID + "/task-templates/template"
 	for _, tc := range []struct{ method, path, body string }{
-		{http.MethodPut, calendar, `{"workingWeekdays":[1]}`},
-		{http.MethodPut, calendar, `{"revision":0,"workingWeekdays":[1],"canEdit":true}`},
-		{http.MethodPut, calendar, `{"revision":0,"workingWeekdays":[1],"rules":[{"date":"2026-12-05"}]}`},
-		{http.MethodPut, calendar, `{"revision":0,"workingWeekdays":[1],"rules":[{"date":"2026-12-05","working":true,"untilDate":"2026-12-08"}]}`},
-		{http.MethodPut, calendar, `{"revision":0,"workingWeekdays":[1],"rules":[{"date":"2026-12-05","working":false,"working":true}]}`},
+		{http.MethodPut, calendar, `{"workingWeekdays":[1],"standardDailyMinutes":480}`},
+		{http.MethodPut, calendar, `{"revision":0,"workingWeekdays":[1],"standardDailyMinutes":480,"canEdit":true}`},
+		{http.MethodPut, calendar, `{"revision":0,"workingWeekdays":[1],"standardDailyMinutes":480,"rules":[{"date":"2026-12-05"}]}`},
+		{http.MethodPut, calendar, `{"revision":0,"workingWeekdays":[1],"standardDailyMinutes":480,"rules":[{"date":"2026-12-05","working":true,"untilDate":"2026-12-08"}]}`},
+		{http.MethodPut, calendar, `{"revision":0,"workingWeekdays":[1],"standardDailyMinutes":480,"rules":[{"date":"2026-12-05","working":false,"working":true}]}`},
 		{http.MethodPost, calendar + ":preview", `{"startDate":"2026-12-04","endDate":"2026-12-08","calendar":null}`},
 		{http.MethodPost, taskTemplate + ":preview-schedule", `{"scheduleDirection":null}`},
 		{http.MethodPost, taskTemplate + ":preview-schedule", `{"scheduleDirection":"backward","expectedCalendarRevision":1}`},
@@ -54,9 +54,7 @@ func (s *workCalendarHTTPStore) TenantWorkCalendar(context.Context, authz.Subjec
 func (s *workCalendarHTTPStore) UpdateTenantWorkCalendar(_ context.Context, _ authz.Subject, _ string, input planningbiz.TenantWorkCalendar) (planningbiz.TenantWorkCalendar, error) {
 	s.update = input
 	s.updates++
-	if input.StandardDailyMinutes != 0 {
-		s.current.StandardDailyMinutes = input.StandardDailyMinutes
-	}
+	s.current.StandardDailyMinutes = input.StandardDailyMinutes
 	if limit := input.DailyWorkTimeLimitMinutes; limit != nil {
 		s.current.DailyWorkTimeLimitMinutes = nil
 		if *limit > 0 {
@@ -91,7 +89,7 @@ func TestWorkCalendarStandardMinutesTransport(t *testing.T) {
 	const route = "/open/v1/tenant/work-calendar"
 	const input = `{"revision":0,"workingWeekdays":[1]`
 	for _, invalid := range []string{
-		`,"standardDailyMinutes":null`, `,"standardDailyMinutes":0`, `,"standardDailyMinutes":-1`, `,"standardDailyMinutes":1441`,
+		"", `,"standardDailyMinutes":null`, `,"standardDailyMinutes":0`, `,"standardDailyMinutes":-1`, `,"standardDailyMinutes":1441`,
 		`,"standardDailyMinutes":true`, `,"standardDailyMinutes":"420"`, `,"standardDailyMinutes":420.5`,
 		`,"StandardDailyMinutes":420`, `,"standardDailyMinutes":420,"standardDailyMinutes":480`,
 	} {
@@ -113,10 +111,6 @@ func TestWorkCalendarStandardMinutesTransport(t *testing.T) {
 	if set.Code != http.StatusOK || repo.update.StandardDailyMinutes != 420 || !strings.Contains(set.Body.String(), `"standardDailyMinutes":420`) {
 		t.Fatalf("calendar lost explicit standard minutes: HTTP %d %s", set.Code, set.Body)
 	}
-	omit := serveBusinessLineRequest(server, http.MethodPut, route, testToken, input+`}`)
-	if omit.Code != http.StatusOK || repo.update.StandardDailyMinutes != 0 || !strings.Contains(omit.Body.String(), `"standardDailyMinutes":420`) {
-		t.Fatalf("calendar did not preserve omitted input distinctly: HTTP %d %s", omit.Code, omit.Body)
-	}
 	preview := serveBusinessLineRequest(server, http.MethodPost, route+":preview", testToken,
 		`{"startDate":"2026-01-04","endDate":"2026-01-05","calendar":`+input+`,"standardDailyMinutes":1440}}`)
 	if preview.Code != http.StatusOK || repo.preview.Calendar == nil || repo.preview.Calendar.StandardDailyMinutes != 1440 {
@@ -128,7 +122,7 @@ func TestWorkCalendarDailyLimitTransport(t *testing.T) {
 	repo := &workCalendarHTTPStore{current: planningbiz.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1}, Rules: []planningbiz.WorkCalendarRule{}}}
 	server := testServer(t, repo)
 	const route = "/open/v1/tenant/work-calendar"
-	const input = `{"revision":0,"workingWeekdays":[1]`
+	const input = `{"revision":0,"workingWeekdays":[1],"standardDailyMinutes":480`
 	const preview = `{"startDate":"2026-01-04","endDate":"2026-01-05","calendar":`
 	const field = `"dailyWorkTimeLimitMinutes"`
 	for _, invalid := range []string{

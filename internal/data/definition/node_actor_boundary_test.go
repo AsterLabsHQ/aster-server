@@ -23,7 +23,7 @@ func TestDirectNodeActionRequiresMemberSubjectOnPostgres(t *testing.T) {
 	definition.Workflows[0].NodeFlow.Nodes[0].PlanDeliverables = nil
 	_, err = publishProjectDefinition(ctx, repo, owner, project.ID, definition)
 	must(t, err)
-	record, err := repo.WorkItems.CreateRecord(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
+	record, err := repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "requirement", Title: "Reviewable item", RoleAssignments: map[string][]string{"pm": {owner.MemberID}},
 	}, "")
 	must(t, err)

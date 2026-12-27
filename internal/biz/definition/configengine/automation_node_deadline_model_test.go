@@ -24,20 +24,20 @@ func TestAutomationNodeDeadlineDefinition(t *testing.T) {
 			{ID: "unbound-workflow", NodeFlow: &ProjectNodeFlow{Nodes: []ProjectWorkflowNode{{ID: nodeID}}}},
 		},
 	}
-	action := automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"marker": json.RawMessage(`"ready"`)}}
+	actions := []AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"marker": json.RawMessage(`"ready"`)}}}
 	for _, test := range []struct {
 		name         string
 		trigger      automationmodel.AutomationTrigger
 		valid        bool
 		invalidShape bool
 	}{
-		{"planned start for one node", automationmodel.AutomationTrigger{WorkflowID: workflowID, NodeID: nodeID}, true, false},
+		{"planned start for one node", automationmodel.AutomationTrigger{WorkflowID: workflowID, NodeIDs: []string{nodeID}}, true, false},
 		{"planned due for all nodes", automationmodel.AutomationTrigger{WorkflowID: workflowID, Deadline: &automationmodel.AutomationDeadline{Source: AutomationDeadlineNodePlannedDue, LocalTime: "09:00", TimeZone: "UTC"}}, true, false},
-		{"missing workflow", automationmodel.AutomationTrigger{NodeID: nodeID}, false, true},
-		{"malformed node identifier", automationmodel.AutomationTrigger{WorkflowID: workflowID, NodeID: "not a node ID"}, false, true},
-		{"unknown node", automationmodel.AutomationTrigger{WorkflowID: workflowID, NodeID: "missing"}, false, false},
+		{"missing workflow", automationmodel.AutomationTrigger{NodeIDs: []string{nodeID}}, false, true},
+		{"malformed node identifier", automationmodel.AutomationTrigger{WorkflowID: workflowID, NodeIDs: []string{"not a node ID"}}, false, true},
+		{"unknown node", automationmodel.AutomationTrigger{WorkflowID: workflowID, NodeIDs: []string{"missing"}}, false, false},
 		{"status workflow", automationmodel.AutomationTrigger{WorkflowID: "status-workflow"}, false, false},
-		{"workflow not bound to type", automationmodel.AutomationTrigger{WorkflowID: "unbound-workflow", NodeID: nodeID}, false, false},
+		{"workflow not bound to type", automationmodel.AutomationTrigger{WorkflowID: "unbound-workflow", NodeIDs: []string{nodeID}}, false, false},
 		{"incompatible field", automationmodel.AutomationTrigger{WorkflowID: workflowID, FieldID: "marker"}, false, true},
 		{"incompatible status", automationmodel.AutomationTrigger{WorkflowID: workflowID, StatusID: "done"}, false, true},
 		{"record dates exclude workflow selector", automationmodel.AutomationTrigger{WorkflowID: workflowID, Deadline: &automationmodel.AutomationDeadline{Source: AutomationDeadlinePlannedDueDate, LocalTime: "09:00", TimeZone: "UTC"}}, false, true},
@@ -48,12 +48,12 @@ func TestAutomationNodeDeadlineDefinition(t *testing.T) {
 			if trigger.Deadline == nil {
 				trigger.Deadline = &automationmodel.AutomationDeadline{Source: AutomationDeadlineNodePlannedStart, LocalTime: "09:00", TimeZone: "UTC"}
 			}
-			err := ValidateAutomationTriggerShape(trigger, nil, action)
+			err := ValidateAutomationRuleShape(trigger, "all", nil, actions)
 			if (err != nil) != test.invalidShape {
 				t.Fatalf("unexpected trigger shape result: %v", err)
 			}
 			if err == nil {
-				err = ValidateAutomationReferences(kinds, definition, trigger, nil, action)
+				err = ValidateAutomationRuleReferences(kinds, definition, trigger, "all", nil, actions)
 			}
 			if test.valid {
 				if err != nil {
@@ -71,19 +71,19 @@ func TestAutomationNodeDeadlineDefinition(t *testing.T) {
 
 func TestAutomationNodeDeadlineExecutionPreservesCurrentFieldAccess(t *testing.T) {
 	const typeID = "work-item"
-	trigger := automationmodel.AutomationTrigger{EventType: AutomationDeadlineEventType, TypeID: typeID, WorkflowID: "older-workflow", NodeID: "review",
+	trigger := automationmodel.AutomationTrigger{EventType: AutomationDeadlineEventType, TypeID: typeID, WorkflowID: "older-workflow", NodeIDs: []string{"review"},
 		Deadline: &automationmodel.AutomationDeadline{Source: AutomationDeadlineNodePlannedDue, LocalTime: "09:00", TimeZone: "UTC"}}
-	action := automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"marker": json.RawMessage(`"ready"`)}}
+	actions := []AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"marker": json.RawMessage(`"ready"`)}}}
 	kind := Type{ID: typeID, Fields: []Field{{ID: "marker", Kind: "text"}}}
 	kinds := map[string]Type{typeID: kind}
-	if err := ValidateAutomationReferences(kinds, nil, trigger, nil, action); err == nil {
+	if err := ValidateAutomationRuleReferences(kinds, nil, trigger, "all", nil, actions); err == nil {
 		t.Fatal("an author must select a node workflow in the current definitions")
 	}
-	if err := ValidateAutomationReferencesWithWorkflowCheck(kinds, nil, trigger, nil, action, false); err != nil {
+	if err := ValidateAutomationRuleReferencesWithWorkflowCheck(kinds, nil, trigger, "all", nil, actions, false); err != nil {
 		t.Fatalf("current workflow definitions rejected an already matched pinned node: %v", err)
 	}
 	kind.Fields[0].WriteGroupIDs = []string{"restricted"}
-	if err := ValidateAutomationReferencesWithWorkflowCheck(kinds, nil, trigger, nil, action, false); err == nil {
+	if err := ValidateAutomationRuleReferencesWithWorkflowCheck(kinds, nil, trigger, "all", nil, actions, false); err == nil {
 		t.Fatal("pinned node execution bypassed a current action field restriction")
 	}
 }

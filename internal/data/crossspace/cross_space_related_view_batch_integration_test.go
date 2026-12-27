@@ -72,7 +72,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	must(t, err)
 	create := func(project definitionmodel.Project, title, priority string) crossspacemodel.RelatedViewAttachTarget {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{Title: title, TypeID: "bug",
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{Title: title, TypeID: "bug",
 			Values: map[string]json.RawMessage{"priority": json.RawMessage(priority)}}, "")
 		must(t, err)
 		return crossspacemodel.RelatedViewAttachTarget{ProjectID: project.ID, RecordID: record.ID}
@@ -146,7 +146,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	installation, err := world.OpenPlatform.InstallApplication(ctx, actorSubject(admin), admin.RequestID, openplatformbiz.InstallApplicationInput{ApplicationID: appDefinition.ID, Scopes: scopes})
 	must(t, err)
 	for _, project := range []definitionmodel.Project{main, left} {
-		_, err := world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, project.ID, "editor")
+		_, err := world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 		must(t, err)
 	}
 	application := func(scopes []string) testworld.Actor {
@@ -167,7 +167,7 @@ func TestCrossSpaceRelatedViewBatchOnPostgres(t *testing.T) {
 	_, err = attach(app, appAnchor, appGuard, a, b)
 	requireDomainError(t, err, http.StatusNotFound, "cross_space_link_not_found")
 	assertPersisted(appAnchor, 0)
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, left.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, installation.Installation.ID, left.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 	_, err = attach(app, appAnchor, appGuard, a, c)
 	must(t, err)

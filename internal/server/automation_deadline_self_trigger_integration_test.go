@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -44,7 +45,7 @@ func TestDeadlineAndRecurringAutomationDoNotSelfTriggerOnCreatedItemsOnPostgres(
 	credential, err := world.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
 	must(t, err)
 	installationID := credential.Installation.ID
-	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, "editor")
+	_, err = world.OpenPlatform.PutApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, openplatformbiz.SetApplicationProjectGrantInput{Role: "editor"})
 	must(t, err)
 
 	server := memberTestHandler(t, world, admin, api.Config{})
@@ -76,12 +77,12 @@ func TestDeadlineAndRecurringAutomationDoNotSelfTriggerOnCreatedItemsOnPostgres(
 			FieldID:   "launch",
 			Deadline:  &automationmodel.AutomationDeadline{Source: "date_field", OffsetDays: 0, LocalTime: "09:00", TimeZone: "UTC"},
 		},
-		Action: automationmodel.AutomationAction{
+		Actions: []automationmodel.AutomationAction{{
 			Kind:   "create_record",
 			TypeID: draft.Types[0].ID,
 			Title:  "规则生成项",
 			Values: map[string]json.RawMessage{"launch": json.RawMessage(`"` + dateStr + `"`)},
-		},
+		}},
 	})
 
 	// 2. Recurring deadline rule creating the same work item type with the same due date.
@@ -98,16 +99,16 @@ func TestDeadlineAndRecurringAutomationDoNotSelfTriggerOnCreatedItemsOnPostgres(
 				Recurrence: &automationmodel.AutomationDeadlineRecurrence{EveryDays: 1},
 			},
 		},
-		Action: automationmodel.AutomationAction{
+		Actions: []automationmodel.AutomationAction{{
 			Kind:   "create_record",
 			TypeID: draft.Types[0].ID,
 			Title:  "周期生成项",
 			Values: map[string]json.RawMessage{"launch": json.RawMessage(`"` + dateStr + `"`)},
-		},
+		}},
 	})
 
 	// Seed one human-created work item with the due date.
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: draft.Types[0].ID,
 		Title:  "人工创建源项",
 		Values: map[string]json.RawMessage{"launch": json.RawMessage(`"` + dateStr + `"`)},
@@ -175,7 +176,7 @@ func TestScheduledAutomationCreatesDifferentWorkItemTypesOnPostgres(t *testing.T
 
 	day := time.Now().UTC().AddDate(0, 0, 2)
 	dueAt := time.Date(day.Year(), day.Month(), day.Day(), 9, 0, 0, 0, time.UTC)
-	_, err = world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+	_, err = world.WorkItems.CreateWorkItem(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: sourceType, Title: "上线待跟进",
 		Values: map[string]json.RawMessage{"launch": json.RawMessage(`"` + day.Format(time.DateOnly) + `"`)},
 	}, "")
@@ -196,7 +197,7 @@ func TestScheduledAutomationCreatesDifferentWorkItemTypesOnPostgres(t *testing.T
 				Name: tc.title, InstallationID: installation.Installation.ID, Enabled: true,
 				Trigger: automationmodel.AutomationTrigger{EventType: "work_item.date_reached", TypeID: sourceType, FieldID: "launch",
 					Deadline: &automationmodel.AutomationDeadline{Source: "date_field", LocalTime: "09:00", TimeZone: "UTC", Recurrence: tc.recurrence}},
-				Action: automationmodel.AutomationAction{Kind: "create_record", TypeID: targetType, Title: tc.title},
+				Actions: []automationmodel.AutomationAction{{Kind: "create_record", TypeID: targetType, Title: tc.title}},
 			})
 			must(t, err)
 

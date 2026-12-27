@@ -82,3 +82,19 @@ func TestProjectAccessSchemaOwners(t *testing.T) {
 		}
 	}
 }
+
+func TestStorageSchemaRemovesOnlyExactReadinessView(t *testing.T) {
+	status := archmap.SQLView{Name: "runtime_schema_status", Reads: []string{"runtime_table_write_policy"}}
+	policy := archmap.SQLView{Name: "runtime_table_write_policy"}
+	for _, removed := range []archmap.SQLView{policy, {Name: status.Name}, status} {
+		inventory := archmap.SQLInventory{Views: []archmap.SQLView{status, policy}}
+		err := applyStorageSchemaDelta(&inventory, activeSchemaRegister{RemovedViews: []archmap.SQLView{removed}})
+		if reflect.DeepEqual(removed, status) {
+			if err != nil || !reflect.DeepEqual(inventory.Views, []archmap.SQLView{policy}) {
+				t.Fatalf("readiness view removal left %+v, %v", inventory.Views, err)
+			}
+		} else if err == nil {
+			t.Fatalf("allowed unreviewed removal of %+v", removed)
+		}
+	}
+}

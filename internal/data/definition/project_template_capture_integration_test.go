@@ -71,7 +71,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		BusinessLineFilter: &viewsmodel.BusinessLineFilter{LineIDs: []string{"local-line"}},
 	})
 	must(t, err)
-	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(owner), firstSource.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "仅来源项目中的工作项"}, "")
+	_, err = repo.WorkItems.CreateWorkItem(ctx, workItemActor(owner), firstSource.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "仅来源项目中的工作项"}, "")
 	must(t, err)
 	unpublished, err := repo.Definition.ProjectDefinitionDraft(ctx, definitionActorForTest(owner), firstSource.ID)
 	must(t, err)
@@ -152,6 +152,11 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	rejectCreate(otherAdmin, firstSource.ID, original.PreviewHash)
 	rejectCreate(owner, secondSource.ID, original.PreviewHash)
 	before = rowCounts()
+	_, err = repo.Definition.CreateTemplate(ctx, definitionActorForTest(owner), configmodel.CreateTemplateInput{
+		ProjectID: firstSource.ID, DraftOnly: true, Name: "未确认的采集",
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_template_capture_preview")
+	assertUnchanged(before)
 	_, err = repo.Definition.CreateTemplate(ctx, definitionActorForTest(owner), configmodel.CreateTemplateInput{
 		SpaceID: space.ID, DraftOnly: true, Name: "无项目的确认", CapturePreviewHash: original.PreviewHash,
 	})
@@ -245,6 +250,13 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	recapture := configmodel.SaveProjectTemplateDraftInput{DraftRevision: sealedDraft.DraftRevision, ProjectID: secondSource.ID,
 		Name: "同一模板的新来源", CapturePreviewHash: secondBefore.PreviewHash}
 	before = rowCounts()
+	missingHash, missingProject := recapture, recapture
+	missingHash.CapturePreviewHash, missingProject.ProjectID = "", ""
+	for _, invalid := range []configmodel.SaveProjectTemplateDraftInput{missingHash, missingProject} {
+		_, err = repo.Definition.SaveTemplateDraft(ctx, definitionActorForTest(owner), created.ID, invalid)
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_template_capture_preview")
+		assertUnchanged(before)
+	}
 	_, err = repo.Definition.SaveTemplateDraft(ctx, definitionActorForTest(owner), created.ID, recapture)
 	requireDomainError(t, err, http.StatusConflict, "stale_template_capture_preview")
 	unchanged, err := repo.Definition.TemplateDraft(ctx, definitionActorForTest(owner), created.ID)
@@ -302,7 +314,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 		_, err := repo.Definition.SetProjectMember(ctx, definitionActorForTest(owner), source.ID, otherAdmin.MemberID, "admin")
 		must(t, err)
 		template, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(otherAdmin), configmodel.CreateTemplateInput{
-			ProjectID: source.ID, Name: "来源可恢复的模板", DraftOnly: true,
+			ProjectID: source.ID, CapturePreviewHash: preview(otherAdmin, source.ID).PreviewHash, Name: "来源可恢复的模板", DraftOnly: true,
 		})
 		must(t, err)
 		release, err := repo.Definition.PublishTemplateDraft(ctx, definitionActorForTest(otherAdmin), template.ID, configmodel.PublishProjectTemplateDraftInput{DraftRevision: 1})
@@ -357,7 +369,7 @@ func TestProjectTemplateCapturePreviewAndProvenanceOnPostgres(t *testing.T) {
 	t.Run("source project demotion redacts independent capture history", func(t *testing.T) {
 		ctx := t.Context()
 		independent, err := repo.Definition.CreateTemplate(ctx, definitionActorForTest(otherAdmin), configmodel.CreateTemplateInput{
-			ProjectID: firstSource.ID, Name: "独立另存后保留可移植配置", DraftOnly: true,
+			ProjectID: firstSource.ID, CapturePreviewHash: preview(otherAdmin, firstSource.ID).PreviewHash, Name: "独立另存后保留可移植配置", DraftOnly: true,
 		})
 		must(t, err)
 		independentRelease, err := repo.Definition.PublishTemplateDraft(ctx, definitionActorForTest(otherAdmin), independent.ID, configmodel.PublishProjectTemplateDraftInput{DraftRevision: 1})

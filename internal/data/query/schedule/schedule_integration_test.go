@@ -128,8 +128,8 @@ func TestScheduleServiceAuthzHolidaysPeersAndTwoWorldCursorNonInterferenceOnPost
 			"inProgressStatusId":"working",
 			"completedStatusId":"done",
 			"nodes":[
-				{"id":"intake","name":"Intake","completion":"any","roleIds":["lead"],"scheduleRequired":true},
-				{"id":"secret_gate","name":"Secret Gate","completion":"any","roleIds":["lead"],"restricted":true,"scheduleRequired":true}
+				{"id":"intake","name":"Intake","completion":"any","assigneeMode":"role_linked","defaultScheduleMode":"node_total","roleIds":["lead"],"scheduleRequired":true},
+				{"id":"secret_gate","name":"Secret Gate","completion":"any","assigneeMode":"role_linked","defaultScheduleMode":"node_total","roleIds":["lead"],"restricted":true,"scheduleRequired":true}
 			],
 			"edges":[{"from":"intake","to":"secret_gate"}]
 		}
@@ -155,6 +155,7 @@ func TestScheduleServiceAuthzHolidaysPeersAndTwoWorldCursorNonInterferenceOnPost
 	treeBinding := base64.RawURLEncoding.EncodeToString(bindingSum[:])
 
 	treeSettingsJSON := `{
+		"scope": "condition",
 		"name": "Schedule Tree View",
 		"visibility": "shared",
 		"criteriaAudience": "view_readers",
@@ -175,6 +176,7 @@ func TestScheduleServiceAuthzHolidaysPeersAndTwoWorldCursorNonInterferenceOnPost
 		}
 	}`
 	listSettingsJSON := `{
+		"scope": "condition",
 		"name": "Schedule List View",
 		"visibility": "shared",
 		"criteriaAudience": "view_readers",
@@ -187,6 +189,7 @@ func TestScheduleServiceAuthzHolidaysPeersAndTwoWorldCursorNonInterferenceOnPost
 		}
 	}`
 	plainSettingsJSON := `{
+		"scope": "condition",
 		"name": "Non-schedule List View",
 		"visibility": "shared",
 		"criteriaAudience": "view_readers",

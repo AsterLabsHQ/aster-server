@@ -44,8 +44,7 @@ SELECT r.active, r.role_name, r.role_oid, r.object_name, r.object_oid, r.kind, r
 FROM requested r
 LEFT JOIN runtime_table_write_policy policy ON policy.relation_name::text = r.object_name;
 
--- Preserve the exact B2 column order and view ACL. Only the installed
--- manifest participates in readiness, even during a rolling provision.
+-- Only the installed manifest participates in readiness during provisioning.
 CREATE OR REPLACE VIEW runtime_object_privileges AS
 SELECT role_name, role_oid, object_name, object_oid, kind, owner_oid, security_definer,
        append_only, can_select, can_insert, can_update, can_delete, can_use, can_execute, update_column,
@@ -90,14 +89,13 @@ WHERE active;
 
 CREATE OR REPLACE VIEW runtime_schema_status WITH (security_barrier=true, security_invoker=false) AS
 WITH ledger AS (
-    SELECT (array_agg(DISTINCT tableoid))[1] AS relation_oid, NULL::text AS baseline_checksum,
+    SELECT (array_agg(DISTINCT tableoid))[1] AS relation_oid,
            jsonb_agg(jsonb_build_object('version', version, 'name', name, 'checksum', checksum)
                      ORDER BY version) FILTER (WHERE state = 'applied') AS migrations,
            max(min_compatible_version) AS min_compatible_version
     FROM schema_migrations
 )
-SELECT baseline_checksum,
-       EXISTS (
+SELECT EXISTS (
            SELECT FROM pg_class l
            JOIN pg_namespace n ON n.oid = l.relnamespace
            JOIN pg_database d ON d.datname = current_database()

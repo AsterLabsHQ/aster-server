@@ -65,7 +65,7 @@ func TestSQ6CrossSpaceFieldWorkersShareScopesAndLockRecordPairsOnPostgres(t *tes
 		t.Helper()
 		create := func(projectID string) workitemmodel.Record {
 			t.Helper()
-			item, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), projectID, workitemmodel.CreateWorkItemInput{
+			item, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), projectID, workitemmodel.CreateWorkItemInput{
 				TypeID: "bug", Title: title,
 			}, "")
 			must(t, err)

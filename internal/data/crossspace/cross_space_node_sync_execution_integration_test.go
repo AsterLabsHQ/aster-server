@@ -92,9 +92,9 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 		Rules: []crossspacemodel.CrossSpaceNodeSyncRule{{Name: "校验反向不回声", Source: node("intake"), Target: node("intake"), Mode: crossspacemodel.CrossSpaceNodeSyncAssignees}},
 	})
 	must(t, err)
-	from, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "来源"}, "")
+	from, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "来源"}, "")
 	must(t, err)
-	to, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "接收",
+	to, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "接收",
 		RoleAssignments: map[string][]string{"lead": {owner.MemberID}}}, "")
 	must(t, err)
 	edge, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, from.ID, crossspacemodel.CreateCrossSpaceRecordLinkInput{
@@ -415,7 +415,7 @@ func TestCrossSpaceNodeSyncExecutionOnPostgres(t *testing.T) {
 	})
 
 	t.Run("one source event reaches two linked work items", func(t *testing.T) {
-		other, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "第二接收项"}, "")
+		other, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "第二接收项"}, "")
 		must(t, err)
 		otherEdge, err := crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, from.ID, crossspacemodel.CreateCrossSpaceRecordLinkInput{
 			RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: other.ID,

@@ -120,10 +120,10 @@ func TestProjectCrossSpaceCandidateFieldsOnPostgres(t *testing.T) {
 	if actual := read().Options[0].CandidateFields; len(actual) != 0 {
 		t.Fatalf("candidate catalogue still disclosed peer fields after revocation: %+v", actual)
 	}
-	legacy, err := set(saved.Revision, nil)
+	resaved, err := set(saved.Revision, scope)
 	must(t, err)
-	if legacy.Revision != saved.Revision || !reflect.DeepEqual(legacy.Bindings[0].CandidateScope, scope) {
-		t.Fatalf("legacy client lost its existing candidate predicates: %+v", legacy)
+	if resaved.Revision != saved.Revision || !reflect.DeepEqual(resaved.Bindings[0].CandidateScope, scope) {
+		t.Fatalf("resaving lost its existing candidate predicates: %+v", resaved)
 	}
 	modified := *scope
 	modified.FieldConditions = []crossspacemodel.CrossSpaceCandidateFieldCondition{{FieldID: "priority", Kind: "select", Operator: "eq", Value: "normal"}}
@@ -135,7 +135,7 @@ func TestProjectCrossSpaceCandidateFieldsOnPostgres(t *testing.T) {
 	if updated.Revision != saved.Revision+1 || !reflect.DeepEqual(updated.Bindings[0].CandidateScope, scope) {
 		t.Fatalf("changing a builtin condition did not preserve unavailable predicates: %+v", updated)
 	}
-	cleared, err := set(updated.Revision, &crossspacemodel.CrossSpaceCandidateScope{})
+	cleared, err := set(updated.Revision, nil)
 	must(t, err)
 	if cleared.Revision != updated.Revision+1 || cleared.Bindings[0].CandidateScope != nil {
 		t.Fatalf("formerly accessible scope could not be cleared: %+v", cleared)

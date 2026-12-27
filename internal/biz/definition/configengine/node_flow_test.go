@@ -58,7 +58,7 @@ func TestNodeCompletionTipsValidation(t *testing.T) {
 
 	// Automatic nodes cannot carry completionTips.
 	autoNode := ProjectWorkflowNode{
-		ID: "auto", Name: "自动", Completion: AutomaticNodeCompletion,
+		ID: "auto", Name: "自动", Completion: AutomaticNodeCompletion, AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal,
 		CompletionTips: "不应出现在自动节点",
 	}
 	if ValidProjectAutomaticNode(autoNode) {

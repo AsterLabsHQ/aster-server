@@ -69,7 +69,7 @@ func TestCrossSpaceFlowExecutionOnPostgres(t *testing.T) {
 	})
 	create := func(projectID, title string) string {
 		t.Helper()
-		record, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), projectID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
+		record, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(owner), projectID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: title}, "")
 		must(t, err)
 		return record.ID
 	}

@@ -1025,7 +1025,7 @@ func memberNotificationNodeLinkVisible(ctx context.Context, access recordAccess,
 		return manages, err
 	}
 	var explicit []string
-	if effectiveNodeAssigneeMode(node) != nodeAssigneeModeRoleLinked {
+	if node.AssigneeMode != nodeAssigneeModeRoleLinked {
 		sets, err := loadRecordNodeAssigneeSets(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
 		if err != nil {
 			return false, err
@@ -1131,7 +1131,7 @@ func recordNodeProjectEditors(ctx context.Context, tx *sql.Tx, tenantID, project
 
 func resolveRecordNodeAssigneesWithReady(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, roles map[string][]string,
 	node configmodel.ProjectWorkflowNode, explicit []string) (map[string]bool, bool, error) {
-	mode := effectiveNodeAssigneeMode(node)
+	mode := node.AssigneeMode
 	selected := explicit
 	if mode == nodeAssigneeModeRoleLinked {
 		selected = nil

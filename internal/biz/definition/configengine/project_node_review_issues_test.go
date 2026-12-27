@@ -20,7 +20,7 @@ func TestProjectNodeReviewIssuesConfiguration(t *testing.T) {
 		Relations: []Relation{{ID: "tracks", SourceTypeID: "issue", TargetTypeID: "request"}},
 		Workflows: []ProjectWorkflow{{ID: "flow", InitialStatusID: "todo", Statuses: defaultWorkflow().Statuses,
 			NodeFlow: &ProjectNodeFlow{StartNodeID: "review", InProgressStatusID: "in_progress", CompletedStatusID: "done",
-				Nodes: []ProjectWorkflowNode{{ID: "review", Name: "Review", Completion: "any", RoleIDs: []string{"reviewer"}, Issues: issues}},
+				Nodes: []ProjectWorkflowNode{{ID: "review", Name: "Review", Completion: "any", AssigneeMode: NodeAssigneeModeRoleLinked, DefaultScheduleMode: NodeScheduleModeNodeTotal, RoleIDs: []string{"reviewer"}, Issues: issues}},
 			}}},
 	}
 	if err := validateProjectPublication(config); err != nil {

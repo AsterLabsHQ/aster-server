@@ -77,9 +77,7 @@ func TestHandoverDecision(t *testing.T) {
 		{"linked role", all, func(i *HandoverItem) {
 			i.Nodes[0].Chosen, i.Nodes[0].Mode, i.CanOwnNode = false, NodeAssigneeModeRoleLinked, false
 		}, "handover_role_forbidden"},
-		{"legacy empty mode linked role", all, func(i *HandoverItem) {
-			i.Nodes[0].Chosen, i.Nodes[0].Mode, i.CanOwnNode = false, "", false
-		}, "handover_role_forbidden"},
+		{"chosen linked role", all, func(i *HandoverItem) { i.Nodes[0].Mode = NodeAssigneeModeRoleLinked }, "node_assignees_edit_forbidden"},
 		{"chosen automatic node", all, func(i *HandoverItem) {
 			i.Nodes[0].Mode, i.Nodes[0].Automatic = NodeAssigneeModeDirect, true
 		}, "node_assignees_edit_forbidden"},
@@ -106,10 +104,10 @@ func TestHandoverDecision(t *testing.T) {
 	}
 	linkedSole := HandoverItem{
 		HasRole: true, CanOwnNode: true, Visible: true,
-		Nodes: []HandoverNode{{ID: "review", Mode: "", SourceRole: true, State: NodeActive}},
+		Nodes: []HandoverNode{{ID: "review", Mode: NodeAssigneeModeRoleLinked, SourceRole: true, State: NodeActive}},
 	}
 	if d := linkedSole.Decide(MemberHandoverInput{Kinds: []string{HandoverRoles}}); !d.Roles || !d.SoleActive || d.NodeOwner || d.Rejection != nil {
-		t.Fatalf("legacy role-linked sole active = %+v", d)
+		t.Fatalf("role-linked sole active = %+v", d)
 	}
 	linkedSole.Nodes[0].OtherOwner = true
 	if d := linkedSole.Decide(MemberHandoverInput{Kinds: []string{HandoverRoles}}); d.SoleActive || d.Rejection != nil {

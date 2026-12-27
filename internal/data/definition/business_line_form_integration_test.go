@@ -105,7 +105,7 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 		if input.TypeID == "" {
 			input.TypeID = "issue"
 		}
-		return repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, input, key)
+		return repo.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, input, key)
 	}
 	baseInput := workitemmodel.CreateWorkItemInput{ExpectedBusinessLineDirectoryRevision: &firstDirectory.Revision}
 	first, err := create(baseInput, "implicit-business-line")
@@ -158,11 +158,11 @@ func TestBusinessLineCreateFormAcrossCreationPathsOnPostgres(t *testing.T) {
 	})
 	rule := automationmodel.AutomationRuleInput{Name: "生成值班事项", Enabled: true, InstallationID: automation.Installation.ID,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"},
-		Action:  automationmodel.AutomationAction{Kind: "create_record", TypeID: "guarded-task", Title: "自动工作项"},
+		Actions: []automationmodel.AutomationAction{{Kind: "create_record", TypeID: "guarded-task", Title: "自动工作项"}},
 	}
 	_, err = repo.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "spawn", rule)
 	requireStatus(t, err, http.StatusBadRequest)
-	rule.Action.TypeID = "task"
+	rule.Actions[0].TypeID = "task"
 	_, err = repo.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "spawn", rule)
 	must(t, err)
 	created, err := create(workitemmodel.CreateWorkItemInput{}, "automation-trigger")

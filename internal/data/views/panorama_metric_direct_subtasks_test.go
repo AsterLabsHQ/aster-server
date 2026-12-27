@@ -38,13 +38,13 @@ func TestPanoramaMetricDirectSubtasksValidation(t *testing.T) {
 }
 
 func TestPanoramaMetricDirectSubtasksSavedQueryEncoding(t *testing.T) {
-	legacy := []byte(`{"object":"work_item_team_workload","measures":[{"id":"workload","operation":"sum","columnId":"allocatedMinutes"}]}`)
+	omitted := []byte(`{"object":"work_item_team_workload","measures":[{"id":"workload","operation":"sum","columnId":"allocatedMinutes"}]}`)
 	disabled := []byte(`{"object":"work_item_team_workload","includeDirectSubtasks":false,"measures":[{"id":"workload","operation":"sum","columnId":"allocatedMinutes"}]}`)
 	enabled := []byte(`{"object":"work_item_team_workload","includeDirectSubtasks":true,"measures":[{"id":"workload","operation":"sum","columnId":"allocatedMinutes"}]}`)
 	for _, test := range []struct {
 		input, expected []byte
 		includes        bool
-	}{{legacy, legacy, false}, {disabled, legacy, false}, {enabled, enabled, true}} {
+	}{{omitted, omitted, false}, {disabled, omitted, false}, {enabled, enabled, true}} {
 		var stored PanoramaMetricQueryInput
 		if err := json.Unmarshal(test.input, &stored); err != nil {
 			t.Fatal(err)
