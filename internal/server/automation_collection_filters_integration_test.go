@@ -257,11 +257,11 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 			t.Fatalf("%s matched %v, want %v", ruleID, got, want)
 		}
 	}
-	verifyPreview := func(ruleID string, want ...string) {
+	verifyPreviewOn := func(filterDate, ruleID string, want ...string) {
 		t.Helper()
 		var result automationmodel.AutomationCollectionPreview
 		must(t, json.Unmarshal(request(http.MethodGet, ruleID+"/collection-preview", nil, http.StatusOK), &result))
-		if result.FilterDate != day || result.NextScheduledFor == nil || result.Truncated {
+		if result.FilterDate != filterDate || result.NextScheduledFor == nil || result.Truncated {
 			t.Fatalf("unexpected relative preview boundary: %+v", result)
 		}
 		var ids []string
@@ -269,6 +269,10 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 			ids = append(ids, sample.RecordID)
 		}
 		assertMatch(ruleID, ids, want...)
+	}
+	verifyPreview := func(ruleID string, want ...string) {
+		t.Helper()
+		verifyPreviewOn(day, ruleID, want...)
 	}
 	verifyPreview("status-window", minimum.ID, maximum.ID)
 	verifyPreview("active-and-present", running.ID)
@@ -278,7 +282,8 @@ func TestAutomationCollectionWorkflowFiltersOnPostgres(t *testing.T) {
 	verifyPreview("node-overdue", running.ID)
 	verifyPreview("node-start-window", running.ID, waiting.ID)
 	verifyPreview("exclude-waived", fresh.ID)
-	verifyPreview("default-transition", task.ID)
+	// Without a relative date condition there is no filter date.
+	verifyPreviewOn("", "default-transition", task.ID)
 
 	next := func(at time.Time) bool {
 		t.Helper()

@@ -65,12 +65,13 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 	fromSource := createRelation("需求所属 Roadmap", source, roadmap, nil)
 	// The second hop is deliberately stored in the opposite direction.
 	fromIteration := createRelation("Roadmap 下的迭代", roadmap, iteration, nil)
+	throughRoadmap := &crossspacemodel.CrossSpaceCandidateScope{
+		SharedPath: &crossspacemodel.CrossSpaceCandidateSharedPath{SourceRelationID: fromSource.ID, TargetRelationID: fromIteration.ID},
+	}
 	_, err = crossSpace.ReplaceProjectCrossSpaceFieldBindings(ctx, crossSpaceActor(admin), source.ID, crossspacemodel.ReplaceProjectCrossSpaceFieldBindingsInput{
 		Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{
 			{TypeID: "bug", FieldID: "roadmap", RelationID: fromSource.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}},
-			{TypeID: "bug", FieldID: "iteration", RelationID: main.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{
-				SharedPath: &crossspacemodel.CrossSpaceCandidateSharedPath{SourceRelationID: fromSource.ID, TargetRelationID: fromIteration.ID},
-			}},
+			{TypeID: "bug", FieldID: "iteration", RelationID: main.ID, CandidateScope: throughRoadmap},
 		},
 	})
 	must(t, err)
@@ -200,7 +201,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 			{TypeID: "bug", FieldID: "roadmap", RelationID: fromSource.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{
 				SharedPath: &crossspacemodel.CrossSpaceCandidateSharedPath{SourceRelationID: main.ID, TargetRelationID: fromIteration.ID},
 			}},
-			{TypeID: "bug", FieldID: "iteration", RelationID: main.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}},
+			{TypeID: "bug", FieldID: "iteration", RelationID: main.ID, CandidateScope: throughRoadmap},
 		},
 	})
 	must(t, err)
@@ -212,7 +213,7 @@ func TestCrossSpaceCandidateSharedPathOnPostgres(t *testing.T) {
 		ExpectedRevision: cycleBindings.Revision,
 		Bindings: []crossspacemodel.ProjectCrossSpaceFieldBinding{
 			{TypeID: "bug", FieldID: "roadmap", RelationID: fromSource.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}},
-			{TypeID: "bug", FieldID: "iteration", RelationID: main.ID, CandidateScope: &crossspacemodel.CrossSpaceCandidateScope{}},
+			{TypeID: "bug", FieldID: "iteration", RelationID: main.ID, CandidateScope: throughRoadmap},
 		},
 	})
 	must(t, err)
