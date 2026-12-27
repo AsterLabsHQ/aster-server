@@ -59,6 +59,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | metric_board | lookup | tenant | member, installation | work_items:read | Admit the subject before resolving the board home; live container and board access are checked separately | active | concealed | — |
 | metric_board | read | project | member, installation | work_items:read | Current project and board access. Installations may read project-visible boards with a live project grant | active | concealed | — |
 | metric_board | read_space | space | member | — | Current effective space membership and board access | active or eligible soft deleted | concealed | — |
+| metric_chart | preview | project view or metric board | member | — | Require chart creation authority on the owner and read access to the proposed sources and fields | active | forbidden | Evaluate current visible records in one read-only snapshot |
 | metric_chart | read | view, board or work item | member, installation | work_items:read | Read chart owner and authorized sources and fields | active | omitted | — |
 | metric_chart | read_panorama_host | space | installation | work_items:read | A current installation may resolve a public shared host for a saved chart; published source authority is checked separately | active | concealed | — |
 | metric_chart | read_sources | project | member, installation | work_items:read | Resolve live project membership or installation grants for each selected source, then apply type and field policy | active | omitted | — |
@@ -270,6 +271,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/metric-boards/{boardId}/charts/{chartId}:drilldown` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | POST | `/open/v1/metric-boards/{boardId}/charts/{chartId}:query` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | POST | `/open/v1/metric-boards/{boardId}/charts/{chartId}:restore` | member-only | member-session, member-token | — |
+| POST | `/open/v1/metric-boards/{boardId}/charts:preview` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/metric-boards/{boardId}:restore` | member-only | member-session, member-token | — |
 | GET | `/open/v1/metric-chart-snapshots/{snapshotId}` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | POST | `/open/v1/metric-chart-snapshots:history` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
@@ -561,6 +563,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:drilldown` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | POST | `/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:query` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | POST | `/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:restore` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/views/{viewId}/charts:preview` | member-only | member-session, member-token (human or agent) | — |
 | PATCH | `/open/v1/projects/{projectId}/views/{viewId}/fixed-membership` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | POST | `/open/v1/projects/{projectId}/views/{viewId}/records:query-tree` | installation | member-session, member-token (human or agent), installation-token | work_items:read |

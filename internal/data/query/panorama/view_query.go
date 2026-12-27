@@ -1112,7 +1112,7 @@ func loadWorkItemRevisionScope(ctx context.Context, tx *sql.Tx, subject authz.Su
 				=(r.tenant_id,r.project_id,r.id,role.item->>'id')
 			WHERE NOT (COALESCE(r.inactive_role_ids,'[]'::jsonb) ? (role.item->>'id'))
 		), '[]'::jsonb) ELSE '[]'::jsonb END,
-		` + authzsql.SprintRevision(authzsql.Table("r"), authzsql.Param(5), authzsql.Ref("target.admin")) + `
+		` + statussql.SprintClocks + authzsql.RowVisible(authzsql.Table("sprint"), authzsql.Param(5), authzsql.Ref("target.admin"), authzsql.Active) + statussql.SprintClocksEnd + `
 		FROM unnest($2::text[],$3::uuid[],$4::boolean[]) AS target(project_id,id,admin)
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,target.project_id,target.id)
 		JOIN project_record_flows pinned ON (pinned.tenant_id,pinned.project_id,pinned.config_revision,pinned.type_id,pinned.flow_key)

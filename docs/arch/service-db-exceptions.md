@@ -47,7 +47,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## insights
 
-本服务 21 张，跨服务只读 51 张，例外 14 张（写入 2 张，锁定读取 12 张）。
+本服务 21 张，跨服务只读 52 张，例外 14 张（写入 2 张，锁定读取 12 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |
@@ -68,7 +68,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## planning
 
-本服务 30 张，跨服务只读 39 张，例外 50 张（写入 34 张，锁定读取 20 张）。
+本服务 30 张，跨服务只读 39 张，例外 51 张（写入 35 张，锁定读取 20 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |
@@ -113,6 +113,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `record_node_intents` | workitem | SU | C3 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
 | `record_node_roster_stamps` | workitem | SIU | C3 | `SQL advance_record_node_roster_stamp` |
 | `record_role_assignments` | workitem | SID | C3 | `data/workitem.recordAssignmentWriter.ReplaceRecordRoleAssignmentsTx` |
+| `record_sprint_clocks` | workitem | SIU | C3 | `data/workitem.advanceSprintClocks` |
 | `records` | workitem | SIUL | C3 scope-lock | `data/agent.runTarget.lockRecord`、`data/automation.dateProjectionWriter.RefreshPlanNodeDatesTx`、`data/planning.createRecordPlanBaselineInTx`、`data/planning.lockRecordMutableForBaseline`、`data/planning.lockScheduleRecords`、`data/workitem.lockActiveSprintRowTx`、`data/workitem.recordCommandWriter.BumpRecordRevisionTx`、`data/workitem.recordCommandWriter.CreateRecordTx`、`data/workitem.recordCommandWriter.TouchRecordRevisionTx`、`data/workitem.recordCommandWriter.UpdateDeliverableNodeStatusTx`、`data/workitem.recordCommandWriter.UpdateRecordTx` |
 | `search_documents` | insights | SIUD | C5 | `data/search.upsertSearchDocuments` |
 | `space_business_line_directories` | project | SL | scope-lock | `data/workitem.readCreateBusinessLineDirectoryRevision`、`data/workitem.resolveBusinessLineNodeGrant`、`data/workitem.resolveRecordBusinessLine` |
@@ -125,7 +126,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## project
 
-本服务 37 张，跨服务只读 50 张，例外 75 张（写入 65 张，锁定读取 18 张）。
+本服务 37 张，跨服务只读 50 张，例外 76 张（写入 66 张，锁定读取 18 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |
@@ -193,6 +194,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `record_presets` | workitem | SD | C2 | `data/workitem.DeleteRecordPresetsForTypesTx` |
 | `record_review_issues` | workitem | SU | C2 | `data/review.MoveReviewIssueGatesTx` |
 | `record_role_assignments` | workitem | SID | C1/C2 | `data/workitem.recordAssignmentWriter.RemoveMemberRecordRolesTx`、`data/workitem.recordAssignmentWriter.ReplaceRecordRoleAssignmentsTx` |
+| `record_sprint_clocks` | workitem | SIU | C2 | `data/workitem.advanceSprintClocks` |
 | `records` | workitem | SIUL | C2 scope-lock | `data/agent.runTarget.lockRecord`、`data/automation.dateProjectionWriter.RefreshPlanNodeDatesTx`、`data/workitem.ClearInactiveMemberAssignmentsTx`、`data/workitem.ClearMemberNodeAssigneesTx`、`data/workitem.ClearMemberRecordRolesTx`、`data/workitem.lockActiveSprintRowTx`、`data/workitem.lockSharedAutomationWorkerSource`、`data/workitem.recordAccess.lockOrdinaryRecordWrite`、`data/workitem.recordCommandWriter.BumpRecordRevisionTx`、`data/workitem.recordCommandWriter.CreateRecordTx`、`data/workitem.recordCommandWriter.IncrementRecordRevisionTx`、`data/workitem.recordCommandWriter.TouchRecordRevisionTx`、`data/workitem.recordCommandWriter.UpdateDeliverableNodeStatusTx`、`data/workitem.recordCommandWriter.UpdateRecordTx` |
 | `search_documents` | insights | SIUD | C5 | `data/search.upsertSearchDocuments` |
 | `sprint_scope_entries` | workitem | SIUD | C2 | `data/workitem.addActiveSprintScopeItemTx`、`data/workitem.closeActiveSprintScopeItemTx`、`data/workitem.completeSprintScopeTx`、`data/workitem.reopenSprintScopeTx`、`data/workitem.startSprintScopeTx`、`data/workitem.syncSprintScopeOnStatusChangeTx` |
@@ -212,7 +214,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## workitem
 
-本服务 40 张，跨服务只读 45 张，例外 52 张（写入 38 张，锁定读取 20 张）。
+本服务 41 张，跨服务只读 45 张，例外 52 张（写入 38 张，锁定读取 20 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |

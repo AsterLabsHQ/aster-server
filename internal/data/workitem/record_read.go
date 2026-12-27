@@ -382,7 +382,17 @@ func (s *Service) Record(ctx context.Context, actor workitembiz.Actor, projectID
 		if err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT `+statussql.Color+`, `+authzsql.VisibleSprintID(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5))+`
+		if err := tx.QueryRowContext(ctx, `SELECT `+statussql.Color+`, COALESCE((
+				SELECT sprint.id::text FROM record_links membership
+				JOIN records sprint ON (sprint.tenant_id,sprint.project_id,sprint.id)=(membership.tenant_id,membership.project_id,
+					CASE WHEN membership.source_id=r.id THEN membership.target_id ELSE membership.source_id END)
+				JOIN projects project ON (project.tenant_id,project.id)=(sprint.tenant_id,sprint.project_id)
+				JOIN project_config_revisions config ON (config.tenant_id,config.project_id,config.revision)=
+					(project.tenant_id,project.id,project.current_config_revision)
+				WHERE (membership.tenant_id,membership.project_id)=(r.tenant_id,r.project_id) AND (membership.source_id=r.id OR membership.target_id=r.id)
+				AND EXISTS (SELECT 1 FROM jsonb_array_elements(config.definition->'types') AS kind(def)
+					WHERE kind.def->>'id'=sprint.type_id AND (kind.def#>'{sprint,itemRelationIds}') ? membership.relation_id)
+				AND `+authzsql.RowVisible(authzsql.Table("sprint"), authzsql.Param(4), authzsql.Param(5), authzsql.Active)+` LIMIT 1), '')
 			FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`,
 			actor.TenantID(), projectID, record.ID, access.memberID(), access.admin).Scan(&record.StatusColor, &record.SprintID); err != nil {
 			return err

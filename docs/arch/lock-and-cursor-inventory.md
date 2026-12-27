@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 310 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 311 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -108,13 +108,13 @@
 | [internal/data/identity/identity_connections.go:585](../../internal/data/identity/identity_connections.go#L585) | `OperatorDisableSSORequired` | `FOR NO KEY UPDATE` |
 | [internal/data/identity/identity_connections.go:722](../../internal/data/identity/identity_connections.go#L722) | `VerifyTenantDomain` | `FOR UPDATE` |
 | [internal/data/identity/identity_connections.go:785](../../internal/data/identity/identity_connections.go#L785) | `VerifyTenantDomain` | `FOR UPDATE` |
-| [internal/data/identity/invitations.go:476](../../internal/data/identity/invitations.go#L476) | `ResendTenantInvitation` | `FOR UPDATE OF i` |
-| [internal/data/identity/invitations.go:552](../../internal/data/identity/invitations.go#L552) | `RevokeTenantInvitation` | `FOR UPDATE` |
-| [internal/data/identity/invitations.go:692](../../internal/data/identity/invitations.go#L692) | `AcceptAccountInvitation` | `FOR NO KEY UPDATE` |
-| [internal/data/identity/invitations.go:699](../../internal/data/identity/invitations.go#L699) | `AcceptAccountInvitation` | `FOR NO KEY UPDATE` |
-| [internal/data/identity/invitations.go:714](../../internal/data/identity/invitations.go#L714) | `AcceptAccountInvitation` | `FOR UPDATE` |
-| [internal/data/identity/invitations.go:832](../../internal/data/identity/invitations.go#L832) | `DeclineAccountInvitation` | `FOR NO KEY UPDATE` |
-| [internal/data/identity/invitations.go:846](../../internal/data/identity/invitations.go#L846) | `DeclineAccountInvitation` | `FOR UPDATE` |
+| [internal/data/identity/invitations.go:479](../../internal/data/identity/invitations.go#L479) | `ResendTenantInvitation` | `FOR UPDATE OF i` |
+| [internal/data/identity/invitations.go:555](../../internal/data/identity/invitations.go#L555) | `RevokeTenantInvitation` | `FOR UPDATE` |
+| [internal/data/identity/invitations.go:695](../../internal/data/identity/invitations.go#L695) | `AcceptAccountInvitation` | `FOR NO KEY UPDATE` |
+| [internal/data/identity/invitations.go:702](../../internal/data/identity/invitations.go#L702) | `AcceptAccountInvitation` | `FOR NO KEY UPDATE` |
+| [internal/data/identity/invitations.go:717](../../internal/data/identity/invitations.go#L717) | `AcceptAccountInvitation` | `FOR UPDATE` |
+| [internal/data/identity/invitations.go:831](../../internal/data/identity/invitations.go#L831) | `DeclineAccountInvitation` | `FOR NO KEY UPDATE` |
+| [internal/data/identity/invitations.go:845](../../internal/data/identity/invitations.go#L845) | `DeclineAccountInvitation` | `FOR UPDATE` |
 | [internal/data/identity/member_access_tokens.go:107](../../internal/data/identity/member_access_tokens.go#L107) | `lockMemberAccessTokenActorAccount` | `FOR NO KEY UPDATE OF account` |
 | [internal/data/identity/member_login.go:139](../../internal/data/identity/member_login.go#L139) | `IssueSignInTicket` | `FOR SHARE OF s` |
 | [internal/data/identity/member_login.go:181](../../internal/data/identity/member_login.go#L181) | `IssueSignInTicket` | `FOR UPDATE` |
@@ -227,9 +227,9 @@
 | [internal/data/planning/record_plan_schedule_undo.go:224](../../internal/data/planning/record_plan_schedule_undo.go#L224) | `loadRecordPlanScheduleApplication` | `FOR UPDATE` |
 | [internal/data/planning/service.go:281](../../internal/data/planning/service.go#L281) | `lockTenantDirectoryTx` | `FOR NO KEY UPDATE` |
 | [internal/data/planning/service.go:283](../../internal/data/planning/service.go#L283) | `lockTenantDirectoryTx` | `FOR SHARE` |
-| [internal/data/planning/work_calendar.go:330](../../internal/data/planning/work_calendar.go#L330) | `authorizeMemberWorkTimeTx` | `FOR SHARE` |
-| [internal/data/planning/work_calendar.go:368](../../internal/data/planning/work_calendar.go#L368) | `loadMemberWorkTimeTx` | `FOR UPDATE` |
-| [internal/data/planning/work_time_entries.go:569](../../internal/data/planning/work_time_entries.go#L569) | `lockWorkTimeDailyLimitTx` | `pg_advisory_xact_lock($1::integer,` |
+| [internal/data/planning/work_calendar.go:323](../../internal/data/planning/work_calendar.go#L323) | `authorizeMemberWorkTimeTx` | `FOR SHARE` |
+| [internal/data/planning/work_calendar.go:361](../../internal/data/planning/work_calendar.go#L361) | `loadMemberWorkTimeTx` | `FOR UPDATE` |
+| [internal/data/planning/work_time_entries.go:570](../../internal/data/planning/work_time_entries.go#L570) | `lockWorkTimeDailyLimitTx` | `pg_advisory_xact_lock($1::integer,` |
 | [internal/data/query/metrics/notification_digest.go:270](../../internal/data/query/metrics/notification_digest.go#L270) | `lockDigestInstallationProjects` | `FOR SHARE OF g` |
 | [internal/data/query/metrics/notification_digest.go:289](../../internal/data/query/metrics/notification_digest.go#L289) | `lockDigestPublisherProjects` | `FOR SHARE OF m` |
 | [internal/data/query/panorama/view_commands.go:276](../../internal/data/query/panorama/view_commands.go#L276) | `lockPanoramaProjectsForWrite` | `FOR UPDATE` |
@@ -272,17 +272,18 @@
 | [internal/data/views/service.go:323](../../internal/data/views/service.go#L323) | `lockTenantDirectory` | `FOR SHARE` |
 | [internal/data/views/service.go:356](../../internal/data/views/service.go#L356) | `spaceAccess` | `FOR UPDATE OF s` |
 | [internal/data/views/status_spans.go:176](../../internal/data/views/status_spans.go#L176) | `advanceStatusSpansTx` | `FOR UPDATE` |
-| [internal/data/workitem/access.go:49](../../internal/data/workitem/access.go#L49) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
-| [internal/data/workitem/access.go:51](../../internal/data/workitem/access.go#L51) | `lockTenantDirectory` | `FOR SHARE` |
-| [internal/data/workitem/access.go:172](../../internal/data/workitem/access.go#L172) | `appInstallationAccessWithLock` | `FOR SHARE` |
-| [internal/data/workitem/access.go:174](../../internal/data/workitem/access.go#L174) | `appInstallationAccessWithLock` | `FOR UPDATE` |
-| [internal/data/workitem/access.go:225](../../internal/data/workitem/access.go#L225) | `applicationProjectRevisionWithLock` | `FOR SHARE OF p` |
-| [internal/data/workitem/access.go:227](../../internal/data/workitem/access.go#L227) | `applicationProjectRevisionWithLock` | `FOR UPDATE OF p` |
-| [internal/data/workitem/access.go:254](../../internal/data/workitem/access.go#L254) | `applicationProjectRevisionWithLock` | `FOR SHARE OF grant_role` |
-| [internal/data/workitem/access.go:460](../../internal/data/workitem/access.go#L460) | `lockOrdinaryRecordWrite` | `FOR NO KEY UPDATE OF r` |
-| [internal/data/workitem/access.go:549](../../internal/data/workitem/access.go#L549) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
+| [internal/data/workitem/access.go:50](../../internal/data/workitem/access.go#L50) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
+| [internal/data/workitem/access.go:52](../../internal/data/workitem/access.go#L52) | `lockTenantDirectory` | `FOR SHARE` |
+| [internal/data/workitem/access.go:173](../../internal/data/workitem/access.go#L173) | `appInstallationAccessWithLock` | `FOR SHARE` |
+| [internal/data/workitem/access.go:175](../../internal/data/workitem/access.go#L175) | `appInstallationAccessWithLock` | `FOR UPDATE` |
+| [internal/data/workitem/access.go:226](../../internal/data/workitem/access.go#L226) | `applicationProjectRevisionWithLock` | `FOR SHARE OF p` |
+| [internal/data/workitem/access.go:228](../../internal/data/workitem/access.go#L228) | `applicationProjectRevisionWithLock` | `FOR UPDATE OF p` |
+| [internal/data/workitem/access.go:255](../../internal/data/workitem/access.go#L255) | `applicationProjectRevisionWithLock` | `FOR SHARE OF grant_role` |
+| [internal/data/workitem/access.go:461](../../internal/data/workitem/access.go#L461) | `lockOrdinaryRecordWrite` | `FOR NO KEY UPDATE OF r` |
+| [internal/data/workitem/access.go:550](../../internal/data/workitem/access.go#L550) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
 | [internal/data/workitem/attachments.go:31](../../internal/data/workitem/attachments.go#L31) | `fileGrantID` | `FOR SHARE` |
 | [internal/data/workitem/automation_worker_access.go:64](../../internal/data/workitem/automation_worker_access.go#L64) | `lockSharedAutomationWorkerSource` | `FOR SHARE OF r` |
+| [internal/data/workitem/batch_edits.go:105](../../internal/data/workitem/batch_edits.go#L105) | `lockBatchRecords` | `FOR NO KEY UPDATE` |
 | [internal/data/workitem/comment_files.go:122](../../internal/data/workitem/comment_files.go#L122) | `CleanupOrphanedCommentFiles` | `FOR UPDATE OF b SKIP LOCKED` |
 | [internal/data/workitem/cross_space_link_write_access.go:98](../../internal/data/workitem/cross_space_link_write_access.go#L98) | `lockCrossSpaceLinkWriteProjects` | `FOR UPDATE OF p` |
 | [internal/data/workitem/development_links.go:180](../../internal/data/workitem/development_links.go#L180) | `refreshDevelopmentLink` | `FOR UPDATE` |
@@ -300,10 +301,10 @@
 | [internal/data/workitem/record_access_writes.go:461](../../internal/data/workitem/record_access_writes.go#L461) | `manageProjectConfiguration` | `FOR UPDATE OF p` |
 | [internal/data/workitem/record_access_writes.go:482](../../internal/data/workitem/record_access_writes.go#L482) | `manageProjectConfiguration` | `FOR UPDATE` |
 | [internal/data/workitem/record_automation.go:192](../../internal/data/workitem/record_automation.go#L192) | `automationAssigneeIDs` | `FOR SHARE OF m, u NOWAIT` |
-| [internal/data/workitem/record_batch_job.go:310](../../internal/data/workitem/record_batch_job.go#L310) | `CancelRecordBatch` | `FOR UPDATE` |
-| [internal/data/workitem/record_batch_job.go:393](../../internal/data/workitem/record_batch_job.go#L393) | `claimRecordBatch` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/workitem/record_batch_job.go:464](../../internal/data/workitem/record_batch_job.go#L464) | `runRecordBatch` | `FOR UPDATE` |
-| [internal/data/workitem/record_batch_job.go:673](../../internal/data/workitem/record_batch_job.go#L673) | `CleanupExpiredRecordBatches` | `FOR UPDATE SKIP LOCKED) due` |
+| [internal/data/workitem/record_batch_job.go:314](../../internal/data/workitem/record_batch_job.go#L314) | `CancelRecordBatch` | `FOR UPDATE` |
+| [internal/data/workitem/record_batch_job.go:397](../../internal/data/workitem/record_batch_job.go#L397) | `claimRecordBatch` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/workitem/record_batch_job.go:468](../../internal/data/workitem/record_batch_job.go#L468) | `runRecordBatch` | `FOR UPDATE` |
+| [internal/data/workitem/record_batch_job.go:682](../../internal/data/workitem/record_batch_job.go#L682) | `CleanupExpiredRecordBatches` | `FOR UPDATE SKIP LOCKED) due` |
 | [internal/data/workitem/record_batch_node_action.go:699](../../internal/data/workitem/record_batch_node_action.go#L699) | `readNodeIntentMemberFence` | `FOR SHARE OF s` |
 | [internal/data/workitem/record_batch_node_action.go:723](../../internal/data/workitem/record_batch_node_action.go#L723) | `readNodeIntentMemberFence` | `FOR SHARE OF member,account` |
 | [internal/data/workitem/record_business_line.go:138](../../internal/data/workitem/record_business_line.go#L138) | `readCreateBusinessLineDirectoryRevision` | `FOR SHARE` |
@@ -312,7 +313,7 @@
 | [internal/data/workitem/record_copy.go:382](../../internal/data/workitem/record_copy.go#L382) | `loadCopyableSubtasks` | `FOR SHARE OF r` |
 | [internal/data/workitem/record_cross_space.go:304](../../internal/data/workitem/record_cross_space.go#L304) | `sqlLockCreationProjectShare` | `FOR SHARE OF p` |
 | [internal/data/workitem/record_cross_space.go:305](../../internal/data/workitem/record_cross_space.go#L305) | `sqlLockCreationProjectUpdate` | `FOR UPDATE OF p` |
-| [internal/data/workitem/sprint_scope.go:321](../../internal/data/workitem/sprint_scope.go#L321) | `lockActiveSprintRowTx` | `FOR NO KEY UPDATE OF sprint` |
+| [internal/data/workitem/sprint_scope.go:320](../../internal/data/workitem/sprint_scope.go#L320) | `lockActiveSprintRowTx` | `FOR NO KEY UPDATE OF sprint` |
 | [test/testworld/identityfixture/tenant_admin.go:15](../../test/testworld/identityfixture/tenant_admin.go#L15) | `BootstrapTenantAdmin` | `FOR NO KEY UPDATE` |
 
 ## 命名的游标编解码入口
@@ -326,17 +327,17 @@
 | [internal/data/definition/permission_group_usage.go:112](../../internal/data/definition/permission_group_usage.go#L112) | `decodePermissionGroupUsageCursor` |
 | [internal/data/definition/space_access_request_query.go:105](../../internal/data/definition/space_access_request_query.go#L105) | `decodeSpaceAccessRequestPosition` |
 | [internal/data/definition/space_audit.go:106](../../internal/data/definition/space_audit.go#L106) | `decodeSpaceAuditPosition` |
-| [internal/data/identity/invitations.go:110](../../internal/data/identity/invitations.go#L110) | `decodeTenantInvitationCursor` |
+| [internal/data/identity/invitations.go:113](../../internal/data/identity/invitations.go#L113) | `decodeTenantInvitationCursor` |
 | [internal/data/notification/member_notifications.go:488](../../internal/data/notification/member_notifications.go#L488) | `decodeMemberNotificationPosition` |
 | [internal/data/openplatform/event_subscription_cursor.go:86](../../internal/data/openplatform/event_subscription_cursor.go#L86) | `encodeEventCursor` |
 | [internal/data/openplatform/event_subscription_cursor.go:131](../../internal/data/openplatform/event_subscription_cursor.go#L131) | `decodeEventCursor` |
 | [internal/data/planning/cross_project_plan_dependency_query.go:93](../../internal/data/planning/cross_project_plan_dependency_query.go#L93) | `encodeCrossProjectPlanDependencyPosition` |
-| [internal/data/planning/work_time_entries.go:700](../../internal/data/planning/work_time_entries.go#L700) | `encodeWorkTimeEntryCursor` |
-| [internal/data/planning/work_time_entries.go:708](../../internal/data/planning/work_time_entries.go#L708) | `decodeWorkTimeEntryCursor` |
-| [internal/data/query/metrics/drilldown_sql.go:31](../../internal/data/query/metrics/drilldown_sql.go#L31) | `encodeMetricCursor` |
-| [internal/data/query/metrics/drilldown_sql.go:36](../../internal/data/query/metrics/drilldown_sql.go#L36) | `decodeMetricOperationCursor` |
-| [internal/data/query/panorama/view_query.go:1185](../../internal/data/query/panorama/view_query.go#L1185) | `encodePanoramaViewCursor` |
-| [internal/data/query/panorama/view_query.go:1199](../../internal/data/query/panorama/view_query.go#L1199) | `decodePanoramaViewCursor` |
+| [internal/data/planning/work_time_entries.go:701](../../internal/data/planning/work_time_entries.go#L701) | `encodeWorkTimeEntryCursor` |
+| [internal/data/planning/work_time_entries.go:709](../../internal/data/planning/work_time_entries.go#L709) | `decodeWorkTimeEntryCursor` |
+| [internal/data/query/metrics/drilldown_sql.go:32](../../internal/data/query/metrics/drilldown_sql.go#L32) | `encodeMetricCursor` |
+| [internal/data/query/metrics/drilldown_sql.go:37](../../internal/data/query/metrics/drilldown_sql.go#L37) | `decodeMetricOperationCursor` |
+| [internal/data/query/panorama/view_query.go:1189](../../internal/data/query/panorama/view_query.go#L1189) | `encodePanoramaViewCursor` |
+| [internal/data/query/panorama/view_query.go:1203](../../internal/data/query/panorama/view_query.go#L1203) | `decodePanoramaViewCursor` |
 | [internal/data/query/panorama/workload_timeline.go:1053](../../internal/data/query/panorama/workload_timeline.go#L1053) | `encodePanoramaWorkloadTimelineCursor` |
 | [internal/data/query/panorama/workload_timeline.go:1061](../../internal/data/query/panorama/workload_timeline.go#L1061) | `decodePanoramaWorkloadTimelineCursor` |
 | [internal/data/query/search/types.go:157](../../internal/data/query/search/types.go#L157) | `decodeSearchPosition` |
@@ -350,13 +351,13 @@
 | [internal/data/query/workitem/cross_project.go:1031](../../internal/data/query/workitem/cross_project.go#L1031) | `decodeCrossProjectRecordCursor` |
 | [internal/data/query/workitem/history.go:100](../../internal/data/query/workitem/history.go#L100) | `decodeRecordHistoryQueryPosition` |
 | [internal/data/query/workitem/presets.go:50](../../internal/data/query/workitem/presets.go#L50) | `encodeRecordPresetCursor` |
-| [internal/data/query/workitem/query_sql.go:294](../../internal/data/query/workitem/query_sql.go#L294) | `encodeRecordQueryCursor` |
-| [internal/data/query/workitem/query_sql.go:312](../../internal/data/query/workitem/query_sql.go#L312) | `decodeRecordQueryCursor` |
+| [internal/data/query/workitem/query_sql.go:295](../../internal/data/query/workitem/query_sql.go#L295) | `encodeRecordQueryCursor` |
+| [internal/data/query/workitem/query_sql.go:313](../../internal/data/query/workitem/query_sql.go#L313) | `decodeRecordQueryCursor` |
 | [internal/data/query/workitem/sprints.go:81](../../internal/data/query/workitem/sprints.go#L81) | `encodeSprintListCursor` |
 | [internal/data/review/issues.go:329](../../internal/data/review/issues.go#L329) | `decodeReviewIssueCursor` |
 | [internal/data/workitem/link_filter.go:128](../../internal/data/workitem/link_filter.go#L128) | `encodeRecordCandidateCursor` |
 | [internal/data/workitem/link_filter.go:137](../../internal/data/workitem/link_filter.go#L137) | `decodeRecordCandidateCursor` |
-| [internal/data/workitem/link_query.go:233](../../internal/data/workitem/link_query.go#L233) | `encodeRecordLinkCursor` |
-| [internal/data/workitem/link_query.go:239](../../internal/data/workitem/link_query.go#L239) | `decodeRecordLinkCursor` |
-| [internal/data/workitem/related_view_read.go:252](../../internal/data/workitem/related_view_read.go#L252) | `decodeDetailRelatedPosition` |
+| [internal/data/workitem/link_query.go:225](../../internal/data/workitem/link_query.go#L225) | `encodeRecordLinkCursor` |
+| [internal/data/workitem/link_query.go:231](../../internal/data/workitem/link_query.go#L231) | `decodeRecordLinkCursor` |
+| [internal/data/workitem/related_view_read.go:256](../../internal/data/workitem/related_view_read.go#L256) | `decodeDetailRelatedPosition` |
 | [internal/data/workitem/service.go:388](../../internal/data/workitem/service.go#L388) | `decodeRecordHistoryPosition` |

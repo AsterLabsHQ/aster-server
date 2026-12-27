@@ -2192,6 +2192,7 @@ sql_reads:
         - record_node_assignees
         - record_node_attempts
         - record_role_assignments
+        - record_sprint_clocks
         - record_workflow_migrations
         - records
   internal/data/query/schedule:
@@ -2293,6 +2294,7 @@ sql_reads:
         - record_assignment_clocks
         - record_field_clocks
         - record_links
+        - record_sprint_clocks
         - records
   internal/data/query/workitem:
     service: workitem

@@ -15,6 +15,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filtersql"
+	"github.com/AsterLabsHQ/aster-server/internal/data/statussql"
 )
 
 type treeLevelSpec struct {
@@ -1659,7 +1660,7 @@ func (access readAccess) loadWorkItemRevisions(ctx context.Context, ids []string
 				=(r.tenant_id,r.project_id,r.id,role.item->>'id')
 			WHERE NOT (COALESCE(r.inactive_role_ids,'[]'::jsonb) ? (role.item->>'id'))
 		), '[]'::jsonb) ELSE '[]'::jsonb END,
-		` + authzsql.SprintRevision(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5)) + `
+		` + statussql.SprintClocks + authzsql.RowVisible(authzsql.Table("sprint"), authzsql.Param(4), authzsql.Param(5), authzsql.Active) + statussql.SprintClocksEnd + `
 		FROM unnest($3::uuid[]) AS target(id)
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,target.id)
 		JOIN project_record_flows pinned ON (pinned.tenant_id,pinned.project_id,pinned.config_revision,pinned.type_id,pinned.flow_key)
