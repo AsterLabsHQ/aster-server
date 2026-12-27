@@ -205,6 +205,11 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `tenants` | identity | SL | B2-L1 | `data/agent.runTarget.lockMembers`、`data/definition.lockTenantDirectory`、`data/identity.lockTenantDirectory`、`data/planning.lockTenantDirectoryTx`、`data/workitem.lockTenantDirectory` |
 | `users` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities`、`data/workitem.automationAssigneeIDs`、`data/workitem.lockTenantAdminSubject` |
 
+## relay_v2
+
+本服务 0 张，跨服务只读 0 张，例外 0 张（写入 0 张，锁定读取 0 张）。
+
+
 ## workitem
 
 本服务 40 张，跨服务只读 45 张，例外 52 张（写入 38 张，锁定读取 20 张）。

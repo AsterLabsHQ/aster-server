@@ -736,6 +736,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | `ones project-events` | worker | Runtime database role and Kafka consume authority over the configured internal topic. |
 | `ones rebuild-event-projection` | operator | Runtime database role. Rebuild internal activity projections from previously published event rows. |
 | `ones relay-events` | worker | Runtime database role and Kafka produce authority over the configured internal topic. |
+| `ones relay-messages` | worker | Dedicated relay database role and Kafka produce authority over the destination topics of queued messages. |
 | `ones run-automation` | worker | Runtime database role. Run event, deadline, recurring deadline, dwell, collection and metric digest work under current installation and publisher authority. |
 | `ones run-file-jobs` | worker | Runtime database role and private object storage. Process authorized multipart sessions, verify content hashes and reclaim unbound files under fenced leases. |
 | `ones run-media-jobs` | worker | Runtime database role, private storage and coordinator mTLS certificate. Process approved media recipes under fenced leases without direct runtime access. |

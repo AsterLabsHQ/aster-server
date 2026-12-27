@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 309 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 310 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -202,6 +202,7 @@
 | [internal/data/openplatform/webhook_delivery_worker.go:153](../../internal/data/openplatform/webhook_delivery_worker.go#L153) | `claimWebhookDeliveryTx` | `FOR UPDATE OF d SKIP LOCKED` |
 | [internal/data/openplatform/webhook_delivery_worker.go:201](../../internal/data/openplatform/webhook_delivery_worker.go#L201) | `ArchiveWebhookDeliveries` | `FOR UPDATE OF d SKIP LOCKED` |
 | [internal/data/openplatform/webhook_delivery_worker.go:272](../../internal/data/openplatform/webhook_delivery_worker.go#L272) | `finishWebhookDelivery` | `FOR UPDATE OF d` |
+| [internal/data/outbox/message_relay.go:32](../../internal/data/outbox/message_relay.go#L32) | `LeaseMessageRelay` | `FOR UPDATE OF q SKIP LOCKED` |
 | [internal/data/outbox/projection_offsets.go:115](../../internal/data/outbox/projection_offsets.go#L115) | `ApplyBrokerRecord` | `FOR UPDATE` |
 | [internal/data/outbox/projection_rebuild.go:25](../../internal/data/outbox/projection_rebuild.go#L25) | `RebuildBrokerProjection` | `LOCK TABLE event_projection_inbox, event_projection_counts IN SHARE ROW EXCLUSIVE MODE` |
 | [internal/data/outbox/relay.go:34](../../internal/data/outbox/relay.go#L34) | `LeaseEventRelay` | `FOR UPDATE OF q SKIP LOCKED` |

@@ -186,6 +186,16 @@ func wireEventPublisher(ctx context.Context, cfg kafkaevents.Config) (eventbus.P
 	}, nil
 }
 
+func wireMessagePublisher(ctx context.Context, cfg kafkaevents.Config) (eventbus.MessagePublisher, func(), error) {
+	messagePublisher, cleanup, err := kafkaevents.NewMessagePublisher(ctx, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return messagePublisher, func() {
+		cleanup()
+	}, nil
+}
+
 func wireEventConsumer(ctx context.Context, cfg kafkaevents.Config, projector kafkaevents.Projector) (*kafkaevents.Consumer, func(), error) {
 	consumer, cleanup, err := kafkaevents.NewConsumer(ctx, cfg, projector)
 	if err != nil {

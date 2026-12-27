@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"1f19f3d4d979a860d52a4cf54566f31229b2057037f5270b32b5dfa500bcb26b","aster_insights_runtime":"f714449fd51e88b6307555d41663d8a42b52f78db62560e33b84f77ea376a666","aster_planning_runtime":"ea6d72adcf77ddd3b9b3dec8cae272a0e086c9e098844eb32d6118bac463e7d0","aster_project_runtime":"da721f0282e97106a9c0018001241fb5faa455b3c16e53ba1b87919e9ced6a35","aster_workitem_runtime":"13fff9277e99128c12b413cba9a1d27237b16ee705190700f139dad46333d17f"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"1f19f3d4d979a860d52a4cf54566f31229b2057037f5270b32b5dfa500bcb26b","aster_insights_runtime":"f714449fd51e88b6307555d41663d8a42b52f78db62560e33b84f77ea376a666","aster_planning_runtime":"ea6d72adcf77ddd3b9b3dec8cae272a0e086c9e098844eb32d6118bac463e7d0","aster_project_runtime":"da721f0282e97106a9c0018001241fb5faa455b3c16e53ba1b87919e9ced6a35","aster_relay_v2_runtime":"12ebab25f885a4923ebf266216c2002f88c8bc2ff9b96ddeae21713a7bad182b","aster_workitem_runtime":"13fff9277e99128c12b413cba9a1d27237b16ee705190700f139dad46333d17f"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
 FROM (VALUES
     ('aster_identity_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -633,6 +633,9 @@ FROM (VALUES
     ('aster_project_runtime', 'work_item_type_reuse_components', 'project', 'siud', '', NULL),
     ('aster_project_runtime', 'work_item_type_reuses', 'project', 'siudl', '', NULL),
     ('aster_project_runtime', 'work_time_entries', 'planning', 's', '', NULL),
+    ('aster_relay_v2_runtime', 'event_outbox_v2', 'per_service_infra', 's', '', NULL),
+    ('aster_relay_v2_runtime', 'event_relay_queue_v2', 'per_service_infra', 'sul', '', NULL),
+    ('aster_relay_v2_runtime', 'runtime_schema_status', '', 's', '', NULL),
     ('aster_workitem_runtime', 'active_projects', '', 's', '', NULL),
     ('aster_workitem_runtime', 'active_spaces', '', 's', '', NULL),
     ('aster_workitem_runtime', 'agent_attempts', 'agent', 'sul', 'C6 B2-L1', NULL),

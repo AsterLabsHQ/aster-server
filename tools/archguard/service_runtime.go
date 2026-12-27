@@ -76,8 +76,27 @@ func (b serviceBoundaries) writeGrants(module string, loaded []*packages.Package
 		}
 		direct[name] = sites.reachable(pkg, positions, pkg.Func("main"))
 	}
+	if roots := relayRoots(prog, module); len(roots) != 0 {
+		direct["relay_v2"] = sites.follow(prog, positions, roots)
+	}
 	inventory.LockColumns = b.DBLockColumns
 	return archmap.WriteServiceGrants(output, inventory, owners, direct, b.DBExceptionTasks)
+}
+
+// The message relay runs from the shared binary under an account of its own.
+// Only the methods behind its port count, without the writers next to them.
+func relayRoots(prog *ssa.Program, module string) []*ssa.Function {
+	port := prog.ImportedPackage(module + "/internal/biz/eventbus")
+	store := prog.ImportedPackage(module + "/internal/data/outbox")
+	if port == nil || store == nil || port.Type("MessageRelayQueue") == nil || store.Type("Service") == nil {
+		return nil
+	}
+	var roots []*ssa.Function
+	queue := port.Type("MessageRelayQueue").Type().Underlying().(*types.Interface)
+	for method := range queue.Methods() {
+		roots = append(roots, prog.LookupMethod(types.NewPointer(store.Type("Service").Type()), store.Pkg, method.Name()))
+	}
+	return roots
 }
 
 // Include function values (callbacks, bound methods and transaction closures)
@@ -85,6 +104,10 @@ func (b serviceBoundaries) writeGrants(module string, loaded []*packages.Package
 // every method of the concrete receiver would e.g. turn TenantLookup into the
 // entire identity repository. No external dependency imports the data layer.
 func (s sqlSites) reachable(pkg *ssa.Package, positions []token.Pos, roots ...*ssa.Function) archmap.RuntimeSQL {
+	return s.follow(pkg.Prog, positions, append(roots, pkg.Func("init")))
+}
+
+func (s sqlSites) follow(prog *ssa.Program, positions []token.Pos, queue []*ssa.Function) archmap.RuntimeSQL {
 	var result archmap.RuntimeSQL
 	seen := make(map[*ssa.Function]bool)
 	// An assembled writer can satisfy many transaction ports. A method
@@ -109,7 +132,6 @@ func (s sqlSites) reachable(pkg *ssa.Package, positions []token.Pos, roots ...*s
 		set.Set(method.Type(), entry)
 		return entry
 	}
-	queue := append(roots, pkg.Func("init"))
 	for len(queue) > 0 {
 		fn := queue[0]
 		queue = queue[1:]
@@ -155,7 +177,7 @@ func (s sqlSites) reachable(pkg *ssa.Package, positions []token.Pos, roots ...*s
 				}
 				iface := conversion.Type().Underlying().(*types.Interface)
 				for method := range iface.Methods() {
-					impl := pkg.Prog.LookupMethod(conversion.X.Type(), method.Pkg(), method.Name())
+					impl := prog.LookupMethod(conversion.X.Type(), method.Pkg(), method.Name())
 					entry := lookup(method)
 					if entry.invoked {
 						queue = append(queue, impl)
