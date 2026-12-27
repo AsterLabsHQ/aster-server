@@ -64,7 +64,7 @@ func (s *Service) createInitialRecordLinks(ctx context.Context, access recordAcc
 		if err := access.requireRecordVisibility(ctx, item.RecordID, true); err != nil {
 			return nil, err
 		}
-		view, err := resolveRecordLinkView(ctx, access, item.RecordID, revision, item.ViewID, item.SourceID)
+		view, err := resolveRecordLinkView(ctx, access, item.RecordID, revision, item.ViewID, item.SourceID, false)
 		if err != nil {
 			return nil, err
 		}

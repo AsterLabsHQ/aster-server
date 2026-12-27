@@ -254,4 +254,28 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 	if internalEvents != 8 || publicLeak != 0 {
 		t.Fatalf("node attachment audit/projection mismatch: internal=%d publicLeak=%d", internalEvents, publicLeak)
 	}
+
+	kept := makeTask(owner, "open-task", "归档后仍可查看", "intake", nil)
+	before := get(owner, kept.ID)
+	children, err := db.QueryContext(ctx, `SELECT task.id::text FROM tasks task JOIN records r ON (r.tenant_id,r.project_id,r.id)=(task.tenant_id,task.project_id,task.id)
+		WHERE (task.tenant_id,task.project_id,task.owner_id)=($1,$2,$3) AND r.archived_at IS NULL`, admin.TenantID, project.ID, parent.ID)
+	must(t, err)
+	var active []string
+	for children.Next() {
+		var id string
+		must(t, children.Scan(&id))
+		active = append(active, id)
+	}
+	must(t, children.Err())
+	for _, id := range append(active, parent.ID) {
+		_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, id, lifecycleFixtureRevision(t, world, admin, project.ID, id), true)
+		must(t, err)
+	}
+	if got := read(owner, "intake"); got.CanManage || len(got.Items) != 1 || got.Items[0].ID != kept.ID || got.Items[0].CanMove {
+		t.Fatalf("node tasks of an archived work item are not read only: %+v", got)
+	}
+	_, err = move(owner, kept.ID, "", before.BindingRevision)
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+	_, err = world.Planning.ListRecordNodeTasks(ctx, planningActorForAPITest(t, application), project.ID, parent.ID, "intake")
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 }

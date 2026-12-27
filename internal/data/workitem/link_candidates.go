@@ -56,7 +56,7 @@ func (s *Service) ListRecordLinkCandidates(ctx context.Context, actor workitembi
 		if err := access.checkRecordVisibility(ctx, recordID, authzsql.Active); err != nil {
 			return err
 		}
-		configured, err := findConfiguredDetailLinkView(ctx, access, recordID, revision, input.ViewID)
+		configured, err := findConfiguredDetailLinkView(ctx, access, recordID, revision, input.ViewID, false)
 		if err != nil {
 			return err
 		}
@@ -70,7 +70,7 @@ func (s *Service) ListRecordLinkCandidates(ctx context.Context, actor workitembi
 		}
 		var filter relatedViewCandidateFilter
 		if hasRelatedViewWriteFilter(configured.definition) {
-			record, err := loadCrossSpaceLinkRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+			record, err := loadCrossSpaceLinkRecord(ctx, tx, actor.TenantID(), projectID, recordID, false)
 			if err != nil {
 				return err
 			}

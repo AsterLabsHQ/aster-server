@@ -794,7 +794,7 @@ func populateCrossSpaceRecordForm(ctx context.Context, access recordAccess, resu
 		if create {
 			anchor, err = newCrossSpaceFieldAnchor(ctx, access, kind.ID, kind.DefaultWorkflowID)
 		} else {
-			anchor, err = loadCrossSpaceLinkRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, record.ID)
+			anchor, err = loadCrossSpaceLinkRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, record.ID, false)
 		}
 		if err != nil {
 			return err

@@ -134,7 +134,7 @@ func loadWritableCrossSpaceLinkRecord(ctx context.Context, tx *sql.Tx, actor cro
 func crossSpaceLinkRecordValue(record crossSpaceLinkRecord) crossspacemodel.LinkRecord {
 	return crossspacemodel.LinkRecord{
 		CrossSpaceRecordEndpoint: record.CrossSpaceRecordEndpoint, FlowKey: record.flowKey, BusinessLineID: record.businessLineID,
-		DraftValues: record.draftValues, DraftPathLinks: record.draftPathLinks, TypeDisabled: record.typeDisabled,
+		DraftValues: record.draftValues, DraftPathLinks: record.draftPathLinks, TypeDisabled: record.typeDisabled, Archived: record.archived,
 	}
 }
 
@@ -143,7 +143,7 @@ func resolveCrossSpaceLinkWriteView(ctx context.Context, tx *sql.Tx, actor cross
 	if err != nil {
 		return crossspacemodel.LinkView{}, err
 	}
-	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, subject, projectID, recordID)
+	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, subject, projectID, recordID, true)
 	if err != nil {
 		return crossspacemodel.LinkView{}, err
 	}

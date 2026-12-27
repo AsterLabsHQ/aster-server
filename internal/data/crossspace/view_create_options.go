@@ -24,7 +24,7 @@ func (s *Service) ListCrossSpaceRelatedViewCreateOptions(ctx context.Context, ac
 		return crossspacebiz.CrossSpaceRelatedViewCreateOptions{}, err
 	}
 	defer tx.Rollback()
-	anchor, err := s.readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID)
+	anchor, err := s.readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID, true)
 	if err != nil {
 		return crossspacebiz.CrossSpaceRelatedViewCreateOptions{}, err
 	}

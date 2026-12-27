@@ -141,7 +141,7 @@ func (s *Service) projectRecordNodeAssignees(ctx context.Context, access recordA
 	}
 	var canEdit bool
 	managesRestricted := access.admin
-	if !managesRestricted && record.ArchivedAt == nil && slices.ContainsFunc(flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool { return node.Restricted }) {
+	if !managesRestricted && slices.ContainsFunc(flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool { return node.Restricted }) {
 		delegation, err := resolveBusinessLineNodeGrant(ctx, access, record)
 		if err != nil {
 			return err
@@ -228,7 +228,7 @@ func (s *Service) projectRecordNodeAssignees(ctx context.Context, access recordA
 		}
 		eligible := workitemmodel.RecordNodeAssigneesFromEditors(record.RoleAssignments, definition, sets[node.NodeID], editors)
 		node.AssigneeIDs = slices.Sorted(maps.Keys(eligible))
-		canReadNodeDetails := record.ArchivedAt == nil && (!definition.Restricted || managesRestricted || eligible[access.actor.MemberID()])
+		canReadNodeDetails := !definition.Restricted || managesRestricted || eligible[access.actor.MemberID()]
 		node.CanReadPersonalPlan = !definition.Milestone && canReadNodeDetails
 		node.CanReadNodeTasks = definition.Milestone && canReadNodeDetails
 		if node.AssigneeMode == nodeAssigneeModeRoleLinked {

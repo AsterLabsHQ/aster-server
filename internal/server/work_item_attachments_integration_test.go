@@ -276,8 +276,10 @@ func TestAttachmentAccessOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "upload_consumed")
 	item, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), true)
 	must(t, err)
-	assertAttachmentTestMissing(t, repo, admin, project.ID, item.ID, public.ID)
-	assertAttachmentTestMissing(t, repo, reviewer, project.ID, item.ID, internal.ID)
+	// Members read the files of an archived work item under the same field rules.
+	assertAttachmentTestDownload(t, repo, editor, project.ID, item.ID, public, publicBody)
+	assertAttachmentTestDownload(t, repo, reviewer, project.ID, item.ID, internal, internalBody)
+	assertAttachmentTestMissing(t, repo, editor, project.ID, item.ID, internal.ID)
 	item, err = repo.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), false)
 	must(t, err)
 	assertAttachmentTestDownload(t, repo, editor, project.ID, item.ID, public, publicBody)

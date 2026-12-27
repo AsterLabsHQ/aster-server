@@ -971,10 +971,14 @@ func missingCrossProjectPlanDependency() error {
 }
 
 func requireCrossProjectPlanEndpoint(ctx context.Context, access planAccess, rootID string, endpoint planningmodel.PlanActivityEndpoint) error {
+	return requireCrossProjectPlanEndpointWithArchive(ctx, access, rootID, endpoint, false)
+}
+
+func requireCrossProjectPlanEndpointWithArchive(ctx context.Context, access planAccess, rootID string, endpoint planningmodel.PlanActivityEndpoint, allowArchivedRoot bool) error {
 	if !validWorkItemID(rootID) {
 		return missingCrossProjectPlanDependency()
 	}
-	if err := access.requireRecordVisibility(ctx, rootID, true); err != nil {
+	if err := access.requireRecordVisibility(ctx, rootID, !allowArchivedRoot); err != nil {
 		return err
 	}
 	var rootHasOwner bool
@@ -1008,11 +1012,12 @@ func requireCrossProjectPlanEndpoint(ctx context.Context, access planAccess, roo
 }
 
 type crossProjectPlanEndpointReader struct {
-	tx         *sql.Tx
-	actor      planningbiz.Actor
-	workItem   workitemtx.Writer
-	events     planningtx.ProjectEventWriter
-	visibility map[CrossProjectPlanEndpoint]bool
+	tx                            *sql.Tx
+	actor                         planningbiz.Actor
+	workItem                      workitemtx.Writer
+	events                        planningtx.ProjectEventWriter
+	anchorProjectID, anchorRootID string
+	visibility                    map[CrossProjectPlanEndpoint]bool
 }
 
 func (reader crossProjectPlanEndpointReader) visible(ctx context.Context, ref CrossProjectPlanEndpoint, endpoint planningmodel.PlanActivityEndpoint, admin bool) (bool, error) {
@@ -1021,7 +1026,9 @@ func (reader crossProjectPlanEndpointReader) visible(ctx context.Context, ref Cr
 	}
 	access := newPlanAccess(reader.tx, reader.actor, ref.ProjectID, reader.workItem, reader.events, nil)
 	access.admin = admin
-	err := requireCrossProjectPlanEndpoint(ctx, access, ref.RootRecordID, endpoint)
+	allowArchivedRoot := !reader.actor.IsApplication() &&
+		ref.ProjectID == reader.anchorProjectID && ref.RootRecordID == reader.anchorRootID
+	err := requireCrossProjectPlanEndpointWithArchive(ctx, access, ref.RootRecordID, endpoint, allowArchivedRoot)
 	var domain *errs.Error
 	if err != nil && (!errors.As(err, &domain) || domain.Status != http.StatusNotFound) {
 		return false, err
@@ -1200,7 +1207,7 @@ func memberNotificationNodeLinkVisible(ctx context.Context, access planAccess, r
 	if !access.projectEditor {
 		return false, nil
 	}
-	record, err := findRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
+	record, err := lookupRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID, !access.writing && !access.actor.IsApplication())
 	if err != nil {
 		return false, err
 	}

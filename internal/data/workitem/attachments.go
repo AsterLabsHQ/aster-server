@@ -281,7 +281,7 @@ func (s *Service) DownloadWorkItemAttachment(ctx context.Context, actor workitem
 			WHERE (b.tenant_id,b.project_id,b.file_id,b.record_id)=($1,$2,$5,$6)
 				AND u.state='committed' AND field.kind='attachment'
 				AND jsonb_typeof(r.attributes->field.id)='array' AND (r.attributes->field.id) ? b.file_id::text
-				AND (`+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)+`)
+				AND (`+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), recordReadLifecycle(actor.IsApplication()))+`)
 				AND (`+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(3), authzsql.Param(4))+`)
 			UNION ALL
 			SELECT u.id, u.original_name, u.size_bytes, encode(u.sha256,'hex'), u.object_key `+committedCommentFiles+`

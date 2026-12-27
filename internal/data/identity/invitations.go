@@ -98,8 +98,11 @@ func validAccountOrigin(origin string) bool {
 		parsed.Host != "" && parsed.Path == "" && parsed.RawQuery == "" && parsed.Fragment == "" && parsed.User == nil
 }
 
-func maskInvitationEmail(target string) string {
-	return smtpmail.MaskAddress(target)
+func invitationAuditDetails(invitationID uuid.UUID, target string) map[string]any {
+	return map[string]any{
+		"invitationId": invitationID.String(),
+		"target":       smtpmail.MaskAddress(target),
+	}
 }
 
 func tenantInvitationCursorScope(tenantID string) string {
@@ -416,7 +419,7 @@ func (s *Service) CreateTenantInvitations(ctx context.Context, actor authz.Subje
 				return err
 			}
 			if err := appendIdentityAudit(ctx, tx, tenantID, actor.MemberID(), requestID, "invitation_created", nil,
-				map[string]any{"invitationId": invitationID.String(), "target": target}); err != nil {
+				invitationAuditDetails(invitationID, target)); err != nil {
 				return err
 			}
 			created = append(created, identitybiz.TenantInvitation{
@@ -511,7 +514,7 @@ func (s *Service) ResendTenantInvitation(ctx context.Context, actor authz.Subjec
 			return err
 		}
 		if err := appendIdentityAudit(ctx, tx, tenantID, actor.MemberID(), requestID, "invitation_resent", nil,
-			map[string]any{"invitationId": invitationID.String(), "target": target}); err != nil {
+			invitationAuditDetails(invitationID, target)); err != nil {
 			return err
 		}
 		result = identitybiz.TenantInvitation{
@@ -565,7 +568,7 @@ func (s *Service) RevokeTenantInvitation(ctx context.Context, actor authz.Subjec
 			return err
 		}
 		return appendIdentityAudit(ctx, tx, tenantID, actor.MemberID(), requestID, "invitation_revoked", nil,
-			map[string]any{"invitationId": invitationID.String(), "target": target})
+			invitationAuditDetails(invitationID, target))
 	})
 }
 
@@ -609,7 +612,7 @@ func (s *Service) InspectInvitation(ctx context.Context, token string) (identity
 	}
 	return identitybiz.InvitationInspection{
 		Organization: identitybiz.InvitationInspectOrganization{Name: orgName},
-		Target:       maskInvitationEmail(target),
+		Target:       smtpmail.MaskAddress(target),
 		ExpiresAt:    expiresAt.UTC(),
 	}, nil
 }
@@ -786,12 +789,8 @@ func (s *Service) AcceptAccountInvitation(ctx context.Context, accountToken, req
 		if err := appendTenantMemberAudit(ctx, tx, self, requestID, member, "provisioned", []string{"status"}); err != nil {
 			return err
 		}
-		if err := appendIdentityAudit(ctx, tx, tenantID, memberID, requestID, "invitation_accepted", nil, map[string]any{
-			"invitationId":      invitationID.String(),
-			"memberId":          memberID,
-			"invitedByMemberId": inviterID,
-			"target":            target,
-		}); err != nil {
+		if err := appendIdentityAudit(ctx, tx, tenantID, memberID, requestID, "invitation_accepted", nil,
+			invitationAuditDetails(invitationID, target)); err != nil {
 			return err
 		}
 		accepted = identitybiz.AcceptedInvitation{TenantID: tenantID, MemberID: memberID}
@@ -866,9 +865,7 @@ func (s *Service) DeclineAccountInvitation(ctx context.Context, accountToken, re
 			WHERE (tenant_id, id)=($1, $2)`, tenantID, invitationID); err != nil {
 			return err
 		}
-		return appendIdentityAudit(ctx, tx, tenantID, "", requestID, "invitation_declined", nil, map[string]any{
-			"invitationId": invitationID.String(),
-			"target":       target,
-		})
+		return appendIdentityAudit(ctx, tx, tenantID, "", requestID, "invitation_declined", nil,
+			invitationAuditDetails(invitationID, target))
 	})
 }

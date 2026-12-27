@@ -401,7 +401,7 @@ func discoverRelatedViewOperationColumnsStatic(ctx context.Context, anchor cross
 			JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
 			JOIN records anchor ON (anchor.tenant_id, anchor.project_id, anchor.type_id, anchor.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
 			JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
-			WHERE s.outbound AND anchor.archived_at IS NULL AND r.archived_at IS NULL AND ` + localRowVis +
+			WHERE s.outbound AND anchor.deleted_at IS NULL AND r.archived_at IS NULL AND ` + localRowVis +
 			` AND (definition.target_field_id IS NULL OR $6::boolean OR EXISTS (
 				SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) = (r.tenant_id, r.project_id, r.type_id, definition.target_field_id)
 				AND ` + localSelReadR + `))` + sqlRelatedViewWorkflowClause +
@@ -413,7 +413,7 @@ func discoverRelatedViewOperationColumnsStatic(ctx context.Context, anchor cross
 			JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
 			JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
 			JOIN records anchor ON (anchor.tenant_id, anchor.project_id, anchor.type_id, anchor.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
-			WHERE NOT s.outbound AND anchor.archived_at IS NULL AND r.archived_at IS NULL AND ` + localRowVis +
+			WHERE NOT s.outbound AND anchor.deleted_at IS NULL AND r.archived_at IS NULL AND ` + localRowVis +
 			` AND (definition.target_field_id IS NULL OR $6::boolean OR EXISTS (
 				SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) = (anchor.tenant_id, anchor.project_id, anchor.type_id, definition.target_field_id)
 				AND ` + localSelReadAnchor + `))` + sqlRelatedViewWorkflowClause +
@@ -535,7 +535,7 @@ func queryRecordRelatedViewOperationsStatic(ctx context.Context, anchor crossSpa
 		JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
 		JOIN records anchor ON (anchor.tenant_id, anchor.project_id, anchor.type_id, anchor.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
 		JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
-		WHERE s.outbound AND anchor.archived_at IS NULL AND r.archived_at IS NULL AND ` + localRowVis +
+		WHERE s.outbound AND anchor.deleted_at IS NULL AND r.archived_at IS NULL AND ` + localRowVis +
 		` AND (definition.target_field_id IS NULL OR $6::boolean OR EXISTS (
 			SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) = (r.tenant_id, r.project_id, r.type_id, definition.target_field_id)
 			AND ` + localSelReadR + `))` + sqlRelatedViewWorkflowClause +
@@ -547,7 +547,7 @@ func queryRecordRelatedViewOperationsStatic(ctx context.Context, anchor crossSpa
 		JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
 		JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
 		JOIN records anchor ON (anchor.tenant_id, anchor.project_id, anchor.type_id, anchor.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
-		WHERE NOT s.outbound AND anchor.archived_at IS NULL AND r.archived_at IS NULL AND ` + localRowVis +
+		WHERE NOT s.outbound AND anchor.deleted_at IS NULL AND r.archived_at IS NULL AND ` + localRowVis +
 		` AND (definition.target_field_id IS NULL OR $6::boolean OR EXISTS (
 			SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) = (anchor.tenant_id, anchor.project_id, anchor.type_id, definition.target_field_id)
 			AND ` + localSelReadAnchor + `))` + sqlRelatedViewWorkflowClause +
@@ -727,7 +727,7 @@ func countMatchedRelatedViewTargetsStatic(ctx context.Context, anchor crossSpace
 		JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
 		JOIN records anchor ON (anchor.tenant_id, anchor.project_id, anchor.type_id, anchor.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
 		JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
-		WHERE s.outbound AND anchor.archived_at IS NULL AND r.archived_at IS NULL AND ` + localRowVis +
+		WHERE s.outbound AND anchor.deleted_at IS NULL AND r.archived_at IS NULL AND ` + localRowVis +
 		` AND (definition.target_field_id IS NULL OR $6::boolean OR EXISTS (
 			SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) = (r.tenant_id, r.project_id, r.type_id, definition.target_field_id)
 			AND ` + localSelReadR + `))` + sqlRelatedViewWorkflowClause +
@@ -740,7 +740,7 @@ func countMatchedRelatedViewTargetsStatic(ctx context.Context, anchor crossSpace
 		JOIN relation_defs definition ON (definition.tenant_id, definition.project_id, definition.id) = (l.tenant_id, l.project_id, l.relation_id)
 		JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
 		JOIN records anchor ON (anchor.tenant_id, anchor.project_id, anchor.type_id, anchor.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
-		WHERE NOT s.outbound AND anchor.archived_at IS NULL AND r.archived_at IS NULL AND ` + localRowVis +
+		WHERE NOT s.outbound AND anchor.deleted_at IS NULL AND r.archived_at IS NULL AND ` + localRowVis +
 		` AND (definition.target_field_id IS NULL OR $6::boolean OR EXISTS (
 			SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) = (anchor.tenant_id, anchor.project_id, anchor.type_id, definition.target_field_id)
 			AND ` + localSelReadAnchor + `))` + sqlRelatedViewWorkflowClause +

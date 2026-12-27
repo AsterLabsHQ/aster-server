@@ -91,7 +91,7 @@ func (view crossSpaceResolvedRelatedView) checkGuard(anchor crossSpaceLinkReadAn
 
 func resolveCrossSpaceRelatedView(ctx context.Context, anchor crossSpaceLinkReadAnchor, viewID, sourceID string) (crossSpaceResolvedRelatedView, error) {
 	access := anchor.access
-	view, err := findConfiguredDetailLinkView(ctx, access, anchor.ID, anchor.configRevision, viewID)
+	view, err := findConfiguredDetailLinkView(ctx, access, anchor.ID, anchor.configRevision, viewID, anchor.archived)
 	if err != nil {
 		return crossSpaceResolvedRelatedView{}, err
 	}
@@ -132,7 +132,7 @@ func writableCrossSpaceLinkRecord(ctx context.Context, tx *sql.Tx, actor workite
 			return crossSpaceLinkRecord{}, err
 		}
 	}
-	return loadCrossSpaceLinkRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+	return loadCrossSpaceLinkRecord(ctx, tx, actor.TenantID(), projectID, recordID, false)
 }
 
 func resolveCrossSpaceViewAttachment(ctx context.Context, access recordAccess, _ int64, typeID string,
@@ -142,7 +142,7 @@ func resolveCrossSpaceViewAttachment(ctx context.Context, access recordAccess, _
 	if _, _, err := authorizeRecordForm(ctx, tx, actor, input.AnchorProjectID, true); err != nil {
 		return nil, maskCrossSpaceLinkMissing(err)
 	}
-	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, input.AnchorProjectID, input.AnchorRecordID)
+	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, input.AnchorProjectID, input.AnchorRecordID, true)
 	if err != nil {
 		return nil, maskCrossSpaceLinkMissing(err)
 	}
@@ -475,12 +475,12 @@ func crossSpaceRelatedViewFilterMatches(ctx context.Context, access recordAccess
 }
 
 func requireCrossSpaceRelatedViewWriteFilter(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, recordID, viewID string, targets []workitembiz.RelatedViewAttachTarget) error {
-	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID)
+	anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID, true)
 	if err != nil {
 		return err
 	}
 	anchor.access.writing = true
-	view, err := findConfiguredDetailLinkView(ctx, anchor.access, recordID, anchor.configRevision, viewID)
+	view, err := findConfiguredDetailLinkView(ctx, anchor.access, recordID, anchor.configRevision, viewID, false)
 	if err != nil {
 		return err
 	}

@@ -249,7 +249,7 @@ func loadImportExportEndpoint(ctx context.Context, access recordAccess, recordID
 		}
 		return importexportmodel.CrossSpaceEndpoint{}, err
 	}
-	record, err := loadCrossSpaceLinkRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
+	record, err := loadCrossSpaceLinkRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID, false)
 	if err != nil {
 		return importexportmodel.CrossSpaceEndpoint{}, err
 	}

@@ -417,7 +417,7 @@ func (s *Service) authorizeReviewIssueReadTx(ctx context.Context, tx *sql.Tx, ac
 	if revision == 0 {
 		return reviewmodel.ReviewIssueReadScope{}, conflict("project_unpublished", "项目尚未发布工作项配置")
 	}
-	if err := access.requireVisible(ctx, recordID); err != nil {
+	if err := access.requireRecordVisibility(ctx, recordID, workItemActor.IsApplication()); err != nil {
 		return reviewmodel.ReviewIssueReadScope{}, err
 	}
 	return reviewmodel.ReviewIssueReadScope{

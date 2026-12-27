@@ -1016,7 +1016,7 @@ func memberNotificationNodeLinkVisible(ctx context.Context, access recordAccess,
 	if !access.projectEditor {
 		return false, nil
 	}
-	record, err := findFullRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
+	record, err := findFullRecordIncludingArchived(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
 	if err != nil {
 		return false, err
 	}
@@ -1046,7 +1046,7 @@ func canManageRestrictedRecordNode(ctx context.Context, access recordAccess, rec
 }
 
 func resolveBusinessLineNodeGrant(ctx context.Context, access recordAccess, record workitembiz.Record) (string, error) {
-	if record.BusinessLineID == "" || record.ArchivedAt != nil || (!access.admin && !access.projectEditor) || access.actor.IsApplication() {
+	if record.BusinessLineID == "" || (!access.admin && !access.projectEditor) || access.actor.IsApplication() {
 		return "", nil
 	}
 	if access.writing {
@@ -1072,7 +1072,7 @@ func resolveBusinessLineNodeGrant(ctx context.Context, access recordAccess, reco
 		JOIN space_business_lines line ON (line.tenant_id, line.space_id, line.id)
 			= (record.tenant_id, project.space_id, record.business_line_id)
 		WHERE (record.tenant_id, record.project_id, record.id, record.business_line_id) = ($1, $2, $3, $4)
-			AND record.archived_at IS NULL
+			AND record.deleted_at IS NULL
 		UNION ALL
 		SELECT parent.space_id, parent.id, parent.parent_id, parent.active, child.depth + 1
 		FROM ancestors child

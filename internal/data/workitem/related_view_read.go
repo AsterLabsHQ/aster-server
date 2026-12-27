@@ -93,11 +93,11 @@ func (s *Service) readRecordRelatedViewPage(ctx context.Context, actor workitemb
 	}
 	var page workitembiz.RecordRelatedViewPage
 	err = s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
-		anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID)
+		anchor, err := readCrossSpaceLinkAnchorAccess(ctx, tx, actor, projectID, recordID, actor.IsApplication())
 		if err != nil {
 			return err
 		}
-		view, err := findConfiguredDetailLinkView(ctx, anchor.access, recordID, anchor.configRevision, viewID)
+		view, err := findConfiguredDetailLinkView(ctx, anchor.access, recordID, anchor.configRevision, viewID, anchor.archived)
 		if err != nil {
 			return err
 		}
@@ -107,6 +107,10 @@ func (s *Service) readRecordRelatedViewPage(ctx context.Context, actor workitemb
 			}
 			if requested != nil && requested.Active() || skipViewDefaults {
 				return invalid("invalid_related_tree_query", "详情树查询不能使用列表筛选、排序或设置覆盖")
+			}
+			// The tree reads active items on every level, its anchor included.
+			if anchor.archived {
+				return invisibleRecord()
 			}
 			page, err = s.readConfiguredDetailTree(ctx, anchor, view, *treeInput)
 			return err
@@ -469,7 +473,7 @@ func (source detailRelatedSource) read(ctx context.Context, anchor crossSpaceLin
 			JOIN records anchor ON (anchor.tenant_id, anchor.project_id, anchor.type_id, anchor.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
 			JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
 			WHERE l.tenant_id = $1 AND l.project_id = $2 AND l.source_id = $5 AND l.relation_id = $6
-			AND anchor.archived_at IS NULL AND r.archived_at IS NULL AND `+rowVis+`
+			AND anchor.deleted_at IS NULL AND r.archived_at IS NULL AND `+rowVis+`
 			AND (definition.target_field_id IS NULL OR $4::boolean OR EXISTS (
 				SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
 					(r.tenant_id, r.project_id, r.type_id, definition.target_field_id) AND `+selReadR+`))`+localTail,
@@ -481,7 +485,7 @@ func (source detailRelatedSource) read(ctx context.Context, anchor crossSpaceLin
 			JOIN records r ON (r.tenant_id, r.project_id, r.type_id, r.id) = (l.tenant_id, l.project_id, l.source_type_id, l.source_id)
 			JOIN records anchor ON (anchor.tenant_id, anchor.project_id, anchor.type_id, anchor.id) = (l.tenant_id, l.project_id, l.target_type_id, l.target_id)
 			WHERE l.tenant_id = $1 AND l.project_id = $2 AND l.target_id = $5 AND l.relation_id = $6
-			AND anchor.archived_at IS NULL AND r.archived_at IS NULL AND `+rowVis+`
+			AND anchor.deleted_at IS NULL AND r.archived_at IS NULL AND `+rowVis+`
 			AND (definition.target_field_id IS NULL OR $4::boolean OR EXISTS (
 				SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
 					(anchor.tenant_id, anchor.project_id, anchor.type_id, definition.target_field_id) AND `+selReadAnchor+`))`+localTail,
@@ -815,14 +819,14 @@ func hasRelatedViewWriteFilter(view configmodel.ProjectDetailRelatedView) bool {
 }
 
 func requireLocalRelatedViewWriteFilter(ctx context.Context, access recordAccess, anchorID string, configRevision int64, viewID string, recordIDs []string) error {
-	view, err := findConfiguredDetailLinkView(ctx, access, anchorID, configRevision, viewID)
+	view, err := findConfiguredDetailLinkView(ctx, access, anchorID, configRevision, viewID, false)
 	if err != nil {
 		return err
 	}
 	if !hasRelatedViewWriteFilter(view.definition) {
 		return nil
 	}
-	record, err := loadCrossSpaceLinkRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, anchorID)
+	record, err := loadCrossSpaceLinkRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, anchorID, false)
 	if err != nil {
 		return err
 	}
@@ -869,6 +873,7 @@ type crossSpaceLinkRecord struct {
 	draftValues    []byte
 	draftPathLinks []byte
 	typeDisabled   bool
+	archived       bool
 }
 
 func (record crossSpaceLinkRecord) matches(endpoint crossspacemodel.CrossSpaceRelationEndpoint) bool {
@@ -896,22 +901,28 @@ type crossSpaceResolvedRelatedView struct {
 	peer            crossspacemodel.CrossSpaceRelationEndpoint
 }
 
-func loadCrossSpaceLinkRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (crossSpaceLinkRecord, error) {
+// loadCrossSpaceLinkRecord reads the anchor of a cross-space read or write.
+// Only reads of an archived anchor pass includeArchived.
+func loadCrossSpaceLinkRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, includeArchived bool) (crossSpaceLinkRecord, error) {
 	var row crossSpaceLinkRecord
 	err := tx.QueryRowContext(ctx, `SELECT r.id, r.type_id, r.title, r.status, r.revision, p.id, p.name, p.space_id,
-		COALESCE(r.flow_key, ''), COALESCE(r.business_line_id, ''), kind.disabled
+		COALESCE(r.flow_key, ''), COALESCE(r.business_line_id, ''), kind.disabled, r.archived_at IS NOT NULL
 		FROM records r JOIN active_projects p ON (p.tenant_id, p.id) = (r.tenant_id, r.project_id)
 		JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.type_id)
-		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = $3 AND r.archived_at IS NULL`, tenantID, projectID, recordID).
+		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = $3 AND `+
+		authzsql.RecordLifecycle(authzsql.Table("r"), recordReadLifecycle(!includeArchived)), tenantID, projectID, recordID).
 		Scan(&row.ID, &row.TypeID, &row.Title, &row.Status, &row.Revision, &row.ProjectID, &row.ProjectName,
-			&row.SpaceID, &row.flowKey, &row.businessLineID, &row.typeDisabled)
+			&row.SpaceID, &row.flowKey, &row.businessLineID, &row.typeDisabled, &row.archived)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, invisibleRecord()
 	}
 	return row, err
 }
 
-func readCrossSpaceLinkAnchorAccess(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, recordID string) (crossSpaceLinkReadAnchor, error) {
+// readCrossSpaceLinkAnchorAccess authorizes the anchor of a cross-space read.
+// Reads follow Record and pass activeOnly for applications only; writes and
+// the candidate lists that prepare them pass true.
+func readCrossSpaceLinkAnchorAccess(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, recordID string, activeOnly bool) (crossSpaceLinkReadAnchor, error) {
 	if automationExecutionForActor(ctx, actor) != nil {
 		return crossSpaceLinkReadAnchor{}, applicationOperationForbidden()
 	}
@@ -924,10 +935,10 @@ func readCrossSpaceLinkAnchorAccess(ctx context.Context, tx *sql.Tx, actor worki
 	}
 	access := newRecordAccess(tx, actor, projectID)
 	access.admin = admin
-	if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
+	if err := access.requireRecordVisibility(ctx, recordID, activeOnly); err != nil {
 		return crossSpaceLinkReadAnchor{}, err
 	}
-	record, err := loadCrossSpaceLinkRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+	record, err := loadCrossSpaceLinkRecord(ctx, tx, actor.TenantID(), projectID, recordID, !activeOnly)
 	return crossSpaceLinkReadAnchor{crossSpaceLinkRecord: record, access: access, configRevision: revision}, err
 }
 
