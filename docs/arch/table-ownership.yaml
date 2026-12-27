@@ -726,7 +726,7 @@ views:
     reads:
       - active_spaces
   - name: runtime_table_write_policy
-    source: internal/data/schema/migrations/0001_baseline.sql:3473
+    source: internal/data/schema/migrations/0037_event_publish.sql:58
   - name: runtime_schema_status
     source: internal/data/schema/migrations/0001_baseline.sql:3478
     reads:
@@ -753,8 +753,6 @@ views:
       - tenant_department_members
       - tenant_members
       - users
-  - name: runtime_table_write_policy
-    source: internal/data/schema/migrations/0037_event_publish.sql:58
 functions:
   - name: advance_record_node_attempt_stamps
     signature: advance_record_node_attempt_stamps()
