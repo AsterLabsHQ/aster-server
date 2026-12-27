@@ -365,10 +365,23 @@ func loadRequiredRecordNodeFlow(ctx context.Context, tx *sql.Tx, tenantID, proje
 	if err != nil {
 		return recordFlowSnapshot{}, recordNodeState{}, err
 	}
+	return checkedNodeState(recordID, *flow, state)
+}
+
+func checkedNodeState(recordID string, flow recordFlowSnapshot, state recordNodeState) (recordFlowSnapshot, recordNodeState, error) {
 	if len(state.Attempts) != 0 && !slices.ContainsFunc(state.Attempts, func(attempt configmodel.RecordNodeAttempt) bool { return attempt.NodeID == flow.NodeFlow.StartNodeID }) {
 		return recordFlowSnapshot{}, recordNodeState{}, fmt.Errorf("node workflow for work item %q has no start attempt history", recordID)
 	}
-	return *flow, state, nil
+	return flow, state, nil
+}
+
+func (access recordAccess) actionNodeFlow(ctx context.Context, recordID string) (recordFlowSnapshot, recordNodeState, error) {
+	if node := access.targetNode(recordID); node != nil {
+		state := node.state
+		state.Attempts = slices.Clone(state.Attempts)
+		return checkedNodeState(recordID, access.facts.flows[recordID], state)
+	}
+	return loadRequiredRecordNodeFlow(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
 }
 
 func (access recordAccess) loadRecordNodeActionAdmission(ctx context.Context, recordID, nodeID string,
@@ -378,7 +391,7 @@ func (access recordAccess) loadRecordNodeActionAdmission(ctx context.Context, re
 	if err := access.requireVisible(ctx, recordID); err != nil {
 		return nil, err
 	}
-	before, err := findFullRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+	before, err := access.fullRecord(ctx, recordID)
 	if err != nil {
 		return nil, err
 	}
@@ -397,7 +410,7 @@ func (access recordAccess) loadRecordNodeActionAdmission(ctx context.Context, re
 	if err := requireRecordMutable(before); err != nil {
 		return nil, err
 	}
-	flow, state, err := loadRequiredRecordNodeFlow(ctx, tx, actor.TenantID(), projectID, recordID)
+	flow, state, err := access.actionNodeFlow(ctx, recordID)
 	if err != nil {
 		return nil, err
 	}
@@ -415,7 +428,14 @@ func (access recordAccess) loadRecordNodeActionAdmission(ctx context.Context, re
 	overriding := input.Action == recordNodeOverrideAction
 	var eligible map[string]bool
 	var allRolesAssigned bool
-	if !overriding {
+	if facts := access.targetNode(recordID); !overriding && facts != nil {
+		editors := facts.editors
+		if node.AssigneeMode != nodeAssigneeModeRoleLinked {
+			editors = facts.assignable
+		}
+		eligible = workitemmodel.RecordNodeAssigneesFromEditors(before.RoleAssignments, node, facts.assignments[node.ID], editors)
+		allRolesAssigned = workitemmodel.RecordNodeAssigneesReady(node, before.RoleAssignments, eligible)
+	} else if !overriding {
 		var explicit []string
 		if node.AssigneeMode != nodeAssigneeModeRoleLinked {
 			sets, err := loadRecordNodeAssigneeSets(ctx, tx, actor.TenantID(), projectID, recordID)
@@ -650,9 +670,9 @@ func (access recordAccess) validateRecordNodeSubmissionValues(ctx context.Contex
 	if err != nil {
 		return err
 	}
-	currentFields := projectTypeFields(definition, kind)
+	currentFields := access.facts.typeFields(definition, kind)
 	if hasDetailFieldConditions(definition, kind.ID) {
-		formID, err := readFullRecordDetailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), record)
+		formID, err := access.facts.detailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), record)
 		if err != nil {
 			return err
 		}
@@ -806,6 +826,12 @@ func (access recordAccess) requireNodeSubmissionProfile(ctx context.Context, typ
 }
 
 func (access recordAccess) nodeSubmissionProfile(ctx context.Context, typeID string) (string, error) {
+	if access.facts != nil {
+		if access.facts.adminTypes[typeID] {
+			return nodeSubmissionDirectAdministrator, nil
+		}
+		return nodeSubmissionStandard, nil
+	}
 	var hasExternalAuthority bool
 	err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (
             SELECT 1 FROM entity_types kind
@@ -868,10 +894,10 @@ func (access recordAccess) nodeIntentPolicyGroups(ctx context.Context, admitted 
 func (access recordAccess) nodeIntentAttachments(ctx context.Context, admitted *recordNodeActionAdmission,
 	reserved map[string]string,
 ) (sql.NullTime, error) {
-	var expiry sql.NullTime
+	claims := make(map[string][]string)
 	form := admitted.flow.Forms[admitted.node.FormID]
 	if form == nil || len(admitted.input.Values) == 0 {
-		return expiry, nil
+		return sql.NullTime{}, nil
 	}
 	for _, field := range form.Fields {
 		value := admitted.input.Values[field.ID]
@@ -882,22 +908,9 @@ func (access recordAccess) nodeIntentAttachments(ctx context.Context, admitted *
 		if err != nil {
 			return sql.NullTime{}, err
 		}
-		slot := admitted.record.ID + "\x00" + field.ID
-		for _, id := range ids {
-			if prior := reserved[id]; prior != "" && prior != slot {
-				return sql.NullTime{}, invalidAttachmentReference()
-			}
-			reserved[id] = slot
-		}
-		fieldExpiry, err := previewRecordAttachments(ctx, access.tx, access.actor, access.projectID, admitted.record.ID, field.ID, ids)
-		if err != nil {
-			return sql.NullTime{}, err
-		}
-		if fieldExpiry.Valid && (!expiry.Valid || fieldExpiry.Time.Before(expiry.Time)) {
-			expiry = fieldExpiry
-		}
+		claims[field.ID] = ids
 	}
-	return expiry, nil
+	return access.facts.previewAttachments(ctx, access.tx, access.actor.TenantID(), access.projectID, access.memberID(), access.actor.InstallationID(), admitted.record.ID, claims, reserved)
 }
 
 func encodeNodeIntentItem(input workitembiz.RecordNodeActionInput) ([]byte, error) {
@@ -990,8 +1003,28 @@ func (facts recordNodeRevisionFacts) revision(tenantID, projectID, recordID, mem
 	return RecordNodeRevision(hex.EncodeToString(digest[:])), nil
 }
 
+type scopedNodeRevision struct {
+	recordNodeRevisionRequest
+	RecordID string `json:"record_id"`
+	TypeID   string `json:"type_id"`
+	FlowKey  string `json:"flow_key"`
+}
+
+func nodeRevisionScope(record workitembiz.Record, request recordNodeRevisionRequest) scopedNodeRevision {
+	return scopedNodeRevision{request, record.ID, record.TypeID, record.WorkflowID}
+}
+
 func (access recordAccess) loadRecordNodeRevisions(ctx context.Context, record workitembiz.Record, requests []recordNodeRevisionRequest) (map[recordNodeRevisionKey]RecordNodeRevision, error) {
-	result := make(map[recordNodeRevisionKey]RecordNodeRevision, len(requests))
+	scoped := make([]scopedNodeRevision, len(requests))
+	for i, request := range requests {
+		scoped[i] = nodeRevisionScope(record, request)
+	}
+	revisions, err := access.readNodeRevisions(ctx, scoped)
+	return revisions[record.ID], err
+}
+
+func (access recordAccess) readNodeRevisions(ctx context.Context, requests []scopedNodeRevision) (map[string]map[recordNodeRevisionKey]RecordNodeRevision, error) {
+	result := make(map[string]map[recordNodeRevisionKey]RecordNodeRevision)
 	if len(requests) == 0 {
 		return result, nil
 	}
@@ -1002,14 +1035,19 @@ func (access recordAccess) loadRecordNodeRevisions(ctx context.Context, record w
 	if subject.MemberID() == "" {
 		return nil, applicationOperationForbidden()
 	}
-	if access.tx == nil || access.projectID == "" || !workitembiz.ValidWorkItemID(record.ID) {
-		return nil, errors.New("invalid node revision scope")
+	for _, request := range requests {
+		if access.tx == nil || access.projectID == "" || !workitembiz.ValidWorkItemID(request.RecordID) {
+			return nil, errors.New("invalid node revision scope")
+		}
 	}
 	raw, err := json.Marshal(requests)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := access.tx.QueryContext(ctx, `WITH pinned AS MATERIALIZED (
+	rows, err := access.tx.QueryContext(ctx, `WITH requests AS MATERIALIZED (
+		SELECT * FROM jsonb_to_recordset($3::jsonb) AS req(record_id uuid, type_id text, flow_key text,
+			node_id text, attempt integer, purpose text, role_id text, field_ids text[], member_ids text[])
+	), pinned AS MATERIALIZED (
 		SELECT r.tenant_id,r.project_id,r.id,r.type_id,r.flow_key,r.flow_config_revision,r.node_lifecycle_stamp,f.snapshot,
 			COALESCE((SELECT m.id FROM record_workflow_migrations m
 				WHERE (m.tenant_id,m.project_id,m.record_id)=(r.tenant_id,r.project_id,r.id)
@@ -1017,14 +1055,15 @@ func (access recordAccess) loadRecordNodeRevisions(ctx context.Context, record w
 		FROM records r
 		JOIN project_record_flows f ON (f.tenant_id,f.project_id,f.config_revision,f.type_id,f.flow_key)
 			=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
-		WHERE (r.tenant_id,r.project_id,r.id,r.type_id,r.flow_key)=($1,$2,$3,$4,$5)
-			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Ref("$8::boolean"), authzsql.Active)+`
+		WHERE (r.tenant_id,r.project_id)=($1,$2)
+			AND (r.id,r.type_id,r.flow_key) IN (SELECT record_id,type_id,flow_key FROM requests)
+			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.Active)+`
 			AND f.snapshot ? 'nodeFlow'
 	)
-	SELECT request.node_id,request.attempt,request.purpose,request.role_id,pin.type_id,pin.flow_key,pin.flow_config_revision,
+	SELECT pin.id,request.node_id,request.attempt,request.purpose,request.role_id,pin.type_id,pin.flow_key,pin.flow_config_revision,
 		pin.migration,pin.node_lifecycle_stamp::text,COALESCE(attempt.snapshot->>'state','inactive'),
 		CASE WHEN request.purpose='action' THEN COALESCE(attempt.action_stamp::text,'') ELSE '' END,
-		CASE WHEN request.purpose IN ('action','submit') THEN COALESCE(attempt.opinion_stamps->>$6,'') ELSE '' END,
+		CASE WHEN request.purpose IN ('action','submit') THEN COALESCE(attempt.opinion_stamps->>$4::text,'') ELSE '' END,
 		COALESCE(review_stamp.stamp::text,''),
 		COALESCE(role_clock.generation,0),
 		COALESCE((
@@ -1041,36 +1080,35 @@ func (access recordAccess) loadRecordNodeRevisions(ctx context.Context, record w
 				AND clock.member_id=ANY(request.member_ids)
 		),'[]'::jsonb)
 	FROM pinned pin
-	CROSS JOIN jsonb_to_recordset($7::jsonb) AS request(node_id text,attempt integer,purpose text,role_id text,field_ids text[],member_ids text[])
+	JOIN requests request ON (request.record_id,request.type_id,request.flow_key)=(pin.id,pin.type_id,pin.flow_key)
 	LEFT JOIN record_node_attempts attempt ON (attempt.tenant_id,attempt.project_id,attempt.record_id,attempt.current_node_id)
 		=(pin.tenant_id,pin.project_id,pin.id,request.node_id)
 	LEFT JOIN record_node_review_stamps review_stamp
 		ON (review_stamp.tenant_id,review_stamp.project_id,review_stamp.record_id,review_stamp.node_id,review_stamp.attempt,review_stamp.member_id,review_stamp.purpose)
-		=(attempt.tenant_id,attempt.project_id,attempt.record_id,attempt.node_id,attempt.attempt,$6,request.purpose)
+		=(attempt.tenant_id,attempt.project_id,attempt.record_id,attempt.node_id,attempt.attempt,$4,request.purpose)
 	LEFT JOIN record_assignment_clocks role_clock ON (role_clock.tenant_id,role_clock.project_id,role_clock.record_id,role_clock.role_id)
 		=(pin.tenant_id,pin.project_id,pin.id,request.role_id) AND request.role_id<>''
 	WHERE COALESCE(attempt.attempt,0)=request.attempt
 		AND EXISTS (SELECT 1 FROM jsonb_array_elements(pin.snapshot->'nodeFlow'->'nodes') definition
 			WHERE definition->>'id'=request.node_id)
 		AND (request.purpose='assignees' OR (request.purpose IN ('action','submit','review_trim','review_add','review_issue') AND attempt.snapshot->>'state'='active'))`,
-		subject.TenantID(), access.projectID, record.ID, record.TypeID, record.WorkflowID, subject.MemberID(), string(raw), access.admin)
-	facts, err := scanRows(rows, err, func(row scanner) (recordNodeRevisionFacts, error) {
+		subject.TenantID(), access.projectID, string(raw), subject.MemberID(), access.admin)
+	_, err = scanRows(rows, err, func(row scanner) (struct{}, error) {
+		var id string
 		var fact recordNodeRevisionFacts
-		err := row.Scan(&fact.NodeID, &fact.Attempt, &fact.Purpose, &fact.RoleID, &fact.typeID, &fact.workflow, &fact.configRevision,
+		err := row.Scan(&id, &fact.NodeID, &fact.Attempt, &fact.Purpose, &fact.RoleID, &fact.typeID, &fact.workflow, &fact.configRevision,
 			&fact.migration, &fact.lifecycle, &fact.phase, &fact.action, &fact.ownOpinion, &fact.reviewStamp, &fact.roleGeneration, &fact.fields, &fact.roster)
-		return fact, err
-	})
-	if err != nil {
-		return nil, err
-	}
-	for _, fact := range facts {
-		revision, err := fact.revision(subject.TenantID(), access.projectID, record.ID, subject.MemberID())
 		if err != nil {
-			return nil, err
+			return struct{}{}, err
 		}
-		result[fact.recordNodeRevisionKey] = revision
-	}
-	return result, nil
+		revision, err := fact.revision(subject.TenantID(), access.projectID, id, subject.MemberID())
+		if result[id] == nil {
+			result[id] = make(map[recordNodeRevisionKey]RecordNodeRevision)
+		}
+		result[id][fact.recordNodeRevisionKey] = revision
+		return struct{}{}, err
+	})
+	return result, err
 }
 
 func (access recordAccess) requireRecordNodeRevision(ctx context.Context, record workitembiz.Record, request recordNodeRevisionRequest,

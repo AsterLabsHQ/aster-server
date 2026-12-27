@@ -56,56 +56,6 @@ func (row recordBatchUpdateEntry) sprintOnly() bool {
 	return c.SprintID.Changed() && c.Values == nil && c.AssigneeIDs == nil && c.Schedule == nil && c.Title == nil
 }
 
-// All direct edits are resolved against the same authorized project snapshot.
-type recordBatchState struct {
-	records       map[string]workitembiz.Record
-	actions       map[string]recordActionAccess
-	revisions     map[string]workitembiz.WorkItemRevision
-	importMembers map[string]bool
-	edits         *batchEdits
-}
-
-func (access recordAccess) forBatchCheck(ctx context.Context, recordIDs []string) (recordAccess, error) {
-	return access.forBatchRead(ctx, recordIDs, authzsql.Active)
-}
-
-func (access recordAccess) forBatchRead(ctx context.Context, recordIDs []string, lifecycle authzsql.Lifecycle) (recordAccess, error) {
-	ids := slices.DeleteFunc(slices.Clone(recordIDs), func(id string) bool { return !workitembiz.ValidWorkItemID(id) })
-	revisions, err := access.loadWorkItemRevisions(ctx, ids, lifecycle)
-	if err != nil {
-		return recordAccess{}, err
-	}
-	state := &recordBatchState{revisions: revisions, records: make(map[string]workitembiz.Record, len(ids)),
-		actions: make(map[string]recordActionAccess, len(ids))}
-	rows, err := access.tx.QueryContext(ctx, recordQuery+` WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = ANY($3::uuid[]) AND `+
-		authzsql.RecordLifecycle(authzsql.Table("r"), lifecycle), access.actor.TenantID(), access.projectID, ids)
-	records, err := scanRows(rows, err, scanFullRecord)
-	if err != nil {
-		return recordAccess{}, err
-	}
-	for _, record := range records {
-		state.records[record.ID] = record
-	}
-	if !access.admin {
-		if state.actions, err = access.loadRecordActions(ctx, ids); err != nil {
-			return recordAccess{}, err
-		}
-	}
-	access.checking = state
-	return access, nil
-}
-
-func (access recordAccess) fullRecord(ctx context.Context, recordID string) (workitembiz.Record, error) {
-	if access.checking == nil {
-		return findFullRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
-	}
-	record, found := access.checking.records[recordID]
-	if !found {
-		return workitembiz.Record{}, invisibleRecord()
-	}
-	return record, nil
-}
-
 func (plan recordBatchUpdatePlan) recordIDs() []string {
 	ids := make([]string, 0, len(plan.items))
 	for _, item := range plan.items {
@@ -173,7 +123,7 @@ func (row *recordBatchUpdateEntry) resolve(ctx context.Context, access recordAcc
 	if err := access.requireBatchUpdateAccess(ctx, row.id); err != nil {
 		return err
 	}
-	before := access.checking.records[row.id]
+	before := access.facts.records[row.id]
 	changes := row.changes
 	var values map[string]json.RawMessage
 	if changes.Values != nil {
@@ -191,7 +141,7 @@ func (row *recordBatchUpdateEntry) resolve(ctx context.Context, access recordAcc
 	if row.sprintOnly() {
 		return nil
 	}
-	fields := access.checking.edits.fields[before.TypeID]
+	fields := access.facts.fields[before.TypeID]
 	for _, id := range slices.Sorted(maps.Keys(changes.Values)) {
 		field, ok := fields[id]
 		if !ok {
@@ -343,7 +293,7 @@ func (access recordAccess) recordBatchFieldErrors(ctx context.Context, configRev
 		return err
 	}
 	tenantID := access.actor.TenantID()
-	record := access.checking.records[row.id]
+	record := access.facts.records[row.id]
 	if row.changes.Title != nil {
 		_, err := workitemmodel.NormalizeTitle(*row.changes.Title)
 		if err := report("", "title", err); err != nil {
@@ -353,7 +303,7 @@ func (access recordAccess) recordBatchFieldErrors(ctx context.Context, configRev
 	if row.changes.AssigneeIDs != nil {
 		assignees, err := row.changes.AssigneeIDs.Resolve(record.AssigneeIDs)
 		if err == nil {
-			err = access.checking.edits.checkAssignees(assignees)
+			err = access.facts.validateAssignees(ctx, access.tx, tenantID, access.projectID, assignees)
 		}
 		if err := report("", "assignees", err); err != nil {
 			return nil, err
@@ -376,7 +326,7 @@ func (access recordAccess) recordBatchFieldErrors(ctx context.Context, configRev
 	if err != nil {
 		return nil, err
 	}
-	fields := projectTypeFields(definition, kind)
+	fields := maps.Clone(access.facts.typeFields(definition, kind))
 	values := make(map[string]json.RawMessage, len(row.changes.Values))
 	fieldErrors := make(map[string]error)
 	for id, change := range row.changes.Values {
@@ -393,7 +343,10 @@ func (access recordAccess) recordBatchFieldErrors(ctx context.Context, configRev
 	var detailFields map[string]configmodel.ProjectFormField
 	var merged map[string]json.RawMessage
 	if hasDetailFieldConditions(definition, kind.ID) {
-		formID := workitemmodel.SelectedDetailFormID(kind, access.memberID(), record.RoleAssignments, access.checking.edits.routing[record.ID])
+		formID, err := access.facts.detailFormID(ctx, access.tx, tenantID, access.projectID, kind, access.memberID(), record)
+		if err != nil {
+			return nil, err
+		}
 		if detail := definitionRecordForm(definition, formID); workitemmodel.HasRecordFormEditRules(detail) {
 			detailFields = indexBy(detail.Fields, func(field configmodel.ProjectFormField) string { return field.FieldID })
 			merged = workitemmodel.RecordFormEditValues(fields, nil, record.Values, values, nil)
@@ -435,7 +388,7 @@ func (access recordAccess) checkRecordBatchField(ctx context.Context, record wor
 	}
 	members := make(map[string]struct{})
 	collectNewFieldMembers(members, field, record.Values[id], value)
-	return access.checking.edits.checkMembers(members)
+	return access.facts.validateNewFieldMembers(ctx, access.tx, access.actor.TenantID(), access.projectID, members)
 }
 
 // ApplyRecordBatchUpdate applies a previewed batch update.
@@ -492,7 +445,7 @@ func (s *Service) applyRecordBatchUpdate(ctx context.Context, actor workitembiz.
 		if err != nil {
 			return err
 		}
-		access.checking = nil
+		access.facts = nil
 		if plan.placement != nil {
 			if err := access.placeRecords(ctx, plan.placed, *plan.placement); err != nil {
 				return err
@@ -568,10 +521,13 @@ func (s *Service) writeRecordBatchRows(ctx context.Context, access recordAccess,
 	}
 	var records, fields []string
 	for _, row := range plan.items {
-		for _, id := range changedRecordFields(access.checking.records[row.id].Values, row.proposed.Values) {
-			if access.checking.edits.fields[row.proposed.TypeID][id].Kind == attachmentFieldKind {
-				records, fields = append(records, row.id), append(fields, id)
-			}
+		changed := changedRecordFields(access.facts.records[row.id].Values, row.proposed.Values)
+		attachments, err := access.facts.attachmentFields(ctx, access.tx, access.actor.TenantID(), access.projectID, row.proposed.TypeID, changed)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range attachments {
+			records, fields = append(records, row.id), append(fields, id)
 		}
 	}
 	if len(records) > 0 {
@@ -579,7 +535,7 @@ func (s *Service) writeRecordBatchRows(ctx context.Context, access recordAccess,
 		if err != nil {
 			return nil, err
 		}
-		access.checking.edits.bindings = bindings
+		access.facts.bindings = bindings
 	}
 	writes := *s
 	var dates recordBatchDates
@@ -607,6 +563,9 @@ func (s *Service) writeRecordBatchRows(ctx context.Context, access recordAccess,
 			archivedIDs = append(archivedIDs, row.id)
 		}
 	}
+	if err := s.recheckTransitionGates(ctx, access, plan); err != nil {
+		return nil, err
+	}
 	if err := s.writeBatchSprints(ctx, access, plan); err != nil {
 		return nil, err
 	}
@@ -630,20 +589,7 @@ func staleRecordBatchConfig() error {
 // Upload claims belong to a single record and field, so a shared batch patch
 // permits clearing attachments but cannot claim the same upload for several rows.
 func (access recordAccess) checkBatchAttachmentChanges(ctx context.Context, record workitembiz.Record, changedIDs []string) error {
-	// Attachments are lists, so other values need no lookup of the field.
-	changedIDs = slices.DeleteFunc(slices.Clone(changedIDs), func(id string) bool {
-		return !strings.HasPrefix(strings.TrimSpace(string(record.Values[id])), "[")
-	})
-	if len(changedIDs) == 0 {
-		return nil
-	}
-	rows, err := access.tx.QueryContext(ctx, `SELECT id FROM field_defs WHERE tenant_id = $1 AND project_id = $2 AND type_id = $3
-		AND kind = $4 AND id = ANY($5::text[])`, access.actor.TenantID(), access.projectID, record.TypeID, attachmentFieldKind, changedIDs)
-	fields, err := scanRows(rows, err, func(row scanner) (string, error) {
-		var id string
-		err := row.Scan(&id)
-		return id, err
-	})
+	fields, err := access.facts.attachmentFields(ctx, access.tx, access.actor.TenantID(), access.projectID, record.TypeID, changedIDs)
 	if err != nil {
 		return err
 	}
@@ -689,20 +635,16 @@ func (s *Service) replayWorkItemBatch(ctx context.Context, access recordAccess, 
 	}
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
-	if err := access.lockBatchRecords(ctx, ids); err != nil {
-		return false, err
-	}
 	lifecycle := authzsql.Active
 	if scope.Operation == recordBatchTransitionOperation {
 		lifecycle = authzsql.NotDeleted
 	}
-	access, err = access.forBatchRead(ctx, ids, lifecycle)
+	access, err = access.loadRecordFacts(ctx, ids, lifecycle, factRequest{plan: &plan, replay: true})
 	if err != nil {
 		return false, err
 	}
-	access.checking.edits = &batchEdits{}
 	for _, id := range ids {
-		if _, ok := access.checking.revisions[id]; !ok {
+		if _, ok := access.facts.revisions[id]; !ok {
 			return false, invisibleRecord()
 		}
 	}
@@ -712,7 +654,7 @@ func (s *Service) replayWorkItemBatch(ctx context.Context, access recordAccess, 
 	// The transition already ran. Recheck the current row and action policy
 	// without asking whether the already-applied transition can run again.
 	for _, item := range result.Items {
-		record := access.checking.records[item.ID]
+		record := access.facts.records[item.ID]
 		action, err := access.loadRecordActionAccess(ctx, record.ID)
 		if err != nil {
 			return false, err
@@ -741,11 +683,8 @@ func (s *Service) replayWorkItemBatch(ctx context.Context, access recordAccess, 
 	if err := accepted.RequireHash(plan.digest, idempotencyConflictMessage); err != nil {
 		return false, err
 	}
-	if err := access.loadBatchFieldPolicies(ctx, plan); err != nil {
-		return false, err
-	}
 	for _, row := range plan.items {
-		record := access.checking.records[row.id]
+		record := access.facts.records[row.id]
 		fields := make(map[string]json.RawMessage)
 		for id := range row.changes.Values {
 			fields[id] = nil

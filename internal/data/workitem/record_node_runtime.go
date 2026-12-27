@@ -825,8 +825,11 @@ func (s *Service) previewPreparedRecordNodeAction(ctx context.Context, access re
 			return err
 		}
 	}
-	if err := access.checkProspectiveRecordAudience(ctx, mutation.record); err != nil {
-		return err
+	// Target discovery never submits fields or changes the audience.
+	if access.targetNode(before.ID) == nil {
+		if err := access.checkProspectiveRecordAudience(ctx, mutation.record); err != nil {
+			return err
+		}
 	}
 	fieldIDs := changedRecordFields(before.Values, mutation.record.Values)
 	if len(fieldIDs) > 0 {
@@ -834,7 +837,7 @@ func (s *Service) previewPreparedRecordNodeAction(ctx context.Context, access re
 			return err
 		}
 	}
-	return updateRecordAttachmentClaims(ctx, access.tx, access.actor, access.projectID, mutation.record, fieldIDs, true, attachmentClaims)
+	return access.facts.recordAttachmentChanges(ctx, access.tx, access.actor, access.projectID, mutation.record, fieldIDs, true, attachmentClaims)
 }
 
 func (s *Service) checkRecordNodeActivityFinishCandidate(ctx context.Context, access recordAccess, recordID string, state recordNodeState, current map[string]int) error {
@@ -903,6 +906,12 @@ func (s *Service) requireReviewIssuesClosed(ctx context.Context, access recordAc
 }
 
 func (s *Service) requireNoOpenReviewIssues(ctx context.Context, access recordAccess, sourceID, nodeID string, attempt int) error {
+	if facts := access.targetNode(sourceID); facts != nil {
+		if facts.requirements[nodeID].openIssues {
+			return conflict(reviewIssuesOpenCode, "请先关闭节点中尚未处理完的评审问题")
+		}
+		return nil
+	}
 	query := s.reviewWriterFor(ctx).HasOpenReviewIssues
 	if query == nil {
 		var hasRows bool
@@ -928,6 +937,12 @@ func (s *Service) requireNoOpenReviewIssues(ctx context.Context, access recordAc
 
 func (access recordAccess) requireRecordNodeWorkTime(ctx context.Context, recordID string, node configmodel.ProjectWorkflowNode, attempt int) error {
 	if !node.RequireActualWorkTime {
+		return nil
+	}
+	if facts := access.targetNode(recordID); facts != nil {
+		if !facts.requirements[node.ID].workTime {
+			return workitemmodel.RecordNodeWorkTimeRequired()
+		}
 		return nil
 	}
 	var exists bool
@@ -1023,7 +1038,7 @@ func (s *Service) confirmRecordNodeMutation(ctx context.Context, access recordAc
 			}
 		}
 		values, historical, err := prepareRecordValues(ctx, tx, actor.TenantID(), projectID, configRevision,
-			actor.MemberID(), mutation.record, recordUpdate{UpdateRecordTxInput: workitemtx.UpdateRecordTxInput{TransitionValues: input.Values}}, form, nil, access.projectDefinitions)
+			actor.MemberID(), mutation.record, recordUpdate{UpdateRecordTxInput: workitemtx.UpdateRecordTxInput{TransitionValues: input.Values}}, form, nil, access.projectDefinitions, access.facts)
 		if err != nil {
 			return access.describeFieldError(ctx, mutation.record, form, err)
 		}

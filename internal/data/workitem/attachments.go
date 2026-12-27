@@ -169,26 +169,75 @@ func replaceRecordAttachments(ctx context.Context, tx *sql.Tx, tenant, project, 
 	return nil
 }
 
-// A preview may retain existing mounts and use the caller's verified uploads.
-// Only new mounts contribute to the earliest expiry of a pending node command.
-func previewRecordAttachments(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, project, record, field string, ids []string) (sql.NullTime, error) {
-	var count int
-	var expiry sql.NullTime
-	err := tx.QueryRowContext(ctx, `SELECT count(*), min(u.expires_at) FILTER (WHERE u.state='verified')
+// A committed upload is usable only at its existing record and field.
+// A verified upload belongs to a principal and contributes an expiry.
+type attachmentUpload struct {
+	record, field string
+	expires       sql.NullTime
+}
+
+func loadAttachmentUploads(ctx context.Context, tx *sql.Tx, tenant, project, member, installation string, ids []string) (map[string]attachmentUpload, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT u.id, COALESCE(b.record_id::text,''), COALESCE(b.field_id,''),
+		CASE WHEN u.state='verified' THEN u.expires_at END
 		FROM file_uploads u
 		LEFT JOIN record_file_bindings b ON (b.tenant_id,b.project_id,b.file_id)=(u.tenant_id,u.project_id,u.id)
-		WHERE (u.tenant_id,u.project_id)=($1,$2) AND u.id=ANY($5::uuid[])
-		AND ((u.state='committed' AND (b.record_id,b.field_id)=($3,$4)) OR
+		WHERE (u.tenant_id,u.project_id)=($1,$2) AND u.id=ANY($3::uuid[])
+		AND ((u.state='committed' AND b.record_id IS NOT NULL) OR
 			(u.state='verified' AND u.expires_at>clock_timestamp() AND
-				(u.member_id=NULLIF($6,'') OR (u.installation_id=NULLIF($7,'') AND EXISTS (
+				(u.member_id=NULLIF($4,'') OR (u.installation_id=NULLIF($5,'') AND EXISTS (
 					SELECT 1 FROM application_project_grants g
 					WHERE (g.tenant_id,g.project_id,g.installation_id,g.authorization_id)=
 						(u.tenant_id,u.project_id,u.installation_id,u.authorization_id) AND g.role='editor'
-				)))))`, actor.TenantID(), project, record, field, ids, actor.MemberID(), actor.InstallationID()).Scan(&count, &expiry)
-	if err == nil && count != len(ids) {
-		return sql.NullTime{}, invalidAttachmentReference()
+				)))))`, tenant, project, ids, member, installation)
+	uploads := make(map[string]attachmentUpload, len(ids))
+	_, err = scanRows(rows, err, func(row scanner) (struct{}, error) {
+		var id string
+		var upload attachmentUpload
+		if err := row.Scan(&id, &upload.record, &upload.field, &upload.expires); err != nil {
+			return struct{}{}, err
+		}
+		uploads[id] = upload
+		return struct{}{}, nil
+	})
+	return uploads, err
+}
+
+func (facts *recordFacts) previewAttachments(ctx context.Context, tx *sql.Tx, tenant, project, member, installation, record string,
+	fields map[string][]string, reserved map[string]string,
+) (sql.NullTime, error) {
+	var expiry sql.NullTime
+	claims, err := parseAttachmentFieldMap(fields)
+	if err != nil || len(claims) == 0 {
+		return expiry, err
 	}
-	return expiry, err
+	var uploads map[string]attachmentUpload
+	if facts != nil {
+		uploads = facts.uploads
+	} else {
+		uploads, err = loadAttachmentUploads(ctx, tx, tenant, project, member, installation, slices.Collect(maps.Keys(claims)))
+		if err != nil {
+			return expiry, err
+		}
+	}
+	for id, field := range claims {
+		upload, ok := uploads[id]
+		if !ok || upload.record != "" && (upload.record != record || upload.field != field) ||
+			upload.record == "" && (member == "" && installation == "" || !upload.expires.Valid) {
+			return sql.NullTime{}, invalidAttachmentReference()
+		}
+		if prior := reserved[id]; prior != "" && prior != record+"\x00"+field {
+			return sql.NullTime{}, invalidAttachmentReference()
+		}
+		if upload.expires.Valid && (!expiry.Valid || upload.expires.Time.Before(expiry.Time)) {
+			expiry = upload.expires
+		}
+	}
+	if reserved != nil {
+		for id, field := range claims {
+			reserved[id] = record + "\x00" + field
+		}
+	}
+	return expiry, nil
 }
 
 // A type change may rebind kept attachments onto another field ID of the same

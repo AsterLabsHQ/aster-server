@@ -324,9 +324,30 @@ func TestGroupRecordsRoute(t *testing.T) {
 		len(last.Query.QuickFilterIDs) != 1 || last.Query.QuickFilterIDs[0] != "urgent" || !strings.Contains(response.Body.String(), want) {
 		t.Fatalf("board returned %d %s for %+v", response.Code, response.Body, last)
 	}
+	response = post("proj-1", `{"groupBy":{"property":"status"},"swimlaneBy":{"property":"assignee"},"fieldIds":[],"windows":[{"statusId":"open","limit":1},{"statusId":"open","laneKey":"me","offset":3,"limit":2}]}`)
+	if response.Code != http.StatusOK || last.FieldIDs == nil || len(*last.FieldIDs) != 0 || len(last.Windows) != 2 ||
+		last.Windows[0].LaneKey != nil || last.Windows[1].LaneKey == nil || *last.Windows[1].LaneKey != "me" || last.Windows[1].Offset != 3 {
+		t.Fatalf("windows returned %d %s for %+v", response.Code, response.Body, last)
+	}
 	calls = 0
+	for _, invalid := range []string{
+		`"fieldIds":[]`, `"windows":[]`, `"windows":[{}]`, `"windows":[{"statusId":"a","limit":51}]`,
+		`"search":"","windows":[{"statusId":"a","limit":1}]`,
+		`"windows":[{"statusId":"a","laneKey":"m","limit":1}]`,
+		`"windows":[{"statusId":"a","limit":1},{"statusId":"a","limit":1,"offset":1}]`,
+	} {
+		response = post("proj-1", `{"groupBy":{"property":"status"},`+invalid+`}`)
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "invalid_record_group") || calls != 0 {
+			t.Errorf("%s returned %d %s after %d calls", invalid, response.Code, response.Body, calls)
+		}
+	}
 	for _, body := range []string{
 		`{}`, `[]`, `{"groupBy":null}`, `{"groupBy":{}}`, `{"groupBy":{"property":"status","fieldId":"priority"}}`, `{"groupBy":{"name":"status"}}`,
+		`{"groupBy":{"property":"status"},"windows":null}`, `{"groupBy":{"property":"status"},"windows":[null]}`,
+		`{"groupBy":{"property":"status"},"windows":[{"statusId":"open","limit":1,"offset":null}]}`,
+		`{"groupBy":{"property":"status"},"windows":[{"statusId":"open","limit":1,"cursor":"x"}]}`,
+		`{"groupBy":{"property":"status"},"windows":[{"statusId":"open","limit":1,"limit":2}]}`,
+		`{"groupBy":{"property":"status"},"windows":[{"statusId":"open","limit":1}],"fieldIds":null}`,
 		`{"groupBy":{"property":"status"},"swimlaneBy":null}`, `{"groupBy":{"property":"status"},"swimlaneBy":{}}`,
 		`{"groupBy":{"property":"status"},"swimlaneBy":{"property":"assignee","fieldId":"priority"}}`,
 		`{"groupBy":{"property":"status"},"swimlaneBy":{"fieldId":"one","fieldId":"two"}}`,

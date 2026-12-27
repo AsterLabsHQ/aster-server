@@ -15,7 +15,7 @@ func (s *Service) recordNodeTargets(ctx context.Context, access recordAccess, co
 	if err := access.requireNodeSubmissionProfile(ctx, record.TypeID); err != nil {
 		return nil, err
 	}
-	flow, state, err := loadRequiredRecordNodeFlow(ctx, access.tx, access.actor.TenantID(), access.projectID, record.ID)
+	flow, state, err := access.actionNodeFlow(ctx, record.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -24,7 +24,6 @@ func (s *Service) recordNodeTargets(ctx context.Context, access recordAccess, co
 		names[node.ID] = workitembiz.RecordNodeReference{ID: node.ID, Name: node.Name}
 	}
 	var targets []workitembiz.RecordNodeTarget
-	var requests []recordNodeRevisionRequest
 	current := state.CurrentAttempts()
 	for _, node := range flow.NodeFlow.Nodes {
 		index, exists := current[node.ID]
@@ -39,11 +38,6 @@ func (s *Service) recordNodeTargets(ctx context.Context, access recordAccess, co
 					actions = append(actions, workitembiz.RecordNodeActionInput{Action: "return", Attempt: attempt, TargetNodeID: target})
 				}
 			}
-			request, err := access.nodeSubmissionRevisionRequest(ctx, record, node, attempt, flow)
-			if err != nil {
-				return nil, err
-			}
-			requests = append(requests, request)
 		}
 		for _, input := range actions {
 			target := workitembiz.RecordNodeTarget{Node: names[node.ID], Attempt: attempt, Action: input.Action}
@@ -89,10 +83,7 @@ func (s *Service) recordNodeTargets(ctx context.Context, access recordAccess, co
 			targets = append(targets, target)
 		}
 	}
-	revisions, err := access.loadRecordNodeRevisions(ctx, record, requests)
-	if err != nil {
-		return nil, err
-	}
+	revisions := access.facts.nodes[record.ID].revisions
 	for i := range targets {
 		if target := &targets[i]; target.Allowed {
 			target.Revision = revisions[recordNodeRevisionKey{NodeID: target.Node.ID, Attempt: target.Attempt, Purpose: recordNodeSubmitRevision}]

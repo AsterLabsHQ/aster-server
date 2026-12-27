@@ -13,7 +13,6 @@ import (
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
-	queryworkitem "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
@@ -55,7 +54,7 @@ func TestAuthorizationReadBaselineOnPostgres(t *testing.T) {
 	tx := platformdb.NewTxManager(db)
 	planning := datafixture.NewPlanningService(tx, nil)
 	planning.BindWorkItemWriter(workItems.Writer())
-	query := queryworkitem.NewService(tx)
+	query := datafixture.NewWorkItemQueryReader(db)
 	caller := workitemquery.MemberCaller(subject)
 	project := schema.DemoProjectID
 	page, err := query.QueryRecords(ctx, caller, project, workitemquery.RecordQueryInput{Limit: 1, Sort: "created_asc"})

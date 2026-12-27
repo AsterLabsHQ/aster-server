@@ -83,7 +83,7 @@ func (access recordAccess) loadLifecycleRecord(ctx context.Context, recordID str
 	if err := access.requireVisible(ctx, recordID); err != nil {
 		return workitembiz.Record{}, err
 	}
-	return findFullRecordIncludingArchived(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
+	return access.selectedRecord(ctx, recordID, true)
 }
 
 func (access recordAccess) requireLifecycleAction(ctx context.Context, record workitembiz.Record, archived, batch bool) error {
@@ -116,14 +116,18 @@ func (s *Service) checkLifecycleChange(ctx context.Context, access recordAccess,
 }
 
 func (access recordAccess) checkArchive(ctx context.Context, record workitembiz.Record, earlier []string) error {
-	err := checkRecordArchiveReferences(ctx, access.tx, access.actor.TenantID(), access.projectID, record, earlier)
+	err := access.checkRemoval(ctx, record, earlier, false)
 	return access.recycleDependencyError(err, "record_archive_blocked", "此工作项仍有依赖，暂时无法归档")
 }
 
 func (s *Service) checkRecordActivationCompatibility(ctx context.Context, access recordAccess, record workitembiz.Record) error {
 	_, dueDate, _ := scheduleColumns(record.Schedule)
-	if s.planningHooks.PlanDeliverableAndSchedule.ValidateRecordMilestoneTaskDue != nil {
-		if err := s.planningHooks.PlanDeliverableAndSchedule.ValidateRecordMilestoneTaskDue(ctx, access.tx, access.actor, access.projectID, access.admin, access.writing, record, dueDate); err != nil {
+	publications, err := s.publicationChecks(ctx, access, 0)
+	if err != nil {
+		return err
+	}
+	if publications != nil {
+		if err := publications.ValidateDue(ctx, record, dueDate); err != nil {
 			return err
 		}
 	}
@@ -163,48 +167,106 @@ func recordArchiveTime() time.Time {
 	return time.Now().UTC().Truncate(time.Microsecond)
 }
 
-func checkRecordArchiveReferences(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitembiz.Record, earlier []string) error {
-	var activeChildren bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+// Only earlier successful removals can clear a selected dependency.
+func (access recordAccess) checkRemoval(ctx context.Context, record workitembiz.Record, earlier []string, deleting bool) error {
+	var refs removalReferences
+	if access.facts != nil && access.facts.removals != nil {
+		refs = access.facts.removals[record.ID]
+		pending := func(id string) bool { return !slices.Contains(earlier, id) }
+		refs.activeChildren = refs.activeChildren || slices.ContainsFunc(refs.children, pending)
+		refs.activeDependents = refs.activeDependents || slices.ContainsFunc(refs.dependents, pending)
+	} else {
+		loaded, err := loadRemovalReferences(ctx, access.tx, access.actor.TenantID(), access.projectID, []string{record.ID}, earlier, deleting)
+		if err != nil {
+			return err
+		}
+		refs = loaded[record.ID]
+	}
+	return refs.check(record, deleting)
+}
+
+// Only the ordered lifecycle planner excludes the changing records from
+// the SQL. Index those edges once so card and transition checks stay constant.
+func indexRemovalOrder(refs map[string]removalReferences, changes map[string]workitembiz.Record) {
+	for id, record := range changes {
+		if parent, ok := refs[record.OwnerID]; ok {
+			parent.children = append(parent.children, id)
+			refs[record.OwnerID] = parent
+		}
+		for _, previous := range record.PredecessorIDs {
+			if predecessor, ok := refs[previous]; ok {
+				predecessor.dependents = append(predecessor.dependents, id)
+				refs[previous] = predecessor
+			}
+		}
+	}
+}
+
+type removalReferences struct {
+	children, dependents                     []string
+	deleteBlocker                            string
+	activeChildren, linked, activeDependents bool
+}
+
+func loadRemovalReferences(ctx context.Context, tx *sql.Tx, tenantID, projectID string, ids, earlier []string, deleting bool) (map[string]removalReferences, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT target.id, EXISTS (
 		SELECT 1 FROM tasks t JOIN records child USING (tenant_id, project_id, id)
-		WHERE t.tenant_id = $1 AND t.project_id = $2 AND t.owner_id = $3 AND child.archived_at IS NULL
+		WHERE t.tenant_id = $1 AND t.project_id = $2 AND t.owner_id = target.id AND ($5 OR child.archived_at IS NULL)
 		AND child.deleted_at IS NULL
 		AND child.id <> ALL(COALESCE($4::uuid[], ARRAY[]::uuid[]))
-	)`, tenantID, projectID, record.ID, earlier).Scan(&activeChildren); err != nil {
-		return err
-	}
-	if activeChildren {
-		return conflict("record_has_active_children", "请先归档此工作项下尚未归档的子任务")
-	}
-	var linked bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM record_plan_activity_dependencies d
-		WHERE (d.tenant_id,d.project_id,d.target_record_id)=($1,$2,$3) AND d.predecessor_record_id<>$3
+	), EXISTS (SELECT 1 FROM record_plan_activity_dependencies d
+		WHERE (d.tenant_id,d.project_id,d.target_record_id)=($1,$2,target.id) AND d.predecessor_record_id<>target.id
 		UNION ALL SELECT 1 FROM record_plan_activity_dependencies d
-		WHERE (d.tenant_id,d.project_id,d.predecessor_record_id)=($1,$2,$3) AND d.target_record_id<>$3
+		WHERE (d.tenant_id,d.project_id,d.predecessor_record_id)=($1,$2,target.id) AND d.target_record_id<>target.id
+		UNION ALL SELECT 1 FROM record_plan_activity_dependencies d
+		WHERE $5 AND (d.tenant_id,d.project_id,d.root_record_id)=($1,$2,target.id)
+			AND (d.target_record_id<>target.id OR d.predecessor_record_id<>target.id)
 		UNION ALL SELECT 1 FROM cross_project_plan_dependencies d
-		WHERE (d.tenant_id,d.target_project_id)=($1,$2) AND (d.target_record_id=$3 OR d.target_root_record_id=$3)
+		WHERE (d.tenant_id,d.target_project_id)=($1,$2) AND (d.target_record_id=target.id OR d.target_root_record_id=target.id)
 		UNION ALL SELECT 1 FROM cross_project_plan_dependencies d
-		WHERE (d.tenant_id,d.predecessor_project_id)=($1,$2) AND (d.predecessor_record_id=$3 OR d.predecessor_root_record_id=$3))`,
-		tenantID, projectID, record.ID).Scan(&linked); err != nil {
-		return err
-	}
-	if linked {
-		return conflict("record_has_plan_activity_dependencies", "归档前请先解除涉及此工作项的计划活动依赖")
-	}
-	if statusCategory(record.Workflow, record.Status) == "done" {
-		return nil
-	}
-	var activeDependents bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		WHERE (d.tenant_id,d.predecessor_project_id)=($1,$2) AND (d.predecessor_record_id=target.id OR d.predecessor_root_record_id=target.id)), EXISTS (
 		SELECT 1 FROM task_dependencies d JOIN records successor
 		  ON (successor.tenant_id, successor.project_id, successor.id) = (d.tenant_id, d.project_id, d.task_id)
-		WHERE d.tenant_id = $1 AND d.project_id = $2 AND d.predecessor_id = $3 AND successor.archived_at IS NULL
+		WHERE d.tenant_id = $1 AND d.project_id = $2 AND d.predecessor_id = target.id AND ($5 OR successor.archived_at IS NULL)
 		AND successor.deleted_at IS NULL
 		AND successor.id <> ALL(COALESCE($4::uuid[], ARRAY[]::uuid[]))
-	)`, tenantID, projectID, record.ID, earlier).Scan(&activeDependents); err != nil {
-		return err
+	)
+	FROM unnest($3::uuid[]) AS target(id)`, tenantID, projectID, ids, earlier, deleting)
+	result := make(map[string]removalReferences, len(ids))
+	_, err = scanRows(rows, err, func(row scanner) (struct{}, error) {
+		var id string
+		var refs removalReferences
+		err := row.Scan(&id, &refs.activeChildren, &refs.linked, &refs.activeDependents)
+		result[id] = refs
+		return struct{}{}, err
+	})
+	if err == nil && deleting {
+		err = loadDeletionBlockers(ctx, tx, tenantID, projectID, ids, result)
 	}
-	if activeDependents {
+	return result, err
+}
+
+func (refs removalReferences) check(record workitembiz.Record, deleting bool) error {
+	if deleting {
+		switch {
+		case refs.activeChildren:
+			return conflict("record_delete_blocked", "请先删除此工作项下的子任务，包括已归档的子任务")
+		case refs.activeDependents:
+			return conflict("record_delete_blocked", "请先解除后续任务对此工作项的依赖")
+		case refs.linked:
+			return conflict("record_delete_blocked", "请先解除此工作项的计划活动依赖")
+		case refs.deleteBlocker != "":
+			return conflict("record_delete_blocked", refs.deleteBlocker)
+		}
+		return nil
+	}
+	if refs.activeChildren {
+		return conflict("record_has_active_children", "请先归档此工作项下尚未归档的子任务")
+	}
+	if refs.linked {
+		return conflict("record_has_plan_activity_dependencies", "归档前请先解除涉及此工作项的计划活动依赖")
+	}
+	if statusCategory(record.Workflow, record.Status) != "done" && refs.activeDependents {
 		return conflict("record_has_active_dependents", "此工作项仍有未归档的后续任务，请先完成此工作项或归档后续任务")
 	}
 	return nil

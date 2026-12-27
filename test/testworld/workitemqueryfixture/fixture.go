@@ -8,6 +8,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	queryworkitem "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
 )
@@ -54,7 +55,7 @@ type (
 )
 
 func New(conn *sql.DB) *Service {
-	return queryworkitem.NewService(platformdb.NewTxManager(conn))
+	return workitemproviders.NewQueryService(platformdb.NewTxManager(conn))
 }
 
 func MemberCaller(subject authz.Subject) Caller {

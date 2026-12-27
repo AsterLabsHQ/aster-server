@@ -151,20 +151,28 @@ func checkPlanActivityPredecessorsWithLocalNodes(ctx context.Context, tx *sql.Tx
 	var cause automationmodel.Cause
 	for _, entry := range predecessors {
 		if !entry.done {
-			if entry.kind == taskDependencyFinishToStart {
-				return automationmodel.Cause{}, conflict("plan_activity_predecessors_incomplete_for_start", "前置活动完成后才能开始此任务")
-			}
-			return automationmodel.Cause{}, conflict("plan_activity_predecessors_incomplete_for_finish", "前置活动完成后才能结束此活动")
+			return automationmodel.Cause{}, incompleteActivityDependency(entry.kind)
 		}
 		cause = automationmodel.MergeCause(cause, entry.cause)
 	}
 	return cause, nil
 }
 
+func incompleteActivityDependency(kind string) error {
+	if kind == taskDependencyFinishToStart {
+		return conflict("plan_activity_predecessors_incomplete_for_start", "前置活动完成后才能开始此任务")
+	}
+	return conflict("plan_activity_predecessors_incomplete_for_finish", "前置活动完成后才能结束此活动")
+}
+
+func transitionChecks(beforeCategory, afterCategory string) (bool, bool) {
+	return beforeCategory == "todo" && afterCategory != "todo", beforeCategory != "done" && afterCategory == "done"
+}
+
 func checkRecordTransitionPredecessors(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, predecessorIDs []string,
 	beforeCategory, afterCategory string, collectCause bool,
 ) (automationmodel.Cause, error) {
-	checkStart, checkFinish := beforeCategory == "todo" && afterCategory != "todo", beforeCategory != "done" && afterCategory == "done"
+	checkStart, checkFinish := transitionChecks(beforeCategory, afterCategory)
 	taskCause, err := checkTaskPredecessors(ctx, tx, tenantID, projectID, recordID, predecessorIDs, checkStart, checkFinish, collectCause)
 	if err != nil {
 		return automationmodel.Cause{}, err
@@ -255,16 +263,17 @@ func listCompletedTaskPlanNodeWakeOwners(ctx context.Context, tx *sql.Tx, tenant
 	})
 }
 
+type startDependency struct {
+	targetNodeID  string
+	localNodeID   string
+	done          bool
+	originAttempt int
+	cause         automationmodel.Cause
+}
+
 func advanceRecordNodeStartsWithCauses(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string,
 	graph workitemmodel.RecordNodeGraph, state *workitemmodel.RecordNodeState, current map[string]int, now time.Time, collectCause bool,
 ) error {
-	type dependency struct {
-		targetNodeID  string
-		localNodeID   string
-		done          bool
-		originAttempt int
-		cause         automationmodel.Cause
-	}
 	rows, err := tx.QueryContext(ctx, `SELECT d.target_node_id, d.local_node_id, CASE WHEN d.local_node_id = ''
 		THEN (d.predecessor_project_id = $2 OR project_scope_is_active($1,d.predecessor_project_id))
 			AND (`+planActivityDonePredNodeSQL+`) ELSE false END,
@@ -285,14 +294,19 @@ func advanceRecordNodeStartsWithCauses(ctx context.Context, tx *sql.Tx, tenantID
 		`+planningtx.PlanActivityPredecessorFlowSQL+`
 		`+planActivityOriginAdvanceSQL,
 		tenantID, projectID, recordID, collectCause)
-	dependencies, err := scanRows(rows, err, func(row scanner) (dependency, error) {
-		var edge dependency
+	dependencies, err := scanRows(rows, err, func(row scanner) (startDependency, error) {
+		var edge startDependency
 		err := row.Scan(&edge.targetNodeID, &edge.localNodeID, &edge.done, &edge.originAttempt, &edge.cause.ProjectID, &edge.cause.RunID)
 		return edge, err
 	})
 	if err != nil {
 		return err
 	}
+	advanceNodeStarts(graph, state, current, now, dependencies)
+	return nil
+}
+
+func advanceNodeStarts(graph workitemmodel.RecordNodeGraph, state *workitemmodel.RecordNodeState, current map[string]int, now time.Time, dependencies []startDependency) {
 	blocked := make(map[string]bool)
 	var causes map[string]automationmodel.Cause
 	for _, edge := range dependencies {
@@ -323,7 +337,6 @@ func advanceRecordNodeStartsWithCauses(ctx context.Context, tx *sql.Tx, tenantID
 			}
 		}
 	}
-	return nil
 }
 
 func reconcileRecordNodeStartAttempts(ctx context.Context, access planAccess, recordID string, reuseRevision bool) error {

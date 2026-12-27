@@ -195,3 +195,57 @@ func TestRecordBatchUpdateMatchesSingleUpdatesOnPostgres(t *testing.T) {
 		t.Fatalf("batch = %s\nsingles = %s", got, want)
 	}
 }
+
+func TestBatchPreviewReadsMixedTypesTogetherOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	f := newBatchUpdateFixture(t)
+	subject, err := authz.NewMemberSubject(schema.DemoTenantID, "zhou")
+	mustWI(t, err)
+	editor := workitemmodel.Actor{Subject: subject}
+	var rows []workitemmodel.RecordBatchUpdateItem
+	for _, kind := range []string{"story", "bug", "bug", "story", "story", "bug"} {
+		item := f.create(t, kind)
+		current, err := f.WorkItems.Record(ctx, editor, f.project, item.ID)
+		mustWI(t, err)
+		rows = append(rows, workitemmodel.RecordBatchUpdateItem{
+			ID: item.ID, Revision: current.WorkItemRevision,
+			Values: map[string]workitemmodel.RecordBatchFieldChange{
+				"reviewers": {Add: []string{"zhou"}},
+				"notes":     {Set: json.RawMessage(`"修订"`)},
+			},
+		})
+	}
+	preview := func(n int, allowed bool) int {
+		t.Helper()
+		queries, err := f.trace.Capture(func() error {
+			result, err := f.WorkItems.PreviewRecordBatchUpdate(ctx, editor, f.project,
+				workitemmodel.RecordBatchUpdateInput{ExpectedConfigRevision: f.revision, Items: rows[:n]})
+			if err == nil && (result.CanApply != allowed || len(result.Items) != n) {
+				t.Fatalf("unexpected preview for %d rows: %+v", n, result)
+			}
+			return err
+		})
+		mustWI(t, err)
+		actions := 0
+		for _, query := range queries {
+			if strings.Contains(query.SQL, "SELECT r.id, kind.action_policy") {
+				actions++
+			}
+		}
+		if actions != 1 {
+			t.Fatalf("read action policies %d times for %d rows", actions, n)
+		}
+		return len(queries)
+	}
+	if one, many := preview(1, true), preview(len(rows), true); one != many {
+		t.Fatalf("preview grew from %d statements to %d", one, many)
+	}
+	rows[1].Values["reviewers"] = workitemmodel.RecordBatchFieldChange{Add: []string{"missing"}}
+	preview(len(rows), false)
+	for i := range rows {
+		rows[i].Values = map[string]workitemmodel.RecordBatchFieldChange{"missing-field": {Set: json.RawMessage("null")}}
+	}
+	if one, many := preview(1, false), preview(len(rows), false); one != many {
+		t.Fatalf("missing policy lookups grew from %d statements to %d", one, many)
+	}
+}

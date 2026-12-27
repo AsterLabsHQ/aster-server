@@ -146,7 +146,7 @@ func findConfiguredDetailLinkView(ctx context.Context, access recordAccess, reco
 	if err != nil {
 		return configuredDetailLinkView{}, err
 	}
-	formID, err := readRecordDetailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), record)
+	formID, err := access.facts.detailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), workitembiz.Record{ID: record.ID, BusinessLineID: record.BusinessLineID, RoleAssignments: record.RoleAssignments})
 	if err != nil {
 		return configuredDetailLinkView{}, err
 	}

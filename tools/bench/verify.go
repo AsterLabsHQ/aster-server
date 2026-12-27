@@ -19,7 +19,6 @@ import (
 	querypanorama "github.com/AsterLabsHQ/aster-server/internal/data/query/panorama"
 	queryschedule "github.com/AsterLabsHQ/aster-server/internal/data/query/schedule"
 	queryviews "github.com/AsterLabsHQ/aster-server/internal/data/query/views"
-	queryworkitem "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
 )
 
 // VerifyDSN validates that dsn points to ones_bench and runs VerifySeededData.
@@ -56,7 +55,7 @@ func VerifySeededData(ctx context.Context, db *sql.DB) error {
 
 func verifyTenant(ctx context.Context, db *sql.DB, m Manifest) error {
 	txMgr := platformdb.NewTxManager(db)
-	workItemSvc := queryworkitem.NewService(txMgr)
+	workItemSvc := workitemproviders.NewQueryService(txMgr)
 
 	adminSub := m.Admin.Subject
 	adminCaller := workitemquery.MemberCaller(adminSub)

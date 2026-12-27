@@ -332,7 +332,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 			}
 		}
 	}
-	if err := validateAssignees(ctx, tx, actor.TenantID(), projectID, input.AssigneeIDs); err != nil {
+	if err := access.facts.validateAssignees(ctx, tx, actor.TenantID(), projectID, input.AssigneeIDs); err != nil {
 		return recordCreation{}, err
 	}
 	workflow, err := decodeWorkflow(workflowJSON)
@@ -380,7 +380,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 	for id, value := range input.Values {
 		collectNewFieldMembers(members, fields[id], nil, value)
 	}
-	if err := validateNewFieldMembers(ctx, tx, actor.TenantID(), projectID, members); err != nil {
+	if err := access.facts.validateNewFieldMembers(ctx, tx, actor.TenantID(), projectID, members); err != nil {
 		return recordCreation{}, err
 	}
 	if err := validateCreateFormFields(definition, kind, result.Values); err != nil {
@@ -678,9 +678,6 @@ type recordUpdate struct {
 	generatedValues                 bool
 	previewOverlay                  *automationtx.PreviewSourceOverlay
 	assigneeResult                  *automationmodel.AutomationAssigneeResult
-	activeMembers                   map[string]bool
-	edits                           *batchEdits
-	recordType                      *configmodel.ProjectWorkItemType
 }
 
 var errFieldsRequireExclusiveProject = errors.New("field update needs the exclusive project lock")
@@ -839,7 +836,7 @@ func crossSpaceStatusWriteMatches(write *workitemtx.CrossSpaceStatusWriteInput, 
 		!dryRun && !input.batch && !input.scheduleProvided && !input.deferRecordAudienceCheck &&
 		input.Title == nil && input.Values == nil && input.TransitionValues == nil && input.BusinessLineID == nil &&
 		input.Schedule == nil && input.AssigneeIDs == nil && input.RoleAssignments == nil && input.RoleAppearanceOverrides == nil &&
-		input.roleAssignmentPatchID == "" && input.ImportID == "" && input.activeMembers == nil && input.recordType == nil &&
+		input.roleAssignmentPatchID == "" && input.ImportID == "" && access.facts == nil &&
 		len(input.batchTransitionAttachmentClaims) == 0 && len(input.removedDeliverableLinks) == 0
 }
 
@@ -970,16 +967,20 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			}
 		}
 	}
+	publications, err := s.publicationChecks(ctx, access, configRevision)
+	if err != nil {
+		return workitembiz.Record{}, err
+	}
 	if input.scheduleProvided {
-		if !schedulesEqual(before.Schedule, input.Schedule) && s.planningHooks.PlanDeliverableAndSchedule.RequireRecordSchedulePublication != nil {
-			if err := s.planningHooks.PlanDeliverableAndSchedule.RequireRecordSchedulePublication(ctx, tx, actor, projectID, access.admin, access.writing, before); err != nil {
+		if !schedulesEqual(before.Schedule, input.Schedule) && publications != nil {
+			if err := publications.RequireSchedule(ctx, before); err != nil {
 				return workitembiz.Record{}, err
 			}
 		}
 		_, previousDue, _ := scheduleColumns(before.Schedule)
 		_, due, _ := scheduleColumns(input.Schedule)
-		if due != previousDue && s.planningHooks.PlanDeliverableAndSchedule.ValidateRecordMilestoneTaskDue != nil {
-			if err := s.planningHooks.PlanDeliverableAndSchedule.ValidateRecordMilestoneTaskDue(ctx, tx, actor, projectID, access.admin, access.writing, before, due); err != nil {
+		if due != previousDue && publications != nil {
+			if err := publications.ValidateDue(ctx, before, due); err != nil {
 				return workitembiz.Record{}, err
 			}
 		}
@@ -999,13 +1000,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		result.Status = *input.Status
 	}
 	if input.AssigneeIDs != nil {
-		if input.activeMembers != nil {
-			for _, id := range input.AssigneeIDs {
-				if !input.activeMembers[id] {
-					return workitembiz.Record{}, invalid("invalid_assignee", "执行人员必须是当前项目的成员")
-				}
-			}
-		} else if err := validateAssignees(ctx, tx, actor.TenantID(), projectID, input.AssigneeIDs); err != nil {
+		if err := access.facts.validateAssignees(ctx, tx, actor.TenantID(), projectID, input.AssigneeIDs); err != nil {
 			return workitembiz.Record{}, err
 		}
 		result.AssigneeIDs = input.AssigneeIDs
@@ -1042,6 +1037,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	statusChanged := result.Status != before.Status
 	archiveOnEnter := statusChanged && statusArchivesOnEnter(before.Workflow, result.Status)
 	var form *configmodel.RecordTransitionForm
+	checks := s.transitionChecks(access)
 	if statusChanged {
 		if before.HasNodeFlow {
 			return workitembiz.Record{}, conflict("record_uses_node_flow", "节点流程的状态由节点操作更新")
@@ -1073,9 +1069,8 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 				return workitembiz.Record{}, err
 			}
 		}
-		if s.planningHooks.PlanDeliverableAndSchedule.CheckRecordTransitionPredecessors != nil &&
-			(input.edits == nil || len(before.PredecessorIDs) > 0 || input.edits.activities[before.ID]) {
-			cause, err := s.planningHooks.PlanDeliverableAndSchedule.CheckRecordTransitionPredecessors(ctx, tx, actor.TenantID(), projectID, before, result.Status, crossSpaceStatus != nil)
+		if checks.CheckRecordTransitionPredecessors != nil {
+			cause, err := checks.CheckRecordTransitionPredecessors(ctx, tx, actor.TenantID(), projectID, before, result.Status, crossSpaceStatus != nil)
 			if err != nil {
 				return workitembiz.Record{}, err
 			}
@@ -1088,21 +1083,15 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	// Otherwise a member fills in a form for a transition that cannot succeed.
 	if statusChanged {
 		collectCause := crossSpaceStatus != nil
-		if enteredRecordDone(before, result) && s.planningHooks.PlanDeliverableAndSchedule.CheckTaskPlanDeliverablesCompleted != nil &&
-			(input.edits == nil || input.edits.tasks[before.ID]) {
-			cause, err := s.planningHooks.PlanDeliverableAndSchedule.CheckTaskPlanDeliverablesCompleted(ctx, tx, actor.TenantID(), projectID, before, collectCause)
+		if enteredRecordDone(before, result) && checks.CheckTaskPlanDeliverablesCompleted != nil {
+			cause, err := checks.CheckTaskPlanDeliverablesCompleted(ctx, tx, actor.TenantID(), projectID, before, collectCause)
 			if err != nil {
 				return workitembiz.Record{}, err
 			}
 			eventCause = automationmodel.MergeCause(eventCause, automationmodel.Cause{ProjectID: cause.ProjectID, RunID: cause.RunID})
 		}
-		var cause automationmodel.Cause
-		if input.edits != nil {
-			cause, err = input.edits.prerequisites[before.ID].result()
-		} else {
-			cause, err = checkCrossSpaceFlowPrerequisites(ctx, access, before.ID,
-				crossspacemodel.CrossSpaceFlowTarget{FromStatusID: before.Status, ToStatusID: result.Status}, collectCause)
-		}
+		cause, err := checkCrossSpaceFlowPrerequisites(ctx, access, before.ID,
+			crossspacemodel.CrossSpaceFlowTarget{FromStatusID: before.Status, ToStatusID: result.Status}, collectCause)
 		if err != nil {
 			return workitembiz.Record{}, err
 		}
@@ -1116,7 +1105,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		result.ArchivedAt = &archivedAt
 	}
 	values, historicalSubmission, err := prepareRecordValues(ctx, tx, actor.TenantID(), projectID, configRevision,
-		access.memberID(), before, input, form, input.removedDeliverableLinks, access.projectDefinitions)
+		access.memberID(), before, input, form, input.removedDeliverableLinks, access.projectDefinitions, access.facts)
 	if err != nil {
 		return workitembiz.Record{}, access.describeFieldError(ctx, before, form, err)
 	}
@@ -1124,14 +1113,14 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	assigneesChanged := !slices.Equal(before.AssigneeIDs, result.AssigneeIDs)
 	if assigneesChanged {
 		var taskAssigneesChanged bool
-		if input.recordType != nil {
-			taskAssigneesChanged = input.recordType.IsTask
+		if access.facts != nil {
+			taskAssigneesChanged = access.facts.taskTypes[before.TypeID]
 		} else if err := tx.QueryRowContext(ctx, `SELECT is_task FROM entity_types WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
 			actor.TenantID(), projectID, result.TypeID).Scan(&taskAssigneesChanged); err != nil {
 			return workitembiz.Record{}, err
 		}
-		if taskAssigneesChanged && s.planningHooks.PlanDeliverableAndSchedule.RequireRecordSchedulePublication != nil {
-			if err := s.planningHooks.PlanDeliverableAndSchedule.RequireRecordSchedulePublication(ctx, tx, actor, projectID, access.admin, access.writing, before); err != nil {
+		if taskAssigneesChanged && publications != nil {
+			if err := publications.RequireSchedule(ctx, before); err != nil {
 				return workitembiz.Record{}, err
 			}
 		}
@@ -1144,32 +1133,28 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			return workitembiz.Record{}, err
 		}
 	}
-	if s.planningHooks.PlanDeliverableAndSchedule.RequireDeliverableFieldPublication != nil {
-		if err := s.planningHooks.PlanDeliverableAndSchedule.RequireDeliverableFieldPublication(ctx, tx, actor, projectID, access.admin, access.writing, configRevision, before, changedIDs); err != nil {
+	if publications != nil {
+		if err := publications.RequireFields(ctx, configRevision, before, changedIDs); err != nil {
 			return workitembiz.Record{}, err
 		}
 	}
 	fieldsChanged := titleChanged || len(changedIDs) > 0
 	changedRoleIDs := changedRecordRoles(before.RoleAssignments, result.RoleAssignments)
 	roleAppearanceChanged := len(activatedRoleIDs)+len(deactivatedRoleIDs) > 0
-	if input.batch {
-		if input.Status == nil && input.edits == nil {
-			if err := access.checkBatchAttachmentChanges(ctx, result, changedIDs); err != nil {
+	if input.batch && input.Status == nil && len(changedIDs) != 0 {
+		if err := access.checkBatchAttachmentChanges(ctx, result, changedIDs); err != nil {
+			return workitembiz.Record{}, err
+		}
+	}
+	if dryRun && !input.deferRecordAudienceCheck {
+		if automationExecutionForActor(ctx, actor) != nil {
+			if err := access.checkAutomationRecordAudience(ctx, result); err != nil {
 				return workitembiz.Record{}, err
 			}
-		}
-		if dryRun && input.edits == nil && (input.recordType == nil || !action.projectVisible) {
+		} else if access.facts == nil || input.batch {
 			if err := access.checkProspectiveRecordAudience(ctx, result); err != nil {
 				return result, err
 			}
-		}
-	} else if dryRun && automationExecutionForActor(ctx, actor) != nil {
-		if err := access.checkAutomationRecordAudience(ctx, result); err != nil {
-			return workitembiz.Record{}, err
-		}
-	} else if dryRun {
-		if err := access.checkProspectiveRecordAudience(ctx, result); err != nil {
-			return workitembiz.Record{}, err
 		}
 	}
 	var plannedNodeAssignees map[string][]string
@@ -1196,12 +1181,12 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		}
 	}
 	if dryRun {
-		if input.batch {
-			if input.Status != nil {
-				if err := recordAttachmentChanges(ctx, tx, actor, projectID, result, changedIDs, true, input.batchTransitionAttachmentClaims, input.edits); err != nil {
-					return workitembiz.Record{}, err
-				}
+		if input.batch && input.Status != nil {
+			if err := access.facts.recordAttachmentChanges(ctx, tx, actor, projectID, result, changedIDs, true, input.batchTransitionAttachmentClaims); err != nil {
+				return workitembiz.Record{}, err
 			}
+		}
+		if input.batch || access.facts != nil {
 			return result, nil
 		}
 		return access.projectRecord(ctx, result)
@@ -1224,7 +1209,15 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		}
 	}
 	startDate, dueDate, estimateMinutes := scheduleColumns(result.Schedule)
-	result.Revision, err = (recordCommandWriter{effects: s.recordWrites}).UpdateRecordTx(ctx, tx, workitemmodel.UpdateRecordRow{
+	writer := recordCommandWriter{effects: s.recordWrites}
+	if input.ImportID != "" && access.facts != nil && access.facts.actions[before.ID].relatedAudience {
+		writer.viewer = access.memberID()
+		writer.candidates, err = access.audienceCandidates([]workitembiz.Record{before, result})
+		if err != nil {
+			return workitembiz.Record{}, err
+		}
+	}
+	result.Revision, err = writer.UpdateRecordTx(ctx, tx, workitemmodel.UpdateRecordRow{
 		TenantID: actor.TenantID(), ProjectID: projectID, RecordID: recordID, Status: result.Status, Title: result.Title,
 		Attributes: string(attributes), Revision: before.Revision,
 		PlannedStartDate: startDate, PlannedDueDate: dueDate, EstimateMinutes: estimateMinutes,
@@ -1240,7 +1233,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	if err := s.syncRecordSearchText(ctx, tx, actor.TenantID(), projectID, result, titleChanged, changedIDs); err != nil {
 		return workitembiz.Record{}, err
 	}
-	if err := recordAttachmentChanges(ctx, tx, actor, projectID, result, changedIDs, false, nil, input.edits); err != nil {
+	if err := access.facts.recordAttachmentChanges(ctx, tx, actor, projectID, result, changedIDs, false, nil); err != nil {
 		return workitembiz.Record{}, err
 	}
 	if assigneesChanged {
@@ -1351,7 +1344,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			return workitembiz.Record{}, err
 		}
 	}
-	if !input.deferRecordAudienceCheck && input.edits == nil {
+	if !input.deferRecordAudienceCheck {
 		if err := access.requireRecordAudienceAfterWrite(ctx, result.ID); err != nil {
 			return workitembiz.Record{}, err
 		}
@@ -1578,7 +1571,7 @@ func (a recordPipelineAdapter) PrepareRecordValuesTx(ctx context.Context, tx *sq
 	return prepareRecordValues(ctx, tx, tenantID, projectID, revision, memberID, before, recordUpdate{
 		UpdateRecordTxInput:     input,
 		removedDeliverableLinks: removedLinks,
-	}, form, removedLinks, nil)
+	}, form, removedLinks, nil, nil)
 }
 
 func (a recordPipelineAdapter) ProjectNodeFlowForAccessTx(ctx context.Context, tx *sql.Tx, accessCtx workitemmodel.AccessContext, record workitembiz.Record, flow workitemmodel.RecordFlowSnapshot, state workitemmodel.RecordNodeState) (workitembiz.RecordNodeFlow, error) {

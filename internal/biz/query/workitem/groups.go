@@ -2,7 +2,56 @@ package workitem
 
 import viewsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/views"
 
-const MaxRecordGroups = 1000
+const (
+	MaxRecordGroups      = 1000
+	MaxRecordQueryOffset = 1_000_000
+	MaxRecordQueryFields = 84
+	MaxGroupWindows      = 25
+	MaxWindowCards       = 50
+	MaxGroupCards        = 200
+)
+
+// ValidWindows budgets slots before deduplicating records shared by several lanes.
+func (input RecordGroupInput) ValidWindows() bool {
+	if input.Windows == nil {
+		return input.FieldIDs == nil
+	}
+	if len(input.Windows) == 0 || len(input.Windows) > MaxGroupWindows ||
+		input.GroupBy != (RecordGroupBy{Property: "status"}) || input.Search != "" {
+		return false
+	}
+	if input.FieldIDs != nil {
+		if len(*input.FieldIDs) > MaxRecordQueryFields {
+			return false
+		}
+		for _, id := range *input.FieldIDs {
+			if !ConfigIdentifier.MatchString(id) {
+				return false
+			}
+		}
+	}
+	seen := make(map[[2]string]bool, len(input.Windows))
+	total := 0
+	for _, window := range input.Windows {
+		if !ConfigIdentifier.MatchString(window.StatusID) || window.Offset < 0 || window.Offset > MaxRecordQueryOffset ||
+			window.Limit < 1 || window.Limit > MaxWindowCards {
+			return false
+		}
+		key := [2]string{window.StatusID, ""}
+		if window.LaneKey != nil {
+			if input.SwimlaneBy == nil || !ConfigIdentifier.MatchString(*window.LaneKey) {
+				return false
+			}
+			key[1] = *window.LaneKey
+		}
+		total += window.Limit
+		if seen[key] || total > MaxGroupCards {
+			return false
+		}
+		seen[key] = true
+	}
+	return true
+}
 
 func (input RecordGroupInput) ValidSwimlane() bool {
 	if input.SwimlaneBy == nil {

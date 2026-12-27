@@ -579,33 +579,50 @@ func checkCrossSpaceFlowPrerequisites(ctx context.Context, access recordAccess, 
 func checkCrossSpaceFlowPrerequisitesForFlow(ctx context.Context, access recordAccess, recordID, targetFlowKey string, target crossspacemodel.CrossSpaceFlowTarget,
 	collectCause bool,
 ) (automationmodel.Cause, error) {
-	checks, err := access.crossSpacePrerequisites(ctx, []string{recordID}, []string{target.FromStatusID}, []string{target.ToStatusID}, target.NodeID, collectCause, targetFlowKey)
+	key := gateKey(recordID, target)
+	if !collectCause && targetFlowKey == "" && access.facts != nil && access.facts.gates != nil {
+		return access.facts.gates[key].result()
+	}
+	gates, err := access.readFlowGates(ctx, []string{recordID}, targetFlowKey, &target, collectCause)
 	if err != nil {
 		return automationmodel.Cause{}, err
 	}
-	return checks[recordID].result()
+	return gates[key].result()
 }
 
-type crossSpacePrerequisiteCheck struct {
+type flowGateKey struct{ record, from, to, node string }
+
+func gateKey(id string, target crossspacemodel.CrossSpaceFlowTarget) flowGateKey {
+	if target.NodeID != "" {
+		return flowGateKey{record: id, node: target.NodeID}
+	}
+	return flowGateKey{record: id, from: target.FromStatusID, to: target.ToStatusID}
+}
+
+type flowGate struct {
 	gated, linked, blocked bool
 	cause                  automationmodel.Cause
 }
 
-func (c crossSpacePrerequisiteCheck) result() (automationmodel.Cause, error) {
-	if c.blocked || c.gated && !c.linked {
+func (gate flowGate) result() (automationmodel.Cause, error) {
+	if gate.blocked || gate.gated && !gate.linked {
 		return automationmodel.Cause{}, crossSpaceFlowPrerequisiteUnmet()
 	}
-	return c.cause, nil
+	return gate.cause, nil
 }
 
-func (access recordAccess) crossSpacePrerequisites(ctx context.Context, ids, from, to []string, nodeID string, collectCause bool, flowKey string) (map[string]crossSpacePrerequisiteCheck, error) {
+// A nil target selects all pinned transitions and nodes in the read set.
+func (access recordAccess) readFlowGates(ctx context.Context, ids []string, targetFlowKey string, target *crossspacemodel.CrossSpaceFlowTarget, collectCause bool) (map[flowGateKey]flowGate, error) {
+	all := target == nil
+	if all {
+		target = &crossspacemodel.CrossSpaceFlowTarget{}
+	}
 	rows, err := access.tx.QueryContext(ctx, `WITH receiver AS MATERIALIZED (
-	SELECT requested.before_status,requested.after_status,r.project_id, r.id, r.type_id, COALESCE(NULLIF($8::text, ''), r.flow_key) AS flow_key, project.space_id, project.current_config_revision, flow.snapshot AS pinned_flow
+	SELECT r.project_id, r.id, r.type_id, COALESCE(NULLIF($8::text, ''), r.flow_key) AS flow_key, project.space_id, project.current_config_revision, flow.snapshot AS pinned_flow
 	FROM records r JOIN projects project ON (project.tenant_id,project.id)=(r.tenant_id,r.project_id)
 	LEFT JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 		=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
-JOIN unnest($3::uuid[],$4::text[],$5::text[]) requested(id,before_status,after_status) ON requested.id=r.id
-	WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.archived_at IS NULL AND r.deleted_at IS NULL
+	WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[]) AND r.archived_at IS NULL AND r.deleted_at IS NULL
 ), gates AS MATERIALIZED (
 	SELECT receiver.*, relation.id AS relation_id, relation.state, direction.direction, direction.grant_enabled,
 		direction.grant_revision, direction.grant_workflow_ids, direction.grant_workflows, direction.rule_grant_revision,
@@ -626,11 +643,11 @@ JOIN unnest($3::uuid[],$4::text[],$5::text[]) requested(id,before_status,after_s
 	WHERE (ep.target_space,ep.target_project,ep.target_type)=(receiver.space_id,receiver.project_id,receiver.type_id)
 	AND direction.rule_enabled AND configured.rule->>'mode'='prerequisite'
 	AND configured.rule#>>'{target,workflowId}'=receiver.flow_key
-	AND (($6 <> '' AND configured.rule#>>'{target,nodeId}'=$6)
+	AND ($9::boolean OR ($6 <> '' AND configured.rule#>>'{target,nodeId}'=$6)
 		OR ($6='' AND COALESCE(configured.rule#>>'{target,nodeId}','')=''
-			AND (configured.rule#>>'{target,fromStatusId}',configured.rule#>>'{target,toStatusId}')=(receiver.before_status,receiver.after_status)))
+			AND (configured.rule#>>'{target,fromStatusId}',configured.rule#>>'{target,toStatusId}')=($4,$5)))
 )
-SELECT gate.id,jsonb_build_object(
+SELECT gate.id, jsonb_build_object(
 	'state', gate.state, 'rule', gate.rule, 'ruleGrantRevision', gate.rule_grant_revision,
 	'grant', jsonb_build_object('enabled',gate.grant_enabled,'revision',gate.grant_revision,'workflowIds',gate.grant_workflow_ids),
 	'grantWorkflows', gate.grant_workflows,
@@ -736,12 +753,12 @@ CROSS JOIN LATERAL (
 			ELSE false END, false) AS ready) proof
 	WHERE origin.id IS NULL OR origin.flow_key=gate.rule#>>'{source,workflowId}'
 ) origins`, access.actor.TenantID(), access.projectID,
-		ids, from, to, nodeID, collectCause, flowKey)
+		ids, target.FromStatusID, target.ToStatusID, target.NodeID, collectCause, targetFlowKey, all)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	checks := make(map[string]crossSpacePrerequisiteCheck, len(ids))
+	gates := make(map[flowGateKey]flowGate)
 	for rows.Next() {
 		var id string
 		var raw []byte
@@ -752,18 +769,19 @@ CROSS JOIN LATERAL (
 		if err := json.Unmarshal(raw, &snapshot); err != nil {
 			return nil, err
 		}
-		check := checks[id]
-		check.gated = true
+		key := gateKey(id, snapshot.Rule.Target)
+		gate := gates[key]
+		gate.gated = true
 		if len(snapshot.Origins) > 0 {
-			check.linked = true
-			check.blocked = check.blocked || !snapshot.satisfied()
+			gate.linked = true
+			gate.blocked = gate.blocked || !snapshot.satisfied()
 			if collectCause {
 				for _, origin := range snapshot.Origins {
-					check.cause = automationmodel.MergeCause(check.cause, automationmodel.Cause{ProjectID: origin.AutomationProjectID, RunID: origin.AutomationRunID})
+					gate.cause = automationmodel.MergeCause(gate.cause, automationmodel.Cause{ProjectID: origin.AutomationProjectID, RunID: origin.AutomationRunID})
 				}
 			}
 		}
-		checks[id] = check
+		gates[key] = gate
 	}
-	return checks, rows.Err()
+	return gates, rows.Err()
 }

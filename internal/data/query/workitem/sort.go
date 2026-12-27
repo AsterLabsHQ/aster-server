@@ -174,17 +174,18 @@ func scanSortedRecords(rows *sql.Rows, keys int) ([]recordSortRow, error) {
 
 const (
 	// A field that is missing here can never supply a value.
-	sqlSortKeysCTE = `sort_keys AS MATERIALIZED (
+	sqlKeyColumns = `
 		SELECT el.position AS idx, el.item->>'kind' AS kind, el.item->>'fieldId' AS field_id, el.item->>'typeId' AS type_id,
 			COALESCE((el.item->>'descending')::boolean, false) AS descending, (el.item->>'weight')::int AS weight,
 			(el.item->>'afterNumber')::numeric AS after_number, (el.item->>'afterText') COLLATE "C" AS after_text,
 			(el.item->>'fieldId' IS NULL OR sort_field.id IS NOT NULL) AS known,
 			COALESCE(sort_field.read_role_ids, '{}'::text[]) AS read_role_ids,
 			COALESCE(sort_field.read_group_ids, '{}'::text[]) AS read_group_ids
-		FROM jsonb_array_elements($11::jsonb) WITH ORDINALITY AS el(item, position)
+		FROM jsonb_array_elements(`
+	sqlKeyFields = `::jsonb) WITH ORDINALITY AS el(item, position)
 		LEFT JOIN field_defs sort_field ON (sort_field.tenant_id, sort_field.project_id, sort_field.type_id, sort_field.id)
-			= ($1, $2, el.item->>'typeId', el.item->>'fieldId')
-	), status_ranks AS MATERIALIZED (
+			= ($1, $2, el.item->>'typeId', el.item->>'fieldId')`
+	sqlSortKeysCTE = `sort_keys AS MATERIALIZED (` + sqlKeyColumns + `$11` + sqlKeyFields + `), status_ranks AS MATERIALIZED (
 		SELECT flow.config_revision, flow.type_id, flow.flow_key, state.item->>'id' AS status_id,
 			min(CASE state.item->>'category' WHEN 'todo' THEN 0 WHEN 'in_progress' THEN 10000 ELSE 20000 END + state.position) AS rank
 		FROM project_record_flows flow
@@ -235,14 +236,15 @@ const (
 	), board_columns AS (
 		SELECT status, count(*) AS size, row_number() OVER (ORDER BY min(rank), status COLLATE "C") AS pos
 		FROM board_items GROUP BY status
-	), board_cells AS MATERIALIZED (
-		SELECT item.status, assigned.member_id AS lane, count(*) AS size
+	), board_members AS (
+		SELECT item.id, item.status, assigned.member_id AS lane
 		FROM board_items item
 		LEFT JOIN record_assignees assigned ON (assigned.tenant_id, assigned.project_id, assigned.record_id) = ($1, $2, item.id)
 		WHERE item.lane_kind = 'record.assignee'
-		GROUP BY item.status, assigned.member_id
 		UNION ALL
-		SELECT status, option_id, count(*) FROM board_items WHERE lane_kind = 'select' GROUP BY status, option_id
+		SELECT id, status, option_id FROM board_items WHERE lane_kind = 'select'
+	), board_cells AS MATERIALIZED (
+		SELECT status, lane, count(*) AS size FROM board_members GROUP BY status, lane
 	), board_lanes AS (
 		SELECT counted.lane, counted.size, row_number() OVER (
 			ORDER BY counted.lane IS NULL, choice.position,
@@ -255,8 +257,7 @@ const (
 		LEFT JOIN tenant_members member ON sort_key.kind = 'record.assignee' AND (member.tenant_id, member.id) = ($1, counted.lane)
 		LEFT JOIN users account ON account.id = member.user_id
 		ORDER BY pos LIMIT ($14::int + 1)
-	)
-	SELECT part, status, lane, size, unreadable FROM (
+	), board_counts AS (
 		SELECT 'total' AS part, NULL::text AS status, NULL::text AS lane, count(*) AS size,
 			CASE WHEN EXISTS (SELECT 1 FROM sort_keys WHERE idx = 2)
 				THEN count(*) FILTER (WHERE lane_kind IS NULL) ELSE 0 END AS unreadable,
@@ -274,7 +275,38 @@ const (
 			WHERE col.pos <= $14 AND ln.pos <= $14
 			ORDER BY col.pos, ln.pos LIMIT ($14 + 1)
 		)
-	) counts ORDER BY part, column_pos, lane_pos`
+	)`
+
+	sqlBoardCounts = ` SELECT part, status, lane, size, unreadable, NULL::jsonb AS ids, column_pos, lane_pos FROM board_counts`
+	sqlBoardOrder  = ` ORDER BY part, column_pos, lane_pos`
+
+	// The untrimmed membership drives both the summary and all requested pages.
+	// A missing lane key denotes a whole column only when there is no lane axis.
+	sqlBoardWindows = `, card_keys AS MATERIALIZED (` + sqlKeyColumns + `$17` + sqlKeyFields + `),
+	requested AS (
+		SELECT pos, item->>'statusId' AS status, item->>'laneKey' AS lane,
+			COALESCE((item->>'offset')::int, 0) AS skip, (item->>'limit')::int AS take
+		FROM jsonb_array_elements($16::jsonb) WITH ORDINALITY AS w(item, pos)
+	), ranked AS (
+		SELECT wanted.pos, r.id, row_number() OVER (PARTITION BY wanted.pos ORDER BY ranked_id.position, ` + sqlSortOrderBy + `) AS n
+		FROM requested wanted
+		JOIN (
+			SELECT id, status, lane FROM board_members
+			UNION ALL
+			SELECT id, status, NULL FROM board_items WHERE NOT EXISTS (SELECT 1 FROM sort_keys WHERE idx = 2)
+		) member ON member.status = wanted.status AND member.lane IS NOT DISTINCT FROM wanted.lane
+		JOIN records r ON (r.tenant_id, r.project_id, r.id) = ($1, $2, member.id)
+		LEFT JOIN unnest($13::uuid[]) WITH ORDINALITY AS ranked_id(id, position) ON ranked_id.id = r.id` +
+		sqlSortStatusJoin + sqlSortValuesPrefix + `card_keys sort_key` + sqlSortValueJoin
+
+	sqlBoardPages = `
+	)` + sqlBoardCounts + `
+	UNION ALL
+	SELECT 'window', wanted.status, wanted.lane, count(ranked.id), 0,
+		jsonb_agg(ranked.id ORDER BY ranked.n) FILTER (WHERE ranked.n > wanted.skip AND ranked.n <= wanted.skip + wanted.take),
+		wanted.pos, 0
+	FROM requested wanted LEFT JOIN ranked USING (pos)
+	GROUP BY wanted.pos, wanted.status, wanted.lane, wanted.skip, wanted.take` + sqlBoardOrder
 
 	// Text compares by its first 128 lowercase characters, which also bounds the cursor.
 	sqlSortValueJoin = ` LEFT JOIN LATERAL (
@@ -309,7 +341,7 @@ const (
 
 	// following is positive for rows after the cursor and zero when all keys
 	// are equal. The weights make the first different key decide.
-	sqlSortValuesSelect = ` CROSS JOIN LATERAL (
+	sqlSortValuesPrefix = ` CROSS JOIN LATERAL (
 		SELECT
 			max(part.number) FILTER (WHERE part.idx = 1) AS number1,
 			max(part.text) FILTER (WHERE part.idx = 1 AND NOT part.descending) AS up1,
@@ -330,14 +362,16 @@ const (
 		FROM (
 			SELECT sort_key.idx, sort_key.weight, sort_key.descending, sort_key.after_number, sort_key.after_text,
 				CASE WHEN sort_key.descending THEN -value.number ELSE value.number END AS number, value.text
-			FROM sort_keys sort_key`
+			FROM `
+	sqlSortValuesSelect = sqlSortValuesPrefix + `sort_keys sort_key`
 
 	sqlSortValuesClose = `) part
 	) keys`
 
-	sqlSortOrder = ` ORDER BY keys.number1, keys.up1, keys.down1 DESC NULLS LAST,
+	sqlSortOrderBy = `keys.number1, keys.up1, keys.down1 DESC NULLS LAST,
 		keys.number2, keys.up2, keys.down2 DESC NULLS LAST,
 		keys.number3, keys.up3, keys.down3 DESC NULLS LAST, r.created_at DESC, r.id DESC`
+	sqlSortOrder = ` ORDER BY ` + sqlSortOrderBy
 )
 
 // recordSortRange selects the ordered identifiers to read. A nil ids means all
@@ -353,12 +387,14 @@ type recordSortRange struct {
 	groups bool
 	// Include counts for these statuses even outside the first columns.
 	limitedStatuses []string
+	windows         []workitemquery.RecordGroupWindow
+	cardOrder       []recordSortKey
 	// search keeps the groups whose key contains this text.
 	search string
 }
 
 func (r recordSortRange) board(keys int) bool {
-	return r.groups && (keys == 2 || len(r.limitedStatuses) != 0)
+	return r.groups && (keys == 2 || len(r.limitedStatuses) != 0 || len(r.windows) != 0)
 }
 
 func (plan projectRecordQuery) encodeSortKeys(after recordQueryPosition) ([]byte, error) {
@@ -451,9 +487,22 @@ func (plan projectRecordQuery) queryMatches(ctx context.Context, sorted *recordS
 					THEN NULLIF(r.attributes->>sort_key.field_id, '') END AS option_id
 			FROM records r LEFT JOIN sort_keys sort_key
 				ON sort_key.idx = 2 AND sort_key.known AND (` + sortRead + `)` + sqlSortStatusJoin + selected + sqlBoardGroups
-		return plan.access.tx.QueryContext(ctx, stmt,
-			tenantID, projectID, memberID, admin, string(specJSON), typeIDs, statusIDs, string(filterJSON), hasFilter, plan.hasFlatAnd,
-			string(keysJSON), sorted.ids != nil, sliceOrEmpty(sorted.ids), sorted.limit, sliceOrEmpty(sorted.limitedStatuses))
+		args := []any{tenantID, projectID, memberID, admin, string(specJSON), typeIDs, statusIDs, string(filterJSON), hasFilter, plan.hasFlatAnd,
+			string(keysJSON), sorted.ids != nil, sliceOrEmpty(sorted.ids), sorted.limit, sliceOrEmpty(sorted.limitedStatuses)}
+		if len(sorted.windows) == 0 {
+			return plan.access.tx.QueryContext(ctx, stmt+sqlBoardCounts+sqlBoardOrder, args...)
+		}
+		windows, err := json.Marshal(sorted.windows)
+		if err != nil {
+			return nil, err
+		}
+		plan.sortKeys = sorted.cardOrder
+		order, err := plan.encodeSortKeys(recordQueryPosition{})
+		if err != nil {
+			return nil, err
+		}
+		return plan.access.tx.QueryContext(ctx, stmt+sqlBoardWindows+sortRead+sqlSortValuesClose+sqlBoardPages,
+			append(args, string(windows), string(order))...)
 	}
 	if sorted.groups {
 		stmt := nodes + `, ` + sqlSortKeysCTE + `, grouped AS MATERIALIZED (
