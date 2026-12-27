@@ -89,10 +89,10 @@ func (r *Runner) run(args []string) (runErr error) {
 }
 
 // A shared environment can disable queues from several commands. Reject typos
-// before connecting so a misspelled queue never runs on both sides of a handoff.
+// before connecting so a misspelled queue never runs on both sides of a handover.
 func validateDisabledQueues(names []string) error {
 	for _, name := range names {
-		if !worker.LegacyQueue(name) {
+		if !worker.HandoverQueue(name) {
 			return operatorInputError("ONES_WORKER_DISABLED_QUEUES contains an unknown queue")
 		}
 	}

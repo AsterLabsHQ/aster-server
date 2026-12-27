@@ -42,7 +42,7 @@ func TestServiceTelemetry(t *testing.T) {
 	}
 }
 
-func TestLegacyTelemetryNames(t *testing.T) {
+func TestOnesTelemetryNames(t *testing.T) {
 	for _, role := range []Role{RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleMediaJobs, RoleAutomation,
 		RoleDeliverEvents, RoleRelayMessages, RoleMigrate, RoleOperator} {
 		got := DefaultTelemetryConfig(role)

@@ -22,7 +22,7 @@ func TestEmptySelectionDoesNotOpenTransaction(t *testing.T) {
 	}
 }
 
-func TestWorkerBacklogHandoffOnPostgres(t *testing.T) {
+func TestWorkerBacklogHandoverOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	trace := new(pgfixture.QueryTrace)
 	db := pgfixture.OpenWithTracer(t, ctx, trace)
@@ -55,7 +55,7 @@ func TestWorkerBacklogHandoffOnPostgres(t *testing.T) {
 				found = found || strings.Contains(statement.SQL, tc.source)
 				for _, table := range tc.excluded {
 					if strings.Contains(statement.SQL, table) {
-						t.Fatalf("query still requires access to %s after handoff", table)
+						t.Fatalf("query still requires access to %s after handover", table)
 					}
 				}
 			}

@@ -103,7 +103,7 @@ func IsAddedEventTable(name string) bool {
 	return slices.Contains(addedEventTables, name)
 }
 
-var activePlatformTables = []string{"runtime_active_grants", "background_job_leases", "job_delivery_scopes", "file_quotas", "file_uploads", "file_objects", "media_runs", "media_staging"}
+var activePlatformTables = []string{"runtime_grant_checksums", "background_job_leases", "job_delivery_scopes", "file_quotas", "file_uploads", "file_objects", "media_runs", "media_staging"}
 
 var activeAgentTables = strings.Fields(
 	"agent_attempts agent_audits agent_configs agent_limits agent_questions agent_receipts agent_run_activities agent_runs agent_runtimes agent_usage agents",

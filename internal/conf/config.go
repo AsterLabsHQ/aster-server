@@ -204,7 +204,7 @@ func (t TelemetryConfig) RedactedMetricsEndpoint() string {
 func DefaultTelemetryConfig(role Role) TelemetryConfig {
 	name := "ones"
 	database := "shared"
-	if !isLegacyRole(role) {
+	if !isOnesRole(role) {
 		name += "-" + string(role)
 		if !role.Backend() {
 			database = string(role)
@@ -276,7 +276,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	if !role.Backend() && !isLegacyRole(role) {
+	if !role.Backend() && !isOnesRole(role) {
 		return Config{}, &ValidationError{
 			Role:   role,
 			Issues: []Issue{{EnvVar: "ROLE", Message: fmt.Sprintf("unsupported process role %q", role)}},
@@ -934,8 +934,8 @@ func validOTLPHeaders(raw string) bool {
 	return count > 0
 }
 
-// isLegacyRole identifies commands hosted by the original ones executable.
-func isLegacyRole(role Role) bool {
+// isOnesRole identifies commands hosted by the ones executable.
+func isOnesRole(role Role) bool {
 	switch role {
 	case RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleMediaJobs, RoleAutomation, RoleDeliverEvents,
 		RoleRelayMessages, RoleMigrate, RoleOperator:

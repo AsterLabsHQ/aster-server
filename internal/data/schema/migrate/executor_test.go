@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -11,27 +12,29 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	"github.com/AsterLabsHQ/aster-server/internal/data/schema/migrate"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 )
 
-func TestRejectHistoryOnPostgres(t *testing.T) {
+func TestMain(m *testing.M) { os.Exit(pgfixture.Run(m)) }
+
+func TestRejectInvalidBaselineOnPostgres(t *testing.T) {
 	for name, change := range map[string]string{
-		"rename":    "UPDATE schema_migrations SET name='0002_renamed.sql' WHERE version=2",
-		"digest":    "UPDATE schema_migrations SET checksum='changed' WHERE version=2",
-		"gap":       "DELETE FROM schema_migrations WHERE version=1",
-		"truncated": "DELETE FROM schema_migrations WHERE version>1",
-		"insert": `UPDATE schema_migrations SET version=version+1000 WHERE version>1; UPDATE schema_migrations SET version=version-999 WHERE version>1000;
-			INSERT INTO schema_migrations(version,name,checksum) VALUES (2,'0002_insert.sql','new')`,
-		"future": `INSERT INTO schema_migrations(version,name,checksum)
-			SELECT max(version)+1,lpad((max(version)+1)::text,4,'0')||'_future.sql','new' FROM schema_migrations`,
-		"floor":    "UPDATE schema_migrations SET min_compatible_version=1 WHERE version=2",
-		"applying": "UPDATE schema_migrations SET state='applying' WHERE version=2",
+		"rename":  "UPDATE schema_migrations SET name='other.sql'",
+		"digest":  "UPDATE schema_migrations SET checksum='changed'",
+		"empty":   "DELETE FROM schema_migrations",
+		"extra":   "INSERT INTO schema_migrations (name,checksum) VALUES ('extra.sql','extra')",
+		"missing": "DROP TABLE schema_migrations CASCADE",
+		"shape":   "ALTER TABLE schema_migrations ADD COLUMN extra text",
+		"default": "ALTER TABLE schema_migrations ALTER COLUMN applied_at SET DEFAULT clock_timestamp()",
 	} {
 		t.Run(name, func(t *testing.T) {
 			db := pgfixture.Open(t, t.Context())
-			execProbe(t, db, change)
-			if err := schema.Migrate(t.Context(), db); !errors.Is(err, schema.RuntimeSchemaBehind) {
-				t.Fatalf("expected history rejection, got %v", err)
+			if _, err := db.ExecContext(t.Context(), change); err != nil {
+				t.Fatal(err)
+			}
+			if err := schema.Migrate(t.Context(), db); !errors.Is(err, schema.RuntimeSchemaMismatch) {
+				t.Fatalf("invalid baseline accepted: %v", err)
 			}
 		})
 	}
@@ -40,14 +43,18 @@ func TestRejectHistoryOnPostgres(t *testing.T) {
 // Use template-filecopy or template-wal, or run packages serially (-p=1)
 // in schema mode. Other schemas in the same database share advisory lock
 // 49464612282 and can interfere with this test's 50 ms lock timeout.
-func TestExecutorLockAndSessionOnPostgres(t *testing.T) {
+func TestTransactionLockOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	trace := new(pgfixture.QueryTrace)
 	db := pgfixture.OpenWithTracer(t, ctx, trace)
 	db.SetMaxOpenConns(1)
 	observer := stdlib.OpenDB(*pgfixture.ConnectionConfig(t, db))
 	defer observer.Close()
-	plan, _ := indexPlan(t, indexDDL)
+	plan, err := migrate.Embedded(os.DirFS(".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Refresh = func(context.Context, *sql.Tx) error { return nil }
 	plan.LockTimeout = 50 * time.Millisecond
 	tx, err := observer.BeginTx(ctx, nil)
 	if err != nil {
@@ -64,19 +71,19 @@ func TestExecutorLockAndSessionOnPostgres(t *testing.T) {
 	}
 	attempts := 0
 	for _, q := range statements {
-		if q.SQL == "SELECT pg_advisory_lock(49464612282)" {
+		if q.SQL == "SELECT pg_catalog.pg_advisory_xact_lock(49464612282)" {
 			attempts++
 		}
 	}
-	if attempts != 3 {
-		t.Fatalf("got %d lock attempts, want 3", attempts)
+	if attempts != 1 {
+		t.Fatalf("got %d lock attempts, want 1", attempts)
 	}
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
 
 	// Fail inside Refresh, after verifying that this exact backend holds the
-	// single-bigint session lock (pg_locks splits the key into two OIDs).
+	// single-bigint transaction lock (pg_locks splits the key into two OIDs).
 	var holder int
 	injected := errors.New("injected refresh failure")
 	err = schema.Migrate(ctx, db, func(ctx context.Context, tx *sql.Tx) error {
@@ -90,30 +97,6 @@ func TestExecutorLockAndSessionOnPostgres(t *testing.T) {
 	})
 	if !errors.Is(err, injected) {
 		t.Fatalf("expected failure while holding migration lock, got %v", err)
-	}
-	var replacement int
-	if err := db.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&replacement); err != nil || replacement == holder {
-		t.Fatalf("discarded PID %d, next PID %d, error %v", holder, replacement, err)
-	}
-	// Backend shutdown can finish after the client socket closes. Poll fresh
-	// snapshots on the independent pool. The probe lock ends with each query.
-	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	for {
-		var gone, acquired bool
-		err := observer.QueryRowContext(wait, `SELECT NOT EXISTS (SELECT FROM pg_stat_activity WHERE pid = $1),
-			pg_try_advisory_xact_lock(49464612282)`, holder).Scan(&gone, &acquired)
-		if err != nil {
-			t.Fatalf("checking exit of PID %d and release of migration lock: %v", holder, err)
-		}
-		if gone && acquired {
-			break
-		}
-		select {
-		case <-wait.Done():
-			t.Fatalf("PID %d gone=%t lock acquired=%t", holder, gone, acquired)
-		case <-time.After(10 * time.Millisecond):
-		}
 	}
 	if err := schema.Migrate(ctx, db); err != nil {
 		t.Fatal(err)

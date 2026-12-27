@@ -261,36 +261,33 @@ func TestMigrationPackagesRestrictSQLExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const ledger = `CREATE TABLE IF NOT EXISTS schema_migrations (
-		version bigint PRIMARY KEY CHECK (version > 0),
-		name text NOT NULL UNIQUE CHECK (name ~ '^[0-9]{4}_[a-z0-9_]+\.sql$'),
-		checksum text NOT NULL,
-		min_compatible_version bigint NOT NULL DEFAULT 0 CHECK (min_compatible_version >= 0 AND min_compatible_version <= version),
-		state text NOT NULL DEFAULT 'applied' CHECK (state IN ('applying', 'applied')),
-		target_oid oid,
-		applied_at timestamptz NOT NULL DEFAULT now()
-	)`
+	const ledger = `CREATE TABLE schema_migrations (
+    name text PRIMARY KEY,
+    checksum text NOT NULL,
+    applied_at timestamptz NOT NULL DEFAULT now()
+)`
 	writeSQL := func(pkg, name, statement string) {
 		t.Helper()
 		writePackageFixture(t, root, archmap.ActiveSchemaPath+"/"+pkg+"/"+name+".go",
 			"package "+pkg+"\nimport (\"context\"; \"database/sql\")\nfunc "+name+"(ctx context.Context, tx *sql.Tx) {\n"+
 				"const statement = "+strconv.Quote(statement)+"\ntx.ExecContext(ctx, statement)\n}\n")
 	}
-	writeSQL("migrate", "bootstrap", ledger)
-	writeSQL("migrate", "modified", strings.Replace(ledger, "version > 0", "version >= 0", 1))
+	writePackageFixture(t, root, archmap.ActiveSchemaPath+"/migrate/ledger.go",
+		"package migrate\nimport (\"context\"; \"database/sql\")\nfunc install(ctx context.Context,tx *sql.Tx){tx.ExecContext(ctx,"+strconv.Quote(ledger)+")}\n")
+	writeSQL("migrate", "modified", strings.Replace(ledger, "checksum text NOT NULL", "checksum text", 1))
 	writeSQL("migrate", "other", "CREATE TABLE other(id bigint)")
 	writeSQL("migrate", "extra", ledger+"; DROP TABLE file_objects")
 	writeSQL("migrate", "alter", "ALTER TABLE schema_migrations ADD COLUMN bad text")
-	writePackageFixture(t, root, archmap.ActiveSchemaPath+"/migrate/discard.go", `package migrate
+	writePackageFixture(t, root, archmap.ActiveSchemaPath+"/migrate/raw.go", `package migrate
 import ("database/sql"; "database/sql/driver")
-func discard(c *sql.Conn) {
+func raw(c *sql.Conn) {
  c.Raw(func(any)error{return driver.ErrBadConn})
  c.Raw(func(conn any)error{println(conn);return driver.ErrBadConn})
  c.Raw(func(any)error{return nil})
 }
 `)
 	for _, name := range []string{"identity", "sample"} {
-		writeSQL(name, "updateLedger", "UPDATE schema_migrations SET state = 'applied'")
+		writeSQL(name, "updateLedger", "UPDATE schema_migrations SET checksum = 'bad'")
 		writeSQL(name, "deleteFiles", "DELETE FROM file_objects")
 	}
 	registry := indexSQLRegistry(archmap.SQLInventory{
@@ -298,11 +295,11 @@ func discard(c *sql.Conn) {
 		Tables: []archmap.SQLTable{{Name: "file_objects", Owner: "platform"}},
 	})
 	err = checkPackageWrites(t.Context(), root, managed, registry)
-	if err == nil || strings.Contains(err.Error(), "bootstrap.go:") {
+	if err == nil || strings.Contains(err.Error(), "migrate/ledger.go:") {
 		t.Fatalf("expected only the exact ledger DDL to pass, got %v", err)
 	}
-	if strings.Count(err.Error(), "Raw: opaque SQL execution path") != 2 {
-		t.Errorf("only an unconditional ErrBadConn may pass: %v", err)
+	if strings.Count(err.Error(), "Raw: opaque SQL execution path") != 3 {
+		t.Errorf("raw driver calls must all be rejected: %v", err)
 	}
 	for _, name := range []string{"modified", "other", "extra", "alter"} {
 		if !strings.Contains(err.Error(), "migrate/"+name+".go:") {

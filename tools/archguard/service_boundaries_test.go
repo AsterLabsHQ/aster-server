@@ -180,18 +180,19 @@ func TestSchemaDirectoryOwnershipWithoutGoPackages(t *testing.T) {
 	}
 	for _, tc := range []struct{ path, want string }{
 		{"migrations/0001_baseline.sql", "missing Go package"},
+		{"migrations/extra.sql", "expected only 0001_baseline.sql"},
 		{"demo.sql", ""},
 		{"runtime_status.sql", ""},
 		{"service_grants.sql", ""},
 		{"migrate/ledger.go", ""},
 		{"template/0001_infra.sql", ""},
 		{"template/other.sql", "unregistered schema template"},
-		{"template/migrations/0001_infra.sql", "unregistered schema template"},
-		{"identity/migrations/0001_infra.sql", "missing Go package"},
-		{"sample/migrations/0001_infra.sql", "missing Go package"},
-		{"unlisted/migrations/0001_infra.sql", "unregistered service schema"},
+		{"template/migrations/0001_baseline.sql", "unregistered schema template"},
+		{"identity/migrations/0001_baseline.sql", "missing Go package"},
+		{"sample/migrations/0001_baseline.sql", "missing Go package"},
+		{"unlisted/migrations/0001_baseline.sql", "unregistered service schema"},
 		{"unlisted/README.md", "unregistered service schema"},
-		{"migrate/migrations/0001_infra.sql", "unexpected schema directory"},
+		{"migrate/migrations/0001_baseline.sql", "unexpected schema directory"},
 		{"identity/extra/0001_infra.sql", "unexpected schema directory"},
 		{"sample/migrations/extra/0001_infra.sql", "unexpected schema directory"},
 		{"orphan.sql", "unregistered SQL asset"},
@@ -214,17 +215,17 @@ func TestMigrationEmbeds(t *testing.T) {
 	b := serviceBoundaries{Services: map[string]serviceEntry{"identity": {Status: "deployed"}}}
 	const service = archmap.ActiveSchemaPath + "/identity"
 	for _, tc := range []struct{ name, pattern, ancestor, want string }{
-		{"complete chain", "migrations/*.sql", "", ""},
-		{"missing second migration", "migrations/0001_infra.sql", "", "0002_domain.sql"},
-		{"ancestor duplicates chain", "migrations/*.sql", "identity/migrations/*.sql", "only " + service + " may go:embed"},
+		{"complete baseline", "migrations/*.sql", "", ""},
+		{"missing baseline", "other.txt", "", "differ from baseline"},
+		{"ancestor duplicates baseline", "migrations/*.sql", "identity/migrations/*.sql", "only " + service + " may go:embed"},
 		{"shared embeds original", "migrations/*.sql", "template/*.sql", "copy the template"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			writePackageFixture(t, root, "go.mod", "module example.com/fixture\n\ngo 1.26\n")
 			writePackageFixture(t, root, archmap.InfraTemplateSQL, "SELECT 1;")
-			writePackageFixture(t, root, service+"/migrations/0001_infra.sql", "SELECT 1;")
-			writePackageFixture(t, root, service+"/migrations/0002_domain.sql", "SELECT 2;")
+			writePackageFixture(t, root, service+"/migrations/0001_baseline.sql", "SELECT 1;")
+			writePackageFixture(t, root, service+"/other.txt", "fixture")
 			writePackageFixture(t, root, service+"/assets.go", `package identity
 import "embed"
 //go:embed `+tc.pattern+`

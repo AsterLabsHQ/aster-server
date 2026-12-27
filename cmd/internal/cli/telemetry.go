@@ -42,7 +42,7 @@ func registerBacklogObservers(tel *telemetry.Provider, resources *data.Resources
 		}
 		return nil
 	}
-	err := worker.RegisterLegacyBacklog(cfg, tel, func(ctx context.Context, queues, tenants []string) ([]telemetry.WorkerBacklogSample, error) {
+	err := worker.RegisterOnesBacklog(cfg, tel, func(ctx context.Context, queues, tenants []string) ([]telemetry.WorkerBacklogSample, error) {
 		return backlog.Observe(ctx, resources.DB, queues, tenants)
 	})
 	if err != nil {

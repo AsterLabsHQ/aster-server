@@ -7,7 +7,6 @@ import (
 	"embed"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 
@@ -24,18 +23,6 @@ const (
 var files embed.FS
 
 var sharedPlan, planError = migrate.Embedded(files)
-var knownMigrations = migrationHistory()
-
-func migrationHistory() []migration {
-	var result []migration
-	for _, e := range sharedPlan.History() {
-		result = append(result, migration{e.Version, e.Name, e.Checksum})
-	}
-	return result
-}
-
-//go:embed desired.sql
-var desiredSQL string
 
 //go:embed service_grants.sql
 var serviceGrantsSQL string
@@ -49,40 +36,14 @@ var demoSQL string
 // SeedHook initializes domain data within the bootstrap or demo transaction.
 type SeedHook func(ctx context.Context, tx *sql.Tx) error
 
-// Migrate upgrades the shared database and publishes the pending grants.
+// Migrate installs the baseline or refreshes a matching installation.
 func Migrate(ctx context.Context, db *sql.DB, hooks ...SeedHook) error {
-	return migrateShared(ctx, db, sharedPlan, indexRecovery{}, currentGrantVersions(), installServices, hooks...)
-}
-
-type indexRecovery struct {
-	version int64
-	oid     uint32
-}
-
-// RecoverIndex only completes the selected pending migration under the session lock.
-func RecoverIndex(ctx context.Context, db *sql.DB, version int64, confirmedOID uint32) error {
-	if version <= 0 {
-		return migrate.ErrHistory
-	}
-	return migrateShared(ctx, db, sharedPlan, indexRecovery{version, confirmedOID}, currentGrantVersions(), installServices)
-}
-
-func installServices(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, serviceGrantsSQL)
-	return err
-}
-
-func migrateShared(ctx context.Context, db *sql.DB, plan migrate.Plan, recovery indexRecovery, versions map[string]grantVersion, services SeedHook, hooks ...SeedHook) error {
 	if planError != nil {
 		return planError
 	}
-	plan.Check = func(ctx context.Context, tx *sql.Tx) error { return checkInstalled(ctx, tx, versions) }
-	plan.Initialize = initializeViews
+	plan := sharedPlan
 	plan.Refresh = func(ctx context.Context, tx *sql.Tx) error {
-		if err := services(ctx, tx); err != nil {
-			return fmt.Errorf("install service grants: %w", err)
-		}
-		if err := installViews(ctx, tx, versions); err != nil {
+		if err := installViews(ctx, tx); err != nil {
 			return err
 		}
 		for _, hook := range hooks {
@@ -94,42 +55,29 @@ func migrateShared(ctx context.Context, db *sql.DB, plan migrate.Plan, recovery 
 		}
 		return nil
 	}
-	var err error
-	if recovery.version != 0 {
-		err = plan.RecoverWithOID(ctx, db, recovery.version, recovery.oid)
-	} else {
-		err = plan.Apply(ctx, db)
-	}
-	if errors.Is(err, migrate.ErrPending) {
-		return fmt.Errorf("%w: %w", RuntimeMigrationPending, err)
-	}
-	if errors.Is(err, migrate.ErrHistory) {
-		return fmt.Errorf("%w: %w", RuntimeSchemaBehind, err)
+	err := plan.Apply(ctx, db)
+	if errors.Is(err, migrate.ErrRebuild) {
+		return RuntimeSchemaMismatch
 	}
 	return err
 }
 
-// During bootstrap, publish no grants until every migration has committed.
-func initializeViews(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx, `CREATE VIEW runtime_service_grants_desired AS SELECT * FROM runtime_active_grants`); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, runtimeStatusSQL)
-	return err
-}
-
-func installViews(ctx context.Context, tx *sql.Tx, versions map[string]grantVersion) error {
-	payload, err := grantPayload(versions)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, strings.Replace(desiredSQL, "$versions${}$versions$", "$versions$"+string(payload)+"$versions$", 1)); err != nil {
-		return fmt.Errorf("install desired grants: %w", err)
+func installViews(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, serviceGrantsSQL); err != nil {
+		return fmt.Errorf("install service grants: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, runtimeStatusSQL); err != nil {
 		return fmt.Errorf("install runtime privilege checks: %w", err)
 	}
-	return checkInstalled(ctx, tx, versions)
+	var invalid string
+	err := tx.QueryRowContext(ctx, `SELECT object_name FROM runtime_grant_projection WHERE lock_valid IS NOT TRUE LIMIT 1`).Scan(&invalid)
+	if err == nil {
+		return fmt.Errorf("unsafe or missing runtime lock column: %s", invalid)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return nil
 }
 
 func ensureFixtureTenantAdmin(ctx context.Context, tx *sql.Tx, tenantID, memberID string, userID uuid.UUID) error {

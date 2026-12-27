@@ -17,8 +17,8 @@ curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
 Wait for both gateways to become healthy. The [default stack](compose.yaml)
 runs 16 services and five setup jobs. Follow the [first login guide](docs/compose.md#首次登录)
 to set the local administrator password. Use `docker compose down` to keep all
-volumes. See the [migration and media guide](docs/compose.md) before switching
-from an existing deployment. The host commands below are for separate development.
+volumes. See the [migration and media guide](docs/compose.md) for the deployment
+order. The host commands below are for separate development.
 
 ## 服务分层架构
 
@@ -99,7 +99,7 @@ Check `curl -fsS http://127.0.0.1:8080/healthz` in a second terminal.
 The OpenAPI document is served at `/open/v1/openapi.yaml`. The account center is
 at `/open/v1/account`. The full web client lives in `aster-web`.
 Build the existing CLI with `go build -mod=readonly -o bin/ones ./cmd/server`.
-The binary still accepts `ones serve`, `ones migrate` and the worker commands.
+The binary accepts `ones serve`, `ones migrate` and the worker commands.
 
 ## Run separate HTTP services
 
@@ -145,9 +145,8 @@ make docker-build     # Build pinned-digest multi-stage runtime image (uid=10001
 
 ## Architecture Single Source of Truth
 
-The frozen inventory check reads a historical commit from this repository.
-Use a full Git checkout for that check. The backend build and local Compose
-stack also work from a source archive.
+Use a full Git checkout for the architecture checks. The backend build and
+local Compose stack also work from a source archive.
 
 - Current table ownership and SQL inventory: `docs/arch/table-ownership.yaml` (verified via `go run -mod=readonly ./cmd/archmap -check`)
 - Architecture guard: `tools/archguard` (enforced via `make check-arch`)
@@ -155,37 +154,34 @@ stack also work from a source archive.
 
 ## Database Initialization
 
-Run `ones migrate` as the schema owner against an empty PostgreSQL 17 database.
-It applies the migration chain starting at `0001_baseline.sql` and installs the
-service grants and startup checks. Rerun it on a database with the same
-baseline before deploying changed grants. A baseline checksum mismatch
-causes `RuntimeSchemaBehind` and requires rebuilding from an empty database.
-For [Compose](docs/compose.md), run `docker compose down -v` followed by
-`docker compose up -d --build` only after confirming that all project volumes,
-including data and credentials, can be discarded.
+**Stop all API and worker processes, migrate, provision every login, then start.**
+Use the same release for all four steps. See the [Compose procedure](docs/compose.md#停机保留卷和迁移)
+or [Helm procedure](docs/kubernetes.md#停机与发布) for managed deployments.
 
-Create unprivileged LOGIN roles with separate credentials, CONNECT and no
-memberships. As the migration owner, provision the shared account, the
-five HTTP accounts and the message relay account in the same schema.
-The script reconciles existing grants
-and revokes default PUBLIC EXECUTE on application routines.
-`aster_runtime` and `ones_rt_*` test roles use the shared grant list.
-The five HTTP entry points reject test roles and accept only their
-own service account or `aster_runtime` for rollback. All other logins must
-appear in the generated service manifest.
+Run `ones migrate` as the schema owner on PostgreSQL 17. An empty schema gets
+[the baseline](internal/data/schema/migrations/0001_baseline.sql). A single
+matching ledger row lets the command refresh the grant and status views and
+run the seed hooks. Any other ledger or baseline requires a database rebuild.
+The whole migration commits together.
+
+Create unprivileged LOGIN roles with distinct credentials, CONNECT and no
+memberships. With `psql` connected as the migration owner to the same
+database, provision each login in its own transaction.
 
 ```bash
 for role in aster_runtime aster_{identity,project,workitem,planning,insights,relay}_runtime; do
-  psql -X -v app_schema=public -v runtime_role="$role" -f deploy/postgres/provision-runtime.sql
+  psql -X -v ON_ERROR_STOP=1 -v app_schema=public -v runtime_role="$role" \
+    -f deploy/postgres/provision-runtime.sql || exit 1
 done
 ```
 
-Set `ONES_DATABASE_URL` separately for each [HTTP service](docs/services.md).
-Run `ones relay-messages` with `aster_relay_runtime` and the
-[Kafka connection settings](docs/services.md#kafka-连接).
-Use `aster_runtime` for `ones serve` and the remaining CLI workers.
-See the [grant inventory and exception process](docs/arch/architecture-guard.md#服务数据库授权)
-and [Compose upgrade and rollback](docs/compose.md#数据库账号与回滚).
+Set `ONES_DATABASE_URL` separately for each [HTTP service](docs/services.md)
+using its own `aster_<service>_runtime` login. Run `ones relay-messages` with
+`aster_relay_runtime` and the [Kafka connection settings](docs/services.md#kafka-连接).
+Use `aster_runtime` for `ones serve` and the remaining workers. If provisioning
+fails, keep the processes stopped, correct the cause and rerun provisioning.
+See the [grant inventory](docs/arch/architecture-guard.md#服务数据库授权)
+and [Compose accounts](docs/compose.md#数据库账号与授权).
 
 ## File uploads
 

@@ -14,13 +14,9 @@ SET LOCAL search_path = pg_catalog;
 
 SELECT to_regclass(format('%I.schema_migrations', :'audit_schema')) IS NOT NULL AS audit_has_migrations \gset
 \if :audit_has_migrations
-SELECT COALESCE(jsonb_agg(name ORDER BY name), '[]'::jsonb) AS audit_migrations,
-       COALESCE(jsonb_object_agg(name, checksum), '{}'::jsonb) AS audit_migration_checksums,
-       COALESCE(jsonb_agg(to_jsonb(m) - 'applied_at' ORDER BY name), '[]'::jsonb) AS audit_ledger
+SELECT COALESCE(jsonb_agg(to_jsonb(m) - 'applied_at' ORDER BY name), '[]'::jsonb) AS audit_ledger
 FROM :"audit_schema".schema_migrations m \gset
 \else
-\set audit_migrations []
-\set audit_migration_checksums {}
 \set audit_ledger []
 \endif
 
@@ -114,8 +110,6 @@ SELECT jsonb_build_object(
     'schema', :'audit_schema',
     'schemaExists', EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = :'audit_schema'),
     'serverVersion', current_setting('server_version'),
-    'migrations', :'audit_migrations'::jsonb,
-    'migrationChecksums', :'audit_migration_checksums'::jsonb,
     'ledger', :'audit_ledger'::jsonb,
     'tables', COALESCE((SELECT jsonb_agg(description ORDER BY relname) FROM table_catalog), '[]'::jsonb),
     'views', COALESCE((

@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 chart=deploy/helm/aster-server
 cmp deploy/postgres/provision-runtime.sql "$chart/files/provision-runtime.sql"
-render() { helm template aster "$chart" --namespace aster -f "$chart/ci/$1.yaml" | yq -o=json -I=0 'select(. != null)' | jq -s .; }
+render() { helm template aster "$chart" --namespace aster -f "$chart/ci/$1.yaml" "${@:2}" | yq -o=json -I=0 'select(. != null)' | jq -s .; }
 fails() { # the message, then settings
   local want=$1 out
   shift
@@ -15,11 +15,36 @@ for values in minimal full; do helm lint --quiet --strict "$chart" -f "$chart/ci
 
 # Rules that every pod keeps.
 for values in minimal full; do
+  render "$values" --is-upgrade --set stopped=true | jq -e '
+    [.[] | select(.kind == "Deployment")] as $deployments |
+    ($deployments | length > 0 and all(.spec.replicas == 0 and .spec.strategy == {"type":"Recreate"})) and
+    all(.[]; .metadata.name != "aster-migration")' >/dev/null || { echo "Stop must precede migration: $values" >&2; exit 1; }
+
+  for action in install upgrade; do
+    flags=()
+    if [[ $action == upgrade ]]; then flags+=(--is-upgrade); fi
+    render "$values" "${flags[@]}" | jq -e '
+      [.[] | select(.kind == "Deployment")] as $deployments |
+      [.[] | select(.kind == "Job")] as $jobs |
+      [.[] | select(.kind == "ConfigMap" and .metadata.name == "aster-migration")] as $sql |
+      def hook($weight): .metadata.name == "aster-migration" and
+        .metadata.annotations["helm.sh/hook"] == "pre-install,pre-upgrade" and
+        .metadata.annotations["helm.sh/hook-weight"] == $weight;
+      ($deployments | length > 0 and all(.spec.replicas > 0 and .spec.strategy == {"type":"Recreate"})) and
+      ($sql | length == 1 and (.[0] | hook("-1"))) and
+      ($jobs | length == 1 and (.[0] | hook("0") and .spec.backoffLimit == 0)) and
+      ($jobs[0].spec.template.spec |
+        (.initContainers | length == 1) and .initContainers[0].name == "migrate" and .initContainers[0].args == ["migrate"] and
+        (.containers | length == 1) and .containers[0].name == "provision" and
+        .containers[0].command[0:2] == ["/bin/sh","-ec"] and
+        (.containers[0].command[2] | contains("for role in aster_runtime aster_identity_runtime aster_project_runtime aster_workitem_runtime aster_planning_runtime aster_insights_runtime aster_relay_runtime; do") and
+          contains("ON_ERROR_STOP=1") and contains("runtime_role=\"$role\" -f /sql/provision-runtime.sql")))' >/dev/null ||
+      { echo "Migration and provisioning order is wrong: $values $action" >&2; exit 1; }
+  done
+
   render "$values" | jq -e '
     [.[] | select(.kind == "Deployment" or .kind == "Job") | .spec.template.spec] as $pods |
     ($pods | length > 0) and
-    any(.[]; .kind == "Job" and .metadata.name == "aster-migration" and
-      (.spec.template.spec.containers[0].command[-1] | contains("aster_relay_runtime"))) and
     ($pods | all(.securityContext.runAsNonRoot and .enableServiceLinks == false and
       ([.containers[], (.initContainers // [])[]] | all(
         .securityContext.readOnlyRootFilesystem and .securityContext.allowPrivilegeEscalation == false and

@@ -11,11 +11,11 @@ BEGIN
         '{"kind":"complete","as_of":"2026-12-12T00:00:00+00:00"}' IS NOT TRUE THEN
         RAISE EXCEPTION 'Incomplete inventory or unsafe transaction';
     END IF;
-    IF EXISTS (SELECT FROM result WHERE doc::text ~ 'private-fixture|fixture.invalid|schema_migrations') THEN
+    IF EXISTS (SELECT FROM result WHERE doc::text ~ 'private-fixture|fixture.invalid|schema_migrations|runtime_grant_checksums') THEN
         RAISE EXCEPTION 'Inventory exposed non-metric data';
     END IF;
     SELECT count(*) INTO relations FROM pg_class WHERE relnamespace = 'public'::regnamespace
-        AND relkind = 'r' AND relname <> 'schema_migrations';
+        AND relkind = 'r' AND relname NOT IN ('schema_migrations', 'runtime_grant_checksums');
     IF (SELECT count(*) FROM result WHERE doc->>'kind' = 'relation') <> relations
        OR (SELECT count(DISTINCT doc->>'table') FROM result WHERE doc->>'kind' = 'table') <> relations
        OR EXISTS (SELECT FROM result GROUP BY doc->>'kind', doc->>'table', doc->>'tenant_id', doc->>'metric'

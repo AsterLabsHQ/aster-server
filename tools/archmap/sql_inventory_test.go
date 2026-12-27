@@ -21,7 +21,7 @@ func writeMigrationFixture(t *testing.T, root, path, source string) {
 }
 
 func checkMigrationSQL(source string) error {
-	return checkMigrationFile(ActiveSchemaPath+"/migrations/0003_test.sql", source)
+	return checkMigrationFile(ActiveSchemaPath+"/sample/migrations/0001_baseline.sql", source)
 }
 
 func infraTemplateFixture(t *testing.T) string {
@@ -33,168 +33,49 @@ func infraTemplateFixture(t *testing.T) string {
 	return strings.ReplaceAll(string(raw), "\r\n", "\n")
 }
 
-func TestInfrastructureTemplate(t *testing.T) {
-	root := t.TempDir()
-	source := infraTemplateFixture(t)
-	const serviceCopy = ActiveSchemaPath + "/sample/migrations/0001_infra.sql"
-	writeMigrationFixture(t, root, ActiveBaselineSQL, "SELECT 1;")
-	writeMigrationFixture(t, root, InfraTemplateSQL, strings.ReplaceAll(source, "\n", "\r\n"))
-	writeMigrationFixture(t, root, serviceCopy, strings.ReplaceAll(source, "\n", "\r\n"))
-	paths, err := sharedMigrationPaths(root)
-	if err != nil || !slices.Equal(paths, []string{ActiveBaselineSQL}) {
-		t.Fatalf("shared migrations = %v, %v", paths, err)
-	}
-	for _, sql := range []string{source, "\\ir ../template/0001_infra.sql", "\\i 'internal/data/schema/template/0001_infra.sql'"} {
-		if err := checkMigrationSQL(sql); err == nil {
-			t.Error("shared migration accepted a service template")
-		}
-	}
-	for _, file := range []string{InfraTemplateSQL, serviceCopy} {
-		for _, tc := range []struct{ change, want string }{
-			{"\n-- changed", "immutable"},
-			{"\nDO 'BEGIN NULL; END';", "dollar quoting"},
-			{"\nDROP TABLE schema_migrations;", "migration ledger"},
-		} {
-			writeMigrationFixture(t, root, file, source+tc.change)
-			if _, err := sharedMigrationPaths(root); err == nil || !strings.Contains(err.Error(), file) || !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("%s change %q: got %v, want %q", file, tc.change, err, tc.want)
-			}
-		}
-		writeMigrationFixture(t, root, file, source)
-	}
-}
-
-func TestInfrastructureTemplateServiceCopy(t *testing.T) {
-	source := infraTemplateFixture(t)
-	_, body, _ := strings.Cut(source, "\n")
-	unknownVersion := "-- aster:template-version=2\n" + body
-	for _, tc := range []struct{ name, file, sql, want string }{
-		{"CRLF", "0001_infra.sql", strings.ReplaceAll(source, "\n", "\r\n"), ""},
-		{"missing header", "0001_infra.sql", body, "immutable"},
-		{"header on second line", "0001_infra.sql", "\n" + source, "immutable"},
-		{"changed version", "0001_infra.sql", unknownVersion, "unknown template version"},
-		{"unregistered template", "0001_future.sql", unknownVersion, "unknown template version"},
-		{"unregistered v3", "0001_custom.sql", "-- aster:template-version=3\nSELECT 1;", "unknown template version"},
-		{"renamed", "0001_custom.sql", source, "must be named 0001_infra.sql"},
-		{"renamed and edited", "0001_custom.sql", source + "\nSELECT 1;", "must be named 0001_infra.sql"},
-		{"changed content", "0001_infra.sql", "-- aster:template-version=1\nSELECT 1;", "immutable"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := checkMigrationFile(ActiveSchemaPath+"/sample/migrations/"+tc.file, tc.sql)
-			if tc.want == "" {
-				if err != nil {
-					t.Fatal(err)
-				}
-			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("got %v, want error containing %q", err, tc.want)
-			}
-		})
-	}
-}
-
-func TestMigrationChainsAreContiguousPerDatabase(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		path string
-	}{
-		{"gap", "migrations/0003_expand.sql"},
-		{"duplicate", "migrations/0001_other.sql"},
-		{"wrong width", "migrations/002_expand.sql"},
-		{"down", "migrations/0002_expand.down.sql"},
-		{"invalid slug", "migrations/0002_BAD.sql"},
-		{"service gap", "sample/migrations/0002_domain.sql"},
-		{"service duplicate", "sample/migrations/0001_second.sql"},
+func TestOneBaselinePerDatabase(t *testing.T) {
+	template := infraTemplateFixture(t)
+	const local = ActiveSchemaPath + "/sample/migrations/0001_baseline.sql"
+	for _, tc := range []struct{ name, file, body, want string }{
+		{"template and domain", local, template + "CREATE TABLE sample_items(id text);", ""},
+		{"service missing template", local, "SELECT 1;", "expected " + InfraTemplateSQL},
+		{"template in shared", ActiveBaselineSQL, template, "cannot install"},
+		{"extra shared file", ActiveSchemaPath + "/migrations/extra.sql", "SELECT 1;", "expected only"},
+		{"extra service file", ActiveSchemaPath + "/sample/migrations/extra.sql", "SELECT 1;", "expected only"},
+		{"empty", ActiveBaselineSQL, "-- empty", "empty baseline"},
+		{"psql include", ActiveBaselineSQL, "\\ir ../template/0001_infra.sql", "psql commands"},
+		{"unsafe template", InfraTemplateSQL, template + "DO 'BEGIN NULL; END';", "dollar quoting"},
+		{"unsafe domain", local, template + "DROP TABLE schema_migrations;", "migration ledger"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
+			writeMigrationFixture(t, root, InfraTemplateSQL, strings.ReplaceAll(template, "\n", "\r\n"))
 			writeMigrationFixture(t, root, ActiveBaselineSQL, "SELECT 1;")
-			writeMigrationFixture(t, root, InfraTemplateSQL, infraTemplateFixture(t))
-			writeMigrationFixture(t, root, ActiveSchemaPath+"/"+tc.path, "SELECT 1;")
-			if tc.name == "service duplicate" {
-				writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0001_first.sql", "SELECT 1;")
-			}
-			if _, err := sharedMigrationPaths(root); err == nil {
-				t.Fatalf("accepted %s", tc.path)
+			writeMigrationFixture(t, root, local, template)
+			writeMigrationFixture(t, root, tc.file, tc.body)
+			err := checkBaselines(root)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("got %v, want %q", err, tc.want)
 			}
 		})
 	}
 }
 
-func TestRenameSQLTableConstraint(t *testing.T) {
-	tokens := func(sql string) []sqlToken {
-		t.Helper()
-		result, err := tokenizeSQL(sql, 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return result
-	}
-	tables := []sqlDefinition{{name: "events", tokens: tokens("CREATE TABLE events (id int, CONSTRAINT events_pk PRIMARY KEY (id))"), start: 3}}
-	rename := tokens("RENAME CONSTRAINT events_pk TO log_pk")
-	if err := renameSQLTableObject("events", rename, tables, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := renameSQLTableObject("events", rename, tables, nil, nil); err == nil || !strings.Contains(err.Error(), "unknown constraint events_pk") {
-		t.Fatalf("repeated rename of a missing key: %v", err)
-	}
-}
-
-func TestSharedInventoryIncludesIncrementsButNotServiceTables(t *testing.T) {
+func TestSharedInventoryExcludesServiceTables(t *testing.T) {
 	root := t.TempDir()
 	baseline, err := os.ReadFile(filepath.Join("../..", ActiveBaselineSQL))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range strings.Fields(`
-		runtime_active_grants record_exports record_development_links record_batches
-		member_notification_preferences member_personal_notifications connection_sign_ins
-		external_identities identity_audit_events identity_connections tenant_sign_in_policies
-		member_work_times identity_messages verification_challenges tenant_invitations
-		invitation_role_jobs metric_work_item_status_spans metric_status_span_progress platform_settings
-		tenant_emergency_accounts tenant_domains member_notification_mail_deliveries sprint_scope_entries
-		record_moves record_presets record_comment_reactions record_comment_files project_access_requests
-		member_project_access_notifications message_outbox message_relay_queue message_relay_streams
-		message_inbox message_inbox_streams message_quarantine
-	`) {
-		baseline = append(baseline, "\nCREATE TABLE "+table+"(id int);"...)
-	}
-	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline))
-	writeMigrationFixture(t, root, ActiveSchemaPath+"/migrations/0003_events.sql", `
-DROP TABLE event_projection_counts;
-DROP TABLE event_projection_inbox;
-DROP TABLE event_projection_quarantine;
-ALTER TABLE event_projection_partition_offsets RENAME TO message_offsets;
-ALTER TABLE event_relay_streams RENAME TO event_log_streams;
-ALTER TABLE event_relay_queue RENAME TO event_log_positions;
-ALTER TABLE event_log_positions RENAME CONSTRAINT event_relay_queue_tenant_id_scope_kind_scope_id_fkey TO event_log_positions_stream_fkey;
-`)
-	writeMigrationFixture(t, root, InfraTemplateSQL, infraTemplateFixture(t))
-	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0001_unrelated.sql", "CREATE TABLE unrelated(id int);")
-	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0002_domain.sql", "CREATE TABLE unrelated_domain(id int);")
+	template := infraTemplateFixture(t)
+	writeMigrationFixture(t, root, InfraTemplateSQL, template)
+	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0001_baseline.sql", template+"CREATE TABLE unrelated(id int);")
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/demo.sql", "SELECT 1;")
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/migrate/ledger.go", `package migrate
-const ledger = "CREATE TABLE IF NOT EXISTS schema_migrations (version bigint PRIMARY KEY)"
-func record() { exec("INSERT INTO schema_migrations (version) VALUES (1)") }
+const ledger = "CREATE TABLE schema_migrations (name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())"
+func install() { exec("INSERT INTO schema_migrations (name,checksum) VALUES ($1,$2)") }
 `)
-	const path = ActiveSchemaPath + "/migrations/0002_view.sql"
-	writeMigrationFixture(t, root, path, `-- expand
-CREATE VIEW migration_check AS SELECT id FROM tenants;
-CREATE OR REPLACE FUNCTION project_scope_is_active() RETURNS void AS $setup$
-BEGIN
-	REVOKE EXECUTE ON FUNCTION f() FROM PUBLIC;
-	CREATE TRIGGER t AFTER UPDATE ON tenants EXECUTE FUNCTION f();
-	PERFORM 1 FROM tenants;
-END
-$setup$ LANGUAGE plpgsql;
-CREATE OR REPLACE TRIGGER records_sync_field_clocks AFTER INSERT ON records
-    FOR EACH ROW EXECUTE FUNCTION sync_record_field_clocks();
-CREATE OR REPLACE FUNCTION project_scope_is_active(scope_tenant text, scope_project text) RETURNS boolean AS $check$
-BEGIN
-    RETURN true;
-END;
-$check$ LANGUAGE plpgsql;
-CREATE VIEW replaced_check AS SELECT id FROM tenants;
-CREATE OR REPLACE VIEW replaced_check AS SELECT id FROM projects;`)
+	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline))
 	inventory, err := InspectServiceSQLInventory(root)
 	if err != nil {
 		t.Fatal(err)
@@ -211,68 +92,21 @@ CREATE OR REPLACE VIEW replaced_check AS SELECT id FROM projects;`)
 			slices.Equal(key.Columns, []string{"tenant_id", "scope_kind", "scope_id"}) &&
 			slices.Equal(key.ReferencedColumns, key.Columns)
 	}) {
-		t.Fatal("missing renamed event log foreign key")
-	}
-	if !slices.ContainsFunc(inventory.Views, func(v SQLView) bool {
-		return v.Name == "migration_check" && v.Source == path+":2" && slices.Equal(v.Reads, []string{"tenants"})
-	}) {
-		t.Fatal("missing incremental view or wrong source")
-	}
-	var replaced []SQLView
-	for _, view := range inventory.Views {
-		if view.Name == "replaced_check" {
-			replaced = append(replaced, view)
-		}
-	}
-	if len(replaced) != 1 || replaced[0].Source != path+":18" || !slices.Equal(replaced[0].Reads, []string{"projects"}) {
-		t.Fatalf("replaced view = %+v", replaced)
-	}
-	index := slices.IndexFunc(inventory.Functions, func(fn SQLFunction) bool {
-		return fn.Signature == "project_scope_is_active()"
-	})
-	if inventory.Counts.Functions != 63 || index < 0 {
-		t.Fatalf("missing incremental function in %d functions", inventory.Counts.Functions)
-	}
-	fn := inventory.Functions[index]
-	if fn.Source != path+":3" || fn.Language != "plpgsql" || fn.Owner != "authz" ||
-		fn.DefinitionSHA256 == "" || !slices.Equal(fn.Reads, []string{"tenants"}) || len(fn.Dynamic) != 0 {
-		t.Fatalf("unexpected incremental function: %+v", fn)
-	}
-	if !slices.ContainsFunc(inventory.Functions, func(fn SQLFunction) bool {
-		return fn.Signature == "project_scope_is_active(scope_tenant text , scope_project text)" &&
-			fn.Source == path+":12" && fn.Language == "plpgsql" && len(fn.Reads) == 0
-	}) {
-		t.Fatal("expected the replacement of the original signature alongside the new overload")
-	}
-	if !slices.ContainsFunc(inventory.Triggers, func(trigger SQLTrigger) bool {
-		return trigger.Name == "records_sync_field_clocks" && trigger.Table == "records" &&
-			trigger.Source == path+":10" && trigger.Events == "after insert" &&
-			slices.Equal(trigger.Writes, []string{"record_field_clocks"})
-	}) {
-		t.Fatal("missing incremental trigger or wrong effects")
+		t.Fatal("missing event log foreign key")
 	}
 	if inventory.Ledger.Source != ActiveSchemaPath+"/migrate/ledger.go:2" || len(inventory.WritePaths) != 1 ||
-		inventory.WritePaths[0].Entry != "migrate" || inventory.WritePaths[0].Function != "record" ||
+		inventory.WritePaths[0].Entry != "migrate" || inventory.WritePaths[0].Function != "install" ||
 		!slices.Equal(inventory.WritePaths[0].Tables, []string{"schema_migrations"}) {
 		t.Fatalf("unexpected executor inventory: %+v %+v", inventory.Ledger, inventory.WritePaths)
 	}
-	writeMigrationFixture(t, root, path, "-- changed\nCREATE VIEW migration_check AS SELECT id FROM tenants;")
+	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline)+"\n-- changed\n")
 	changed, err := InspectSQLInventory(root)
 	if err != nil || inventory.SQLSHA256 == changed.SQLSHA256 {
-		t.Fatalf("incremental content must change the registered digest: %v", err)
+		t.Fatalf("baseline digest unchanged: %v", err)
 	}
-	if inventory.Counts.Triggers != changed.Counts.Triggers || !reflect.DeepEqual(inventory.Counts.TriggerTier, changed.Counts.TriggerTier) {
-		t.Fatal("trigger replacement changed inventory counts")
-	}
-	for _, invalid := range []string{"DROP TABLE missing;", "ALTER TABLE missing RENAME TO event_log_streams;"} {
-		writeMigrationFixture(t, root, path, invalid)
-		if _, err := InspectSQLInventory(root); err == nil {
-			t.Errorf("accepted %s", invalid)
-		}
-	}
-	writeMigrationFixture(t, root, path, "CREATE TABLE unregistered(id int);")
+	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline)+"\nCREATE TABLE unregistered(id int);")
 	if _, err := InspectSQLInventory(root); err == nil || !strings.Contains(err.Error(), "unregistered") {
-		t.Fatalf("unowned incremental table passed inventory: %v", err)
+		t.Fatalf("unowned table: %v", err)
 	}
 }
 
@@ -280,10 +114,10 @@ func TestWritePathsIncludeUnreferencedSchemaPackages(t *testing.T) {
 	root := t.TempDir()
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/demo.sql", "SELECT 1;")
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/migrate/ledger.go", `package migrate
-const ledger = "CREATE TABLE IF NOT EXISTS schema_migrations (version bigint PRIMARY KEY)"`)
+const ledger = "CREATE TABLE schema_migrations (name text PRIMARY KEY,checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())"`)
 	for _, name := range []string{"identity", "sample"} {
 		writeMigrationFixture(t, root, ActiveSchemaPath+"/"+name+"/assets.go", `package assets
-const change = "UPDATE schema_migrations SET state = 'applied'"
+const change = "UPDATE schema_migrations SET checksum = 'wrong'"
 func hidden() { exec("DELETE FROM file_objects") }`)
 	}
 	_, paths, err := inspectSQLWritePaths(root, ActiveSchemaPath)
@@ -439,23 +273,23 @@ func TestInspectRuntimeSQLLockTableEnforcesTargetsAndMode(t *testing.T) {
 func TestLedgerDefinitionBelongsToExecutor(t *testing.T) {
 	for _, path := range []string{"/migrate.go", "/identity/asset.go", "/sample/asset.go"} {
 		root := t.TempDir()
-		writeMigrationFixture(t, root, ActiveSchemaPath+path, "package schema\nfunc Migrate(){exec(\"CREATE TABLE IF NOT EXISTS schema_migrations (version bigint)\")}")
+		writeMigrationFixture(t, root, ActiveSchemaPath+path, "package schema\nfunc Migrate(){exec(\"CREATE TABLE schema_migrations (name text)\")}")
 		if _, _, err := inspectSQLGoFile(root, ActiveSchemaPath+path, false); err == nil {
 			t.Errorf("%s accepted ledger", path)
 		}
 	}
-	for _, sql := range []string{"CREATE TABLE schema_migrations (version bigint)", "SELECT 1; ALTER TABLE public.schema_migrations ADD COLUMN extra int", "DROP TABLE schema_migrations"} {
+	for _, sql := range []string{"CREATE TABLE schema_migrations (name text)", "SELECT 1; ALTER TABLE public.schema_migrations ADD COLUMN extra int", "DROP TABLE schema_migrations"} {
 		root := t.TempDir()
 		writeMigrationFixture(t, root, ActiveBaselineSQL, sql)
 		writeMigrationFixture(t, root, InfraTemplateSQL, infraTemplateFixture(t))
-		if _, err := sharedMigrationPaths(root); err == nil {
+		if err := checkBaselines(root); err == nil {
 			t.Errorf("accepted %q", sql)
 		}
 	}
 }
 
 func TestMigrationControlsTransaction(t *testing.T) {
-	for _, sql := range []string{"BEGIN; SELECT 1;", "SELECT 1; COMMIT", "ROLLBACK", "END", "START TRANSACTION", "PREPARE TRANSACTION 'x'", "-- aster:no-transaction=true\nDROP INDEX CONCURRENTLY idx; SELECT 1;"} {
+	for _, sql := range []string{"BEGIN; SELECT 1;", "SELECT 1; COMMIT", "ROLLBACK", "END", "START TRANSACTION", "PREPARE TRANSACTION 'x'", "DROP INDEX CONCURRENTLY idx; SELECT 1;"} {
 		if err := checkMigrationSQL(sql); err == nil {
 			t.Errorf("accepted %q", sql)
 		}
@@ -468,18 +302,18 @@ func TestMigrationControlsTransaction(t *testing.T) {
 func TestMigrationLedgerWritesAndProcedures(t *testing.T) {
 	for _, sql := range []string{
 		"INSERT INTO schema_migrations DEFAULT VALUES;",
-		`UPDATE ONLY public."schema_migrations" SET state = 'applied';`,
+		`UPDATE ONLY public."schema_migrations" SET checksum = 'wrong';`,
 		"WITH change AS (DELETE FROM public.schema_migrations RETURNING *) SELECT * FROM change;",
 		"MERGE INTO schema_migrations AS m USING t ON true WHEN MATCHED THEN DELETE;",
 		"TRUNCATE TABLE t, ONLY public.schema_migrations CASCADE;",
 		"COPY schema_migrations FROM STDIN;",
 		"CREATE VIEW runtime_schema_status AS SELECT checksum FROM schema_migrations;",
-		"CREATE VIEW runtime_schema_status AS WITH changed AS (UPDATE schema_migrations SET version=2 RETURNING version) SELECT * FROM changed;",
+		"CREATE VIEW runtime_schema_status AS WITH changed AS (UPDATE schema_migrations SET checksum='bad' RETURNING name) SELECT * FROM changed;",
 		"DO $$ BEGIN DROP TABLE public.schema_migrations; END $$;",
 		"DO LANGUAGE plpgsql 'BEGIN DELETE FROM schema_migrations; END';",
 		"DO $$ BEGIN DO $x$ BEGIN TRUNCATE schema_migrations; END $x$; END $$;",
 		"CREATE OR REPLACE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $fn$ BEGIN ALTER TABLE schema_migrations ADD COLUMN x int; END $fn$;",
-		"CREATE PROCEDURE p() LANGUAGE sql AS 'UPDATE schema_migrations SET version=2';",
+		"CREATE PROCEDURE p() LANGUAGE sql AS 'UPDATE schema_migrations SET checksum=NULL';",
 		"DO $$ BEGIN EXECUTE 'DELETE FROM schema_' || 'migrations'; END $$;",
 		"DO $$ BEGIN EXECUTE format('DROP TABLE %I', target); END $$;",
 		"DO 'BEGIN '\n'DELETE FROM schema_migrations; END';",
@@ -592,43 +426,5 @@ func TestFunctionInventoryRecognizesStaticExecute(t *testing.T) {
 	}
 	if !slices.Equal(routine.Reads, []string{"tenants"}) {
 		t.Fatalf("expected only the query after REVOKE to read a table, got %v", routine.Reads)
-	}
-}
-
-func TestMigrationGrantStateExceptionIsImmutable(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("../..", ActiveSchemaPath, "migrations/0002_runtime_grant_state.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	source := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	if err := checkMigrationSQL(strings.ReplaceAll(source, "\n", "\r\n")); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkMigrationSQL(strings.Replace(source, "BEGIN", "BEGIN\nDELETE FROM schema_migrations;", 1)); err == nil {
-		t.Fatal("modified grant state block retained the frozen exception")
-	}
-}
-
-func TestMigrationDirectivePlacement(t *testing.T) {
-	for _, sql := range []string{
-		"--aster:no-transaction=true\nSELECT 1; SELECT 2;",
-		"SELECT 1; -- aster:no-transaction=true",
-		"SELECT 1;\n--aster:min-compatible-version=2",
-		"--aster:no-transaction=yes\nSELECT 1;",
-		"--aster:phase=expand\n-- aster:phase=contract\nSELECT 1;",
-	} {
-		if err := checkMigrationSQL(sql); err == nil {
-			t.Errorf("accepted %q", sql)
-		}
-	}
-	for _, sql := range []string{
-		"SELECT '-- aster:no-transaction=true'; SELECT 2;",
-		"SELECT $$--aster:no-transaction=true$$; SELECT 2;",
-		"SELECT 1; /* -- aster:no-transaction=true */ SELECT 2;",
-		"-- Example aster:no-transaction=true\nSELECT 1; SELECT 2;",
-	} {
-		if err := checkMigrationSQL(sql); err != nil {
-			t.Errorf("%q: %v", sql, err)
-		}
 	}
 }

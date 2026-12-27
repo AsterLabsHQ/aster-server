@@ -50,43 +50,38 @@ function Invoke-CheckFixture([string]$ExpectedError = '', [int]$DriftAt = 0) {
 }
 
 try {
-    foreach ($first in '0001_baseline.sql', '0001_infra.sql') {
-        $entry = './cmd/server'
+    foreach ($entry in './cmd/server', './cmd/sample') {
         $directory = 'internal/data/schema/migrations'
         $options = @{}
-        if ($first -ne '0001_baseline.sql') {
-            $entry = './cmd/sample'
-            $directory = "sample-$first/migrations"
-            $options = @{ MigrationEntry = $entry; MigrationDirectory = $directory; MigrationFirstFile = $first }
+        if ($entry -eq './cmd/sample') {
+            $directory = 'internal/data/schema/sample/migrations'
+            $options = @{ MigrationEntry = $entry; MigrationDirectory = $directory }
         }
         $path = Join-Path $fixture $directory
         $null = [IO.Directory]::CreateDirectory($path)
-        $audit = @{ schemaExists = $true; tables = @(1..179); routines = @(1..62); views = @(); ledger = @() }
-        foreach ($name in $first, '0002_domain_baseline.sql') {
-            $file = Join-Path $path $name
-            [IO.File]::WriteAllText($file, "-- $name`n")
-            $row = @{ name = $name; checksum = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
-            $audit.ledger += $row
-            if ($audit.ledger.Count -eq 1) {
-                if ($first -eq '0001_baseline.sql') { Invoke-CheckFixture }
-                else { Invoke-CheckFixture 'Invalid migration version' }
-            }
-            $row.version = $audit.ledger.Count
-            $row.state = 'applied'
-            $row.min_compatible_version = 1
-            Invoke-CheckFixture
-        }
+        $name = '0001_baseline.sql'
+        $file = Join-Path $path $name
+        [IO.File]::WriteAllText($file, "-- baseline`n")
+        $row = @{ name = $name; checksum = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
+        [IO.File]::WriteAllText($file, "-- baseline`r`n")
+        $audit = @{ schemaExists = $true; tables = @(1..179); routines = @(1..62); views = @(); ledger = @($row) }
+        Invoke-CheckFixture
         Invoke-CheckFixture 'fingerprint mismatch' -DriftAt 2
         Invoke-CheckFixture 'fingerprint drifted' -DriftAt 3
-        $row.state = 'applying'
-        Invoke-CheckFixture 'Invalid migration version'
-        $row.state = 'applied'
+        $audit.ledger = @()
+        Invoke-CheckFixture 'exactly one'
+        $audit.ledger = @($row, $row)
+        Invoke-CheckFixture 'exactly one'
+        $audit.ledger = @($row)
+        $row.name = 'wrong.sql'
+        Invoke-CheckFixture 'checksum mismatch'
+        $row.name = $name
         $row.checksum = 'invalid'
         Invoke-CheckFixture 'checksum mismatch'
-        $options.MigrationFirstFile = if ($first -eq '0001_infra.sql') { '0001_baseline.sql' } else { '0001_infra.sql' }
-        Invoke-CheckFixture 'complete migration chain'
+        [IO.File]::WriteAllText((Join-Path $path 'extra.sql'), 'SELECT 1;')
+        Invoke-CheckFixture 'exactly one'
     }
-    Write-Output 'Shared and independent migration ledger tests passed.'
+    Write-Output 'Shared and independent baseline ledger tests passed.'
 } finally {
     if ([IO.Directory]::Exists($fixture)) { [IO.Directory]::Delete($fixture, $true) }
 }

@@ -16,10 +16,9 @@ import (
 type RuntimeSchemaError string
 
 const (
-	RuntimeMigrationPending             RuntimeSchemaError = "migration_pending"
 	RuntimeSchemaMissing                RuntimeSchemaError = "missing"
-	RuntimeSchemaBehind                 RuntimeSchemaError = "behind"
-	RuntimeSchemaUpgradeRequired        RuntimeSchemaError = "upgrade_required"
+	RuntimeSchemaMismatch               RuntimeSchemaError = "baseline_mismatch"
+	RuntimeGrantMismatch                RuntimeSchemaError = "grant_mismatch"
 	RuntimeSchemaInsufficientPrivileges RuntimeSchemaError = "insufficient_privileges"
 )
 
@@ -33,14 +32,11 @@ func (reason RuntimeSchemaError) Error() string {
 
 // StartupHint contains only static operator guidance safe for process logs.
 func (reason RuntimeSchemaError) StartupHint() string {
-	if reason == RuntimeMigrationPending {
-		return "Inspect the applying index and its origin, then use ones migrate --recover=VERSION. For an existing CREATE remnant, also pass --confirm-index-oid=OID. Never delete the ledger row."
+	if reason == RuntimeSchemaMismatch {
+		return "The database must be rebuilt."
 	}
-	if reason == RuntimeSchemaUpgradeRequired {
-		return "Please upgrade the binary."
-	}
-	if reason == RuntimeSchemaBehind {
-		return "If the baseline checksum differs, rebuild the database. For the same baseline, rerun migrate and provision."
+	if reason == RuntimeGrantMismatch {
+		return "Run migrate and provision the runtime login."
 	}
 	return ""
 }
@@ -52,10 +48,9 @@ func CheckRuntimeSchema(ctx context.Context, db *sql.DB) error {
 }
 
 // CheckServiceRuntimeSchema also rejects a different service's credentials.
-// The shared account remains available for rolling back a split deployment.
 func CheckServiceRuntimeSchema(ctx context.Context, db *sql.DB, service string) error {
 	return retryRuntimeGrants(ctx, func() (bool, error) {
-		return checkRuntimeSnapshot(ctx, db, service, runtimeStatus.checkGrants)
+		return checkRuntimeSnapshot(ctx, db, service)
 	})
 }
 
@@ -79,7 +74,7 @@ func retryRuntimeGrants(ctx context.Context, check func() (bool, error)) error {
 	}
 }
 
-func checkRuntimeSnapshot(ctx context.Context, db *sql.DB, service string, checkGrants func(runtimeStatus, string) error) (bool, error) {
+func checkRuntimeSnapshot(ctx context.Context, db *sql.DB, service string) (bool, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return false, err
@@ -111,14 +106,14 @@ func checkRuntimeSnapshot(ctx context.Context, db *sql.DB, service string, check
 	}
 	var status runtimeStatus
 	if planError != nil || json.Unmarshal(raw, &status) != nil {
-		return false, RuntimeSchemaBehind
+		return false, RuntimeSchemaMismatch
 	}
-	if err := status.checkSchema(knownMigrations); err != nil {
+	if err := status.checkSchema(sharedPlan.Checksum()); err != nil {
 		return false, err
 	}
 	if !owner.Bool {
-		if err := checkGrants(status, role); err != nil {
-			return !errors.Is(err, RuntimeSchemaUpgradeRequired), err
+		if err := status.checkGrants(role); err != nil {
+			return false, err
 		}
 	}
 	if !status.PrivilegesReady {
@@ -135,7 +130,7 @@ func runtimeStatusError(err error) error {
 	if errors.As(err, &postgres) {
 		switch postgres.Code {
 		case "42703":
-			return RuntimeSchemaBehind
+			return RuntimeSchemaMismatch
 		case "42P01", "3F000":
 			return RuntimeSchemaMissing
 		case "42501":
@@ -145,25 +140,19 @@ func runtimeStatusError(err error) error {
 	return err
 }
 
-func sharedRuntime(role string) bool {
-	return role == "aster_runtime" || strings.HasPrefix(role, "ones_rt_")
-}
-
 func runtimeRoleAllowed(service, role string, owner bool) bool {
 	if owner {
-		dedicated := strings.HasPrefix(role, "aster_") && strings.HasSuffix(role, "_runtime")
-		return service == "" && !dedicated && !sharedRuntime(role)
+		return service == "" && role != "aster_runtime" && !(strings.HasPrefix(role, "aster_") && strings.HasSuffix(role, "_runtime")) && !strings.HasPrefix(role, "ones_rt_")
 	}
-	if service == "" {
-		return sharedRuntime(role)
+	expected := "aster_runtime"
+	if service != "" {
+		expected = "aster_" + service + "_runtime"
 	}
-	if service == "relay" {
-		return role == "aster_relay_runtime"
+	if role != expected {
+		return false
 	}
-	prefix := "aster_" + service
-	// B3-2a/B3-4a will narrow API and worker logins by process type.
-	return role == "aster_runtime" || role == prefix+"_runtime" ||
-		role == prefix+"_api_runtime" || role == prefix+"_worker_runtime"
+	_, err := serviceChecksum(serviceGrantsSQL, role)
+	return err == nil
 }
 
 // The SQL projection and the binary read the same dollar-quoted JSON map.
@@ -173,11 +162,11 @@ func serviceDigests(manifest string) (map[string]string, error) {
 	payload, _, end := strings.Cut(rest, tag)
 	var checksums map[string]string
 	if !start || !end || json.Unmarshal([]byte(payload), &checksums) != nil || len(checksums) == 0 {
-		return nil, RuntimeSchemaBehind
+		return nil, RuntimeGrantMismatch
 	}
 	for _, digest := range checksums {
 		if digest == "" {
-			return nil, RuntimeSchemaBehind
+			return nil, RuntimeGrantMismatch
 		}
 	}
 	return checksums, nil

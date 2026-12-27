@@ -89,7 +89,7 @@ func TestBackendBuildContextDependencyUnion(t *testing.T) {
 }
 
 func TestDockerContextRules(t *testing.T) {
-	const file = "internal/data/schema/desired.sql"
+	const file = "internal/data/schema/runtime_status.sql"
 	const base = "**\n!internal/**/*.go\n!internal/data/schema/migrations/*.sql\n"
 	for _, tc := range []struct {
 		rules        string
@@ -98,7 +98,7 @@ func TestDockerContextRules(t *testing.T) {
 		{base, true},
 		{base + "!" + file, false},
 		{base + "!internal/**/*.sql\ninternal/data/schema/", true},
-		{base + "!internal/**/*.sql\n**/desired.sql", true},
+		{base + "!internal/**/*.sql\n**/runtime_status.sql", true},
 		{base + "!internal/data/schema/**/*.sql", false},
 		{base + "!**.sql", false},
 	} {

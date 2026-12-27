@@ -4,79 +4,37 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/AsterLabsHQ/aster-server/internal/data/schema/migrate"
 )
 
-// The status view exposes applied migrations in version order. Its floor also
-// covers in-flight contracts, which must never count towards the applied prefix.
-type migration struct {
-	Version  int64  `json:"version"`
-	Name     string `json:"name"`
-	Checksum string `json:"checksum"`
-}
-
 type runtimeStatus struct {
-	Migrations      []migration    `json:"migrations"`
-	Minimum         *int64         `json:"min_compatible_version"`
-	PrivilegesReady bool           `json:"privileges_ready"`
-	Checksum        string         `json:"role_grants_checksum"`
-	GrantsVersion   *int64         `json:"grants_version"`
-	GrantsMinimum   *int64         `json:"min_compatible_grants_version"`
-	Active          []runtimeGrant `json:"active_grants"`
+	BaselineName     string         `json:"baseline_name"`
+	BaselineChecksum string         `json:"baseline_checksum"`
+	PrivilegesReady  bool           `json:"privileges_ready"`
+	Checksum         string         `json:"role_grants_checksum"`
+	Grants           []runtimeGrant `json:"grants"`
 }
 
-func (s runtimeStatus) checkSchema(known []migration) error {
-	if s.Minimum != nil && *s.Minimum > int64(len(known)) {
-		return RuntimeSchemaUpgradeRequired
-	}
-	if s.Minimum == nil || *s.Minimum < 0 || len(s.Migrations) < len(known) {
-		return RuntimeSchemaBehind
-	}
-	for i, want := range known {
-		if s.Migrations[i] != want {
-			return RuntimeSchemaBehind
-		}
+func (s runtimeStatus) checkSchema(checksum string) error {
+	if s.BaselineName != migrate.Name || checksum == "" || s.BaselineChecksum != checksum {
+		return RuntimeSchemaMismatch
 	}
 	return nil
 }
 
-// Check the active manifest. Desired grants may advance before this role is provisioned.
+// Verify the rows independently of both the SQL manifest's advertised
+// checksum and the checksum recorded when this login was provisioned.
 func (s runtimeStatus) checkGrants(role string) error {
-	versions := currentGrantVersions()
-	if versions == nil {
-		return RuntimeSchemaBehind
-	}
-	return s.checkGrantRelease(role, versions[grantKey(role)], serviceGrantsSQL)
-}
-
-func (s runtimeStatus) checkGrantRelease(role string, binary grantVersion, manifest string) error {
-	shared := sharedRuntime(role)
-	if s.Checksum == "" {
-		return RuntimeSchemaBehind
-	}
-	// Until a binary registers a new role its version is zero. Only
-	// min=0 permits that binary to rely on active and the real ACL alone.
-	want, binaryVersion := binary.Checksum, binary.Version
-	if err := s.checkGrantVersions(binaryVersion); err != nil {
+	want, err := serviceChecksum(serviceGrantsSQL, role)
+	if err != nil {
 		return err
 	}
-	same := *s.GrantsVersion == binaryVersion
-	if same && s.Checksum != want {
-		return RuntimeSchemaBehind
-	}
-	if !shared && binaryVersion != 0 && !s.coversGrants(manifestGrants(manifest, role), want, same) {
-		return RuntimeSchemaBehind
-	}
-	return nil
-}
-
-func (s runtimeStatus) checkGrantVersions(binaryVersion int64) error {
-	if s.GrantsVersion == nil || *s.GrantsVersion < 1 || *s.GrantsVersion < binaryVersion ||
-		s.GrantsMinimum == nil || *s.GrantsMinimum < 0 || *s.GrantsMinimum > *s.GrantsVersion {
-		return RuntimeSchemaBehind
-	}
-	if *s.GrantsMinimum > binaryVersion {
-		return RuntimeSchemaUpgradeRequired
+	expected := embeddedGrants(role)
+	if len(expected) == 0 || s.Checksum != want || grantChecksum(expected) != want || !slices.Equal(s.Grants, expected) {
+		return RuntimeGrantMismatch
 	}
 	return nil
 }
@@ -88,8 +46,7 @@ type runtimeGrant struct {
 }
 
 // Read only the fixed VALUES rows emitted in object-name order by
-// archmap.WriteServiceGrants. Check their digest before using them as a
-// minimum, so a format change cannot silently drop a required grant.
+// archmap.WriteServiceGrants. Keep the lock column in the digest.
 var grantRow = regexp.MustCompile(`^    \('([^']+)', '((?:[^']|'')+)', '(?:[^']|'')*', '([^']+)', '(?:[^']|'')*', (?:NULL|'([^']+)')\),?\r?$`)
 
 func embeddedGrants(role string) []runtimeGrant {
@@ -115,46 +72,4 @@ func grantChecksum(grants []runtimeGrant) string {
 		}
 	}
 	return fmt.Sprintf("%x", digest.Sum(nil))
-}
-
-func (s runtimeStatus) coversGrants(required []runtimeGrant, checksum string, same bool) bool {
-	if grantChecksum(required) != checksum || same && len(s.Active) != len(required) {
-		return false
-	}
-	active := make(map[string]runtimeGrant, len(s.Active))
-	for _, g := range s.Active {
-		if _, duplicate := active[g.Object]; duplicate {
-			return false
-		}
-		active[g.Object] = g
-	}
-	for _, want := range required {
-		got, ok := active[want.Object]
-		if !ok || (same && got != want) || (!same && !got.covers(want)) {
-			return false
-		}
-	}
-	return true
-}
-
-func (g runtimeGrant) covers(want runtimeGrant) bool {
-	// Only table modes compose. The ACL projection compares routine and
-	// sequence permissions as whole tokens.
-	if want.Permissions == "x" || want.Permissions == "USAGE" {
-		return g.Permissions == want.Permissions
-	}
-	// Table UPDATE covers lock reads even if archmap no longer emits l.
-	tableUpdate := strings.ContainsRune(g.Permissions, 'u')
-	for _, mode := range want.Permissions {
-		if mode == 'l' && tableUpdate {
-			continue
-		}
-		if !strings.ContainsRune(g.Permissions, mode) {
-			return false
-		}
-	}
-	if tableUpdate {
-		return g.LockColumn == ""
-	}
-	return want.LockColumn == "" || g.LockColumn == want.LockColumn
 }
