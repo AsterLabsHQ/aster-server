@@ -730,12 +730,9 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | `ones disable-sso-required` | operator | Operator database write authority. Ends the enforced sign-in of one organization when its service fails. |
 | `ones file-lifecycle` | operator | Database read access to upload lifetimes. Prints lifecycle rules for an operator to apply separately. |
 | `ones import-holidays` | operator | Operator database write authority and access to the supplied holiday calendar file. |
-| `ones inspect-event-pipeline` | operator | Database read access and Kafka metadata access. Contains internal delivery and projection diagnostics. |
 | `ones issue-password-setup` | operator | Operator database write authority. Issues a personal or managed account password setup credential. |
 | `ones migrate` | operator | Database migration role with authority to own the application schema. |
-| `ones project-events` | worker | Runtime database role and Kafka consume authority over the configured internal topic. |
-| `ones rebuild-event-projection` | operator | Runtime database role. Rebuild internal activity projections from previously published event rows. |
-| `ones relay-events` | worker | Runtime database role and Kafka produce authority over the configured internal topic. |
+| `ones relay-messages` | worker | Dedicated relay database role and Kafka produce authority over the destination topics of queued messages. |
 | `ones run-automation` | worker | Runtime database role. Run event, deadline, recurring deadline, dwell, collection and metric digest work under current installation and publisher authority. |
 | `ones run-file-jobs` | worker | Runtime database role and private object storage. Process authorized multipart sessions, verify content hashes and reclaim unbound files under fenced leases. |
 | `ones run-media-jobs` | worker | Runtime database role, private storage and coordinator mTLS certificate. Process approved media recipes under fenced leases without direct runtime access. |

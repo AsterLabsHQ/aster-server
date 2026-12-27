@@ -94,7 +94,7 @@ func (s *step) header() error {
 	if err != nil {
 		return err
 	}
-	if value := options["template-version"]; value != "" && (s.Version != 1 || (value != "1" && value != "2")) {
+	if value := options["template-version"]; value != "" && (s.Version != 1 || value != "1") {
 		return errors.New("invalid template version")
 	}
 	minimum := options["min-compatible-version"]

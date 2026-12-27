@@ -41,7 +41,7 @@ param(
     [switch]$VerifyDocTargets,
     [string]$MigrationEntry = './cmd/server',
     [string]$MigrationDirectory = 'internal/data/schema/migrations',
-    [ValidateSet('0001_baseline.sql', '0001_infra.sql', '0001_infra_v2.sql')]
+    [ValidateSet('0001_baseline.sql', '0001_infra.sql')]
     [string]$MigrationFirstFile = '0001_baseline.sql'
 )
 
@@ -514,8 +514,8 @@ function Run-CheckSchema([string]$Entry, [string]$Directory, [string]$FirstFile)
         Write-Output "  Structural fingerprints identical across A1/B1/A2 ($($fpA1.Substring(0,16))) | migration chain verified"
         Write-Output "  Audit catalog counts: tables=$($auditJson.tables.Count), views=$($auditJson.views.Count), routines=$($auditJson.routines.Count)"
 
-        # Steps 3-5 assume the shared catalog and CLI. The independent database
-        # end-to-end fixture belongs to B3-4a, when cmd/sample is available.
+        # Steps 3-5 use the shared catalog and CLI. The template fixture in
+        # internal/data/schema exercises standalone database provisioning.
         if ($FirstFile -ceq '0001_baseline.sql') {
             Invoke-SharedSchemaChecks $pg $adminDsn $dbA $auditJson $runtimeRole $runtimePass
         } else {

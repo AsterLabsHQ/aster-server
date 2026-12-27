@@ -15,7 +15,7 @@ curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
 ```
 
 Wait for both gateways to become healthy. The [default stack](compose.yaml)
-runs 17 services and five setup jobs. Follow the [first login guide](docs/compose.md#首次登录)
+runs 16 services and five setup jobs. Follow the [first login guide](docs/compose.md#首次登录)
 to set the local administrator password. Use `docker compose down` to keep all
 volumes. See the [migration and media guide](docs/compose.md) before switching
 from an existing deployment. The host commands below are for separate development.
@@ -156,7 +156,7 @@ stack also work from a source archive.
 ## Database Initialization
 
 Run `ones migrate` as the schema owner against an empty PostgreSQL 17 database.
-It loads the single `0001_baseline.sql` and installs the generated service grants
+It applies the migrations in order and installs the generated service grants
 and startup checks. Rerun it on an existing database with the same baseline
 before deploying changed grants. B1b extends the B2 baseline with `records.runtime_lock`,
 bringing the total to 20 tables with a NULL-only `runtime_lock` column.
@@ -167,22 +167,25 @@ For [Compose](docs/compose.md), run `docker compose down -v` followed by
 including data and credentials, can be discarded.
 
 Create unprivileged LOGIN roles with separate credentials, CONNECT and no
-memberships. As the migration owner, provision the shared account and the
-five HTTP accounts in the same schema. The script reconciles existing grants
+memberships. As the migration owner, provision the shared account, the
+five HTTP accounts and the message relay account in the same schema.
+The script reconciles existing grants
 and revokes default PUBLIC EXECUTE on application routines.
-Only `aster_runtime` and legacy `ones_rt_*` test roles receive full runtime
-access. The five HTTP entry points reject test roles and accept only their
+`aster_runtime` and `ones_rt_*` test roles use the shared grant list.
+The five HTTP entry points reject test roles and accept only their
 own service account or `aster_runtime` for rollback. All other logins must
 appear in the generated service manifest.
 
 ```bash
-for role in aster_runtime aster_{identity,project,workitem,planning,insights}_runtime; do
+for role in aster_runtime aster_{identity,project,workitem,planning,insights,relay}_runtime; do
   psql -X -v app_schema=public -v runtime_role="$role" -f deploy/postgres/provision-runtime.sql
 done
 ```
 
 Set `ONES_DATABASE_URL` separately for each [HTTP service](docs/services.md).
-Use `aster_runtime` for `ones serve`, CLI workers or a temporary rollback.
+Run `ones relay-messages` with `aster_relay_runtime` and the
+[Kafka connection settings](docs/services.md#kafka-连接).
+Use `aster_runtime` for `ones serve` and the remaining CLI workers.
 See the [grant inventory and exception process](docs/arch/architecture-guard.md#服务数据库授权)
 and [Compose upgrade and rollback](docs/compose.md#数据库账号与回滚).
 

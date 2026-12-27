@@ -50,7 +50,7 @@ function Invoke-CheckFixture([string]$ExpectedError = '', [int]$DriftAt = 0) {
 }
 
 try {
-    foreach ($first in '0001_baseline.sql', '0001_infra.sql', '0001_infra_v2.sql') {
+    foreach ($first in '0001_baseline.sql', '0001_infra.sql') {
         $entry = './cmd/server'
         $directory = 'internal/data/schema/migrations'
         $options = @{}
@@ -83,7 +83,7 @@ try {
         $row.state = 'applied'
         $row.checksum = 'invalid'
         Invoke-CheckFixture 'checksum mismatch'
-        $options.MigrationFirstFile = if ($first -eq '0001_infra.sql') { '0001_infra_v2.sql' } else { '0001_infra.sql' }
+        $options.MigrationFirstFile = if ($first -eq '0001_infra.sql') { '0001_baseline.sql' } else { '0001_infra.sql' }
         Invoke-CheckFixture 'complete migration chain'
     }
     Write-Output 'Shared and independent migration ledger tests passed.'

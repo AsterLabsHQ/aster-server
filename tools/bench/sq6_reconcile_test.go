@@ -26,16 +26,16 @@ func TestSQ6ExactEventLedger(t *testing.T) {
 	events := make([]sq6ObservedEvent, len(effects))
 	for i, effect := range effects {
 		events[i] = sq6ObservedEvent{
-			key: effect.key(), id: effect.Type, outboxType: effect.Type, relayType: effect.Type, commentID: "comment-id",
+			key: effect.key(), id: effect.Type, outboxType: effect.Type, logType: effect.Type, commentID: "comment-id",
 			position: 33 + int64(i), sequence: 11 + int64(i),
-			hasAudit: true, hasOutbox: true, hasRelay: true, validEnvelope: true, visible: eventmodel.Supports(effect.Type), published: true,
+			hasAudit: true, hasOutbox: true, hasPosition: true, validEnvelope: true, visible: eventmodel.Supports(effect.Type),
 		}
 	}
 	snapshot := map[string]int64{"p": 13}
 	var good sq6Reconciliation
 	ledger := good.checkEvents(checkpoint, snapshot, effects, events)
-	if good.MismatchCount != 0 || len(ledger.relay) != 3 || len(ledger.customer) != 2 || ledger.rules[rule].sequence != 13 {
-		t.Fatalf("clean ledger: %+v, relay=%v, customer=%v, watermarks=%v", good, ledger.relay, ledger.customer, ledger.rules)
+	if good.MismatchCount != 0 || len(ledger.positions) != 3 || len(ledger.customer) != 2 || ledger.rules[rule].sequence != 13 {
+		t.Fatalf("clean ledger: %+v, event log=%v, customer=%v, watermarks=%v", good, ledger.positions, ledger.customer, ledger.rules)
 	}
 	for _, tc := range []struct {
 		name, note string
@@ -62,7 +62,7 @@ func TestSQ6ExactEventLedger(t *testing.T) {
 			out[0].hasOutbox = false
 			return out
 		}},
-		{"wrong relay sequence", "relay sequence", func(out []sq6ObservedEvent) []sq6ObservedEvent {
+		{"wrong event log sequence", "event log sequence", func(out []sq6ObservedEvent) []sq6ObservedEvent {
 			out[0].sequence++
 			return out
 		}},
@@ -86,14 +86,14 @@ func TestSQ6ExactDeliveryReconciliation(t *testing.T) {
 	public := sq6DeliveryEvent{ProjectID: "p", EventID: "public", Sequence: 3}
 	internal := sq6DeliveryEvent{ProjectID: "p", EventID: "internal", Sequence: 4}
 	ledger := sq6EventLedger{
-		relay: []sq6DeliveryEvent{public, internal}, customer: []sq6DeliveryEvent{public}, tails: map[string]int64{"p": 4},
+		positions: []sq6DeliveryEvent{public, internal}, customer: []sq6DeliveryEvent{public}, tails: map[string]int64{"p": 4},
 	}
 	clean := func() sq6DeliveryEvidence {
 		return sq6DeliveryEvidence{
 			BaselineSequence: map[string]int64{"p": 2}, CutoffSequence: map[string]int64{"p": 4},
 			PullAckSequence: map[string]int64{"p": 3}, WebhookProgress: map[string]int64{"p": 4},
-			Relay: []sq6DeliveryEvent{public, internal}, RelayPublished: []sq6DeliveryEvent{public, internal},
-			Pull: []sq6DeliveryEvent{public}, Webhook: []sq6DeliveryEvent{public}, WebhookDelivered: []sq6DeliveryEvent{public},
+			LogPositions: []sq6DeliveryEvent{public, internal},
+			Pull:         []sq6DeliveryEvent{public}, Webhook: []sq6DeliveryEvent{public}, WebhookDelivered: []sq6DeliveryEvent{public},
 		}
 	}
 	var good sq6Reconciliation
@@ -105,10 +105,12 @@ func TestSQ6ExactDeliveryReconciliation(t *testing.T) {
 		name, note string
 		mutate     func(*sq6DeliveryEvidence)
 	}{
-		{"missing acknowledgement", "relay published missing", func(d *sq6DeliveryEvidence) { d.RelayPublished = d.RelayPublished[:1] }},
+		{"missing position", "event log missing", func(d *sq6DeliveryEvidence) { d.LogPositions = d.LogPositions[:1] }},
 		{"duplicate", "webhook receiver unexpected or duplicate", func(d *sq6DeliveryEvidence) { d.Webhook = append(d.Webhook, public) }},
 		{"wrong sequence", "pull unexpected or duplicate", func(d *sq6DeliveryEvidence) { d.Pull[0].Sequence++ }},
-		{"reversed", "relay receiver out-of-order", func(d *sq6DeliveryEvidence) { d.Relay[0], d.Relay[1] = d.Relay[1], d.Relay[0] }},
+		{"reversed", "event log out-of-order", func(d *sq6DeliveryEvidence) {
+			d.LogPositions[0], d.LogPositions[1] = d.LogPositions[1], d.LogPositions[0]
+		}},
 		{"unexpected internal event", "webhook delivered unexpected or duplicate", func(d *sq6DeliveryEvidence) {
 			d.WebhookDelivered = append(d.WebhookDelivered, internal)
 		}},
@@ -211,17 +213,16 @@ func TestSQ6ExactPostgresLedgerIncludesUnexpectedAuditAndExcludesOldEvents(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 2 || events[0].id != "orphan-audit" || !events[0].hasAudit || events[0].hasOutbox || events[0].hasRelay ||
+	if len(events) != 2 || events[0].id != "orphan-audit" || !events[0].hasAudit || events[0].hasOutbox || events[0].hasPosition ||
 		events[1].key.requestID != "after-checkpoint" || !events[1].validEnvelope ||
 		events[1].sequence != checkpoint.StreamSequences[project]+1 {
 		t.Fatalf("did not isolate event and orphan after checkpoint: %+v", events)
 	}
 	report := sq6Reconciliation{}
-	events[1].published = true // this test exercises SQL scoping without a relay worker
 	ledger := report.checkEvents(checkpoint, map[string]int64{project: events[1].sequence}, []sq6ExpectedEffect{{
 		ProjectID: project, RequestID: "after-checkpoint", Type: "work_item.created", ResourceID: record.ID,
 	}}, events)
-	if report.MismatchCount != 2 || len(ledger.relay) != 1 || !strings.Contains(strings.Join(report.Notes, "\n"), "unreported-operation") {
+	if report.MismatchCount != 2 || len(ledger.positions) != 1 || !strings.Contains(strings.Join(report.Notes, "\n"), "unreported-operation") {
 		t.Fatalf("unexpected audit did not produce exact discrepancy: %+v, ledger %+v", report, ledger)
 	}
 }

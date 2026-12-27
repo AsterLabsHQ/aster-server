@@ -1824,8 +1824,8 @@ sql_reads:
       per_service_infra:
         - audit_events
         - background_job_leases
+        - event_log_positions
         - event_outbox
-        - event_relay_queue
       planning:
         - record_plan_revisions
       project:
@@ -1981,9 +1981,9 @@ sql_reads:
         - tenants
         - users
       per_service_infra:
+        - event_log_positions
+        - event_log_streams
         - event_outbox
-        - event_relay_queue
-        - event_relay_streams
         - job_delivery_scopes
       project:
         - project_members
@@ -2057,7 +2057,7 @@ sql_reads:
       per_service_infra:
         - audit_events
         - background_job_leases
-        - event_relay_queue
+        - event_log_positions
       project:
         - entity_types
         - field_defs
@@ -2105,7 +2105,7 @@ sql_reads:
       openplatform:
         - application_project_grants
       per_service_infra:
-        - event_relay_queue
+        - event_log_positions
       planning:
         - record_node_task_bindings
       project:
@@ -2293,7 +2293,7 @@ sql_reads:
         - applications
       per_service_infra:
         - audit_events
-        - event_relay_queue
+        - event_log_positions
       planning:
         - tasks
       project:
@@ -2364,7 +2364,7 @@ sql_reads:
       per_service_infra:
         - audit_events
         - background_job_leases
-        - event_relay_queue
+        - event_log_positions
       project:
         - entity_types
         - module_defs

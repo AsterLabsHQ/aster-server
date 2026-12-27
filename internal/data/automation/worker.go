@@ -31,7 +31,7 @@ var (
 )
 
 // The project lock pins the current rule revision. Raw outbox positions
-// identify events, and the relay sequence determines their commit order.
+// identify events, and the log sequence determines their commit order.
 const automationQueue = `FROM automation_rules rule
 	JOIN automation_rule_revisions r ON (r.tenant_id, r.project_id, r.rule_id, r.revision)
 		= (rule.tenant_id, rule.project_id, rule.id, rule.current_revision)
@@ -40,12 +40,12 @@ const automationQueue = `FROM automation_rules rule
 	JOIN automation_rule_progress progress ON (progress.tenant_id, progress.project_id, progress.rule_id, progress.rule_revision)
 		= (r.tenant_id, r.project_id, r.rule_id, r.revision)
 	JOIN LATERAL (
-		SELECT relay.event_id, relay.stream_sequence, relay.occurred_at
-		FROM event_relay_queue relay
-		WHERE (relay.tenant_id, relay.scope_kind, relay.scope_id, relay.event_type)
+		SELECT pos.event_id, pos.stream_sequence, pos.occurred_at
+		FROM event_log_positions pos
+		WHERE (pos.tenant_id, pos.scope_kind, pos.scope_id, pos.event_type)
 			= (r.tenant_id, 'project', r.project_id, r.trigger_event_type)
-		AND relay.stream_sequence > progress.last_position
-		ORDER BY relay.stream_sequence LIMIT 1
+		AND pos.stream_sequence > progress.last_position
+		ORDER BY pos.stream_sequence LIMIT 1
 	) next ON true
 	CROSS JOIN LATERAL (SELECT '` + automationEventJobs + `' AS queue_kind,
 		jsonb_build_object('ruleId',rule.id,'revision',r.revision,'sequence',next.stream_sequence)::text AS id) job`
@@ -205,7 +205,7 @@ func (s *Service) runAutomationEventProject(ctx context.Context, key jobs.Key, l
 		return false, err
 	}
 	if !candidate.eventComplete {
-		return false, fmt.Errorf("automation relay event %s at stream sequence %d is missing its matching outbox or audit entry",
+		return false, fmt.Errorf("automation event %s at stream sequence %d is missing its matching outbox or audit entry",
 			candidate.eventID, candidate.streamSequence)
 	}
 	rule, err := loadAutomationRule(ctx, tx, tenantID, projectID, candidate.ruleID)
@@ -274,9 +274,9 @@ func sharedAutomationEventAction(kind string) bool {
 func excludedAutomationPrefix(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, first int64) (int64, error) {
 	var last int64
 	err := tx.QueryRowContext(ctx, `WITH candidates AS MATERIALIZED (
-		SELECT relay.event_id, relay.stream_sequence FROM event_relay_queue relay
-		WHERE (relay.tenant_id, relay.scope_kind, relay.scope_id, relay.event_type) = ($1,'project',$2,$3)
-		AND relay.stream_sequence >= $4 ORDER BY relay.stream_sequence LIMIT $5
+		SELECT pos.event_id, pos.stream_sequence FROM event_log_positions pos
+		WHERE (pos.tenant_id, pos.scope_kind, pos.scope_id, pos.event_type) = ($1,'project',$2,$3)
+		AND pos.stream_sequence >= $4 ORDER BY pos.stream_sequence LIMIT $5
 	), scanned AS (
 		SELECT candidate.stream_sequence, bool_or(NOT (`+automationCandidateEventCompleteSQL+`) OR (`+automationCandidateEligibilitySQL+`))
 			OVER (ORDER BY candidate.stream_sequence) AS must_stop

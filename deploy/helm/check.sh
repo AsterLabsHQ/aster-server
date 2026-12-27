@@ -18,6 +18,8 @@ for values in minimal full; do
   render "$values" | jq -e '
     [.[] | select(.kind == "Deployment" or .kind == "Job") | .spec.template.spec] as $pods |
     ($pods | length > 0) and
+    any(.[]; .kind == "Job" and .metadata.name == "aster-migration" and
+      (.spec.template.spec.containers[0].command[-1] | contains("aster_relay_runtime"))) and
     ($pods | all(.securityContext.runAsNonRoot and .enableServiceLinks == false and
       ([.containers[], (.initContainers // [])[]] | all(
         .securityContext.readOnlyRootFilesystem and .securityContext.allowPrivilegeEscalation == false and
@@ -50,16 +52,33 @@ render minimal | jq -e '
   ([$all[] | select(.kind == "Deployment" and .metadata.labels["app.kubernetes.io/component"] == "worker") | .metadata.name] | sort ==
     ["automation", "deliver-events", "workflow-jobs"])' >/dev/null || { echo "The rendered services do not match the programs" >&2; exit 1; }
 
-# Longer requests extend the grace period, and only the event workers read Kafka secrets.
+# Longer requests extend the grace period. Only the relay reads its database and Kafka secrets.
 render full | jq -e '
   ([.[] | select(.kind == "Deployment" and .metadata.name == "insights")][0].spec.template.spec.terminationGracePeriodSeconds == 60) and
-  ([.[] | select(.kind == "Deployment" and any(.spec.template.spec.volumes[]; .name == "kafka")) | .metadata.name] | sort ==
-    ["project-events", "relay-events"]) and
+  ([.[] | select(.kind == "Deployment" and .metadata.labels["app.kubernetes.io/component"] == "worker") | .metadata.name] | sort ==
+    ["automation", "deliver-events", "file-jobs", "relay-messages", "workflow-jobs"]) and
+  ([.[] | select(.kind == "Deployment") ] | all(
+    .spec.template.spec as $pod | $pod.containers[0] as $app |
+    if .metadata.name == "relay-messages" then
+      $app.args == ["relay-messages"] and
+      any($app.env[]; .name == "ONES_DATABASE_URL" and .valueFrom.secretKeyRef == {name: "aster-db-relay", key: "url"}) and
+      any($app.env[]; .name == "ONES_KAFKA_BROKERS" and .value == "aster-kafka-bootstrap:9093") and
+      any($pod.volumes[]; .name == "kafka-ca" and .secret.secretName == "aster-cluster-ca-cert") and
+      any($pod.volumes[]; .name == "kafka" and .secret.secretName == "aster-relay")
+    else
+      all($app.env[]; .valueFrom.secretKeyRef.name != "aster-db-relay" and (.name | startswith("ONES_KAFKA_") | not)) and
+      all($pod.volumes[]; .name != "kafka" and .name != "kafka-ca")
+    end)) and
   ([.[] | select(.kind == "Deployment")] | all(.metadata.name as $name |
     any(.spec.template.spec.containers[0].env[]; .name == "ONES_OTEL_SERVICE_NAME" and .value == "ones-\($name)")))' >/dev/null || { echo "The full configuration is wrong" >&2; exit 1; }
 
 fails "primaryDomain is required" --set tls.issuerRef.name=ca
 fails "tls.issuerRef.name is required" --set primaryDomain=aster.example.invalid
 fails "workers.file-jobs needs fileStore.enabled" -f "$chart/ci/minimal.yaml" --set workers.file-jobs.enabled=true
-fails "kafka.brokers is required" -f "$chart/ci/minimal.yaml" --set workers.relay-events.enabled=true
+fails "kafka.brokers is required" -f "$chart/ci/minimal.yaml" --set workers.relay-messages.enabled=true
+fails "database.relaySecret is required" -f "$chart/ci/full.yaml" --set database.relaySecret=
+for secret in aster-db-worker aster-db-migration aster-db-identity; do
+  fails "database.relaySecret must be a dedicated secret" -f "$chart/ci/full.yaml" --set "database.relaySecret=$secret"
+done
+fails "use database.relaySecret" -f "$chart/ci/full.yaml" --set workers.relay-messages.env.ONES_DATABASE_URL=override
 echo "Helm chart checked"

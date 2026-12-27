@@ -93,11 +93,11 @@ func TestRuntimeStatusActiveGrants(t *testing.T) {
 		{"missing checksum", role, "", &ownNext, &own, false, RuntimeSchemaBehind},
 		{"missing checksum before grants floor", role, "", &ownNext, &ownNext, false, RuntimeSchemaBehind},
 		{"shared missing checksum before grants floor", "aster_runtime", "", &sharedNext, &sharedNext, false, RuntimeSchemaBehind},
-		{"new role missing checksum before grants floor", "aster_relay_v2_runtime", "", &two, &one, false, RuntimeSchemaBehind},
+		{"new role missing checksum before grants floor", "aster_identity_api_runtime", "", &two, &one, false, RuntimeSchemaBehind},
 		{"new role v1", "aster_identity_api_runtime", "new", &one, &zero, false, nil},
 		{"new role ahead", "aster_identity_worker_runtime", "new", &two, &zero, false, nil},
-		{"new role requires v1", "aster_relay_v2_runtime", "new", &two, &one, false, RuntimeSchemaUpgradeRequired},
-		{"new role not installed", "aster_relay_v2_runtime", "new", &zero, &zero, false, RuntimeSchemaBehind},
+		{"new role requires v1", "aster_identity_api_runtime", "new", &two, &one, false, RuntimeSchemaUpgradeRequired},
+		{"new role not installed", "aster_identity_api_runtime", "new", &zero, &zero, false, RuntimeSchemaBehind},
 		{"new role on B2", "aster_identity_api_runtime", "new", nil, nil, true, RuntimeSchemaBehind},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -19,8 +19,6 @@ WITH shared_v1(object_name, permissions) AS (
         'cross_space_event_authorizations', 'cross_space_flow_directions',
         'cross_space_node_sync_directions', 'cross_space_record_links', 'cross_space_relations',
         'cross_space_sync_directions', 'cross_space_sync_jobs', 'entity_types', 'event_outbox',
-        'event_projection_counts', 'event_projection_inbox', 'event_projection_partition_offsets',
-        'event_projection_quarantine', 'event_relay_queue', 'event_relay_streams',
         'event_subscriptions', 'event_webhook_deliveries', 'event_webhook_dispatch_progress',
         'field_defs', 'field_options', 'file_objects', 'file_quotas', 'file_uploads',
         'idempotency_keys', 'job_delivery_scopes', 'managed_logins', 'media_runs', 'media_staging',
@@ -181,9 +179,11 @@ WITH shared_v1(object_name, permissions) AS (
         ('member_project_access_notifications', 'siud', 14),
         ('project_access_requests', 'siud', 14),
         ('record_development_links', 'siud', 15),
-        ('event_outbox_v2', 'si', 16),
-        ('event_relay_queue_v2', 'si', 16),
-        ('event_relay_streams_v2', 'siu', 16)
+        ('event_log_positions', 'si', 17),
+        ('event_log_streams', 'siu', 17),
+        ('message_outbox', 'si', 17),
+        ('message_relay_queue', 'si', 17),
+        ('message_relay_streams', 'siu', 17)
 ), shared_roles(role_name) AS (
     SELECT 'aster_runtime'::text
     UNION ALL

@@ -21,7 +21,6 @@ const serviceRegistryPath = "docs/arch/service-boundaries.yaml"
 const sampleManifestPath = sampleFixture + "/manifest.yaml"
 const assemblyPrefix = "internal/data/assembly/"
 const sharedAssembly = "shared_assembly"
-const retiring = "retiring"
 
 type serviceBoundaries struct {
 	sample           sampleManifest
@@ -264,7 +263,7 @@ func (b serviceBoundaries) checkEntries(module string, packages []listedPackage)
 	}
 	for name, service := range b.Services {
 		path := "cmd/" + name
-		if name == "" || name == archmap.PerServiceInfra || name == retiring || name == sharedAssembly || strings.Contains(name, "/") {
+		if name == "" || name == archmap.PerServiceInfra || name == sharedAssembly || strings.Contains(name, "/") {
 			return fmt.Errorf("invalid service name %q", name)
 		}
 		switch service.Status {
@@ -337,9 +336,6 @@ func (b serviceBoundaries) tableServices(tables []archmap.SQLTable) (map[string]
 		override, byTable := b.Tables[table.Name]
 		// A domain-owned table may become local infrastructure (e.g. receipts).
 		// Keep rejecting competing business owners.
-		if override == retiring {
-			override = archmap.PerServiceInfra
-		}
 		if byDomain && byTable && override != archmap.PerServiceInfra {
 			return nil, fmt.Errorf("table %s registered both individually and through domain %s", table.Name, table.Owner)
 		}

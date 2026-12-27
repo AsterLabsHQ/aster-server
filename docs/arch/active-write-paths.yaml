@@ -15,12 +15,58 @@ version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
-  desired_sha256: bf2741153405c864bd49cc6b868af6ae9831738fc2f1193aa45f285a8e707b7c
-  sql_sha256: 19fda2f5d779e7e729d5ad8b6a555e36a0d249c4f5fa6ef6c6692f78edc881f5
+  desired_sha256: 05cf90d57368e9c660ecb75065b4a8d665715b5348e483648bf31af0671e829c
+  sql_sha256: 50943fae7bb63ea6151c042efa75a8b31ae077a79a365d1af0bf772fd91ccf52
+  removed_write_paths:
+    - kind: maintenance
+      entry: rebuild-event-projection
+      function: RebuildBrokerProjection
+      operation: delete
+      tables: [event_projection_inbox]
+      source: internal/store/event_projection_rebuild.go
+    - kind: maintenance
+      entry: rebuild-event-projection
+      function: RebuildBrokerProjection
+      operation: delete
+      tables: [event_projection_counts]
+      source: internal/store/event_projection_rebuild.go
+    - kind: maintenance
+      entry: rebuild-event-projection
+      function: RebuildBrokerProjection
+      operation: insert
+      tables: [event_projection_inbox]
+      source: internal/store/event_projection_rebuild.go
+    - kind: maintenance
+      entry: rebuild-event-projection
+      function: RebuildBrokerProjection
+      operation: insert
+      tables: [event_projection_counts]
+      source: internal/store/event_projection_rebuild.go
   removed_tables:
+    - name: event_projection_counts
+      owner: eventkit
+    - name: event_projection_inbox
+      owner: eventkit
+    - name: event_projection_partition_offsets
+      owner: eventkit
+    - name: event_projection_quarantine
+      owner: eventkit
+    - name: event_relay_queue
+      owner: eventkit
+    - name: event_relay_streams
+      owner: eventkit
     - name: project_attachments
       owner: workitem
   removed_foreign_keys:
+    - table: event_relay_queue
+      owner: eventkit
+      columns: [tenant_id, scope_kind, scope_id]
+      constraint: event_relay_queue_tenant_id_scope_kind_scope_id_fkey
+      references: event_relay_streams
+      referenced_owner: eventkit
+      referenced_columns: [tenant_id, scope_kind, scope_id]
+      on_delete: no action
+      on_update: no action
     - table: project_attachments
       owner: workitem
       columns: [tenant_id, project_id]
@@ -221,11 +267,23 @@ active_schema:
           write_tables:
             - records
   added_tables:
-    - name: event_outbox_v2
+    - name: event_log_positions
       owner: eventkit
-    - name: event_relay_queue_v2
+    - name: event_log_streams
       owner: eventkit
-    - name: event_relay_streams_v2
+    - name: message_outbox
+      owner: eventkit
+    - name: message_relay_queue
+      owner: eventkit
+    - name: message_relay_streams
+      owner: eventkit
+    - name: message_inbox
+      owner: eventkit
+    - name: message_inbox_streams
+      owner: eventkit
+    - name: message_offsets
+      owner: eventkit
+    - name: message_quarantine
       owner: eventkit
     - name: project_access_requests
       owner: definition
@@ -304,20 +362,38 @@ active_schema:
     - name: job_delivery_scopes
       owner: platform
   added_foreign_keys:
-    - table: event_relay_queue_v2
+    - table: event_log_positions
+      owner: eventkit
+      columns: [tenant_id, scope_kind, scope_id]
+      constraint: event_log_positions_stream_fkey
+      references: event_log_streams
+      referenced_owner: eventkit
+      referenced_columns: [tenant_id, scope_kind, scope_id]
+      on_delete: no action
+      on_update: no action
+    - table: message_quarantine
+      owner: eventkit
+      columns: [consumer, cluster_id, topic_id, group_id, partition]
+      constraint: message_quarantine_partition_fkey
+      references: message_offsets
+      referenced_owner: eventkit
+      referenced_columns: [consumer, cluster_id, topic_id, group_id, partition]
+      on_delete: no action
+      on_update: no action
+    - table: message_relay_queue
       owner: eventkit
       columns: [tenant_id, source, destination, partition_key]
-      constraint: event_relay_queue_v2_stream_fkey
-      references: event_relay_streams_v2
+      constraint: message_relay_queue_stream_fkey
+      references: message_relay_streams
       referenced_owner: eventkit
       referenced_columns: [tenant_id, source, destination, partition_key]
       on_delete: no action
       on_update: no action
-    - table: event_relay_queue_v2
+    - table: message_relay_queue
       owner: eventkit
       columns: [tenant_id, source, destination, partition_key, event_id]
-      constraint: event_relay_queue_v2_outbox_fkey
-      references: event_outbox_v2
+      constraint: message_relay_queue_outbox_fkey
+      references: message_outbox
       referenced_owner: eventkit
       referenced_columns: [tenant_id, source, destination, partition_key, event_id]
       on_delete: no action
@@ -1934,43 +2010,3 @@ migrations:
     from_source: internal/store/search_record_documents.go
     to_function: removeRecordSearchDocuments
     to_source: internal/data/search/record_documents.go
-  - kind: maintenance
-    entry: rebuild-event-projection
-    owner: eventkit
-    operation: delete
-    tables:
-      - event_projection_inbox
-    from_function: RebuildBrokerProjection
-    from_source: internal/store/event_projection_rebuild.go
-    to_function: RebuildBrokerProjection
-    to_source: internal/data/outbox/projection_rebuild.go
-  - kind: maintenance
-    entry: rebuild-event-projection
-    owner: eventkit
-    operation: delete
-    tables:
-      - event_projection_counts
-    from_function: RebuildBrokerProjection
-    from_source: internal/store/event_projection_rebuild.go
-    to_function: RebuildBrokerProjection
-    to_source: internal/data/outbox/projection_rebuild.go
-  - kind: maintenance
-    entry: rebuild-event-projection
-    owner: eventkit
-    operation: insert
-    tables:
-      - event_projection_inbox
-    from_function: RebuildBrokerProjection
-    from_source: internal/store/event_projection_rebuild.go
-    to_function: RebuildBrokerProjection
-    to_source: internal/data/outbox/projection_rebuild.go
-  - kind: maintenance
-    entry: rebuild-event-projection
-    owner: eventkit
-    operation: insert
-    tables:
-      - event_projection_counts
-    from_function: RebuildBrokerProjection
-    from_source: internal/store/event_projection_rebuild.go
-    to_function: RebuildBrokerProjection
-    to_source: internal/data/outbox/projection_rebuild.go

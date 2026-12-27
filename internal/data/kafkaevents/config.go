@@ -3,7 +3,6 @@ package kafkaevents
 import (
 	"errors"
 	"net"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -13,20 +12,10 @@ import (
 	"github.com/twmb/franz-go/pkg/sasl/scram"
 )
 
-const defaultProjectionGroup = "ones-event-projection-v1"
-
-var topicName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,249}$`)
-
 type Config struct {
 	brokers []string
-	topic   string
-	group   string
 	tls     *tlsFiles
 	sasl    sasl.Mechanism
-}
-
-func (config Config) Topic() string {
-	return config.topic
 }
 
 func LoadConfig(getenv func(string) string) (Config, error) {
@@ -39,14 +28,6 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			return Config{}, errors.New("ONES_KAFKA_BROKERS must contain comma-separated host:port addresses")
 		}
 		config.brokers = append(config.brokers, address)
-	}
-	config.topic = strings.TrimSpace(getenv("ONES_KAFKA_TOPIC"))
-	if !topicName.MatchString(config.topic) || config.topic == "." || config.topic == ".." {
-		return Config{}, errors.New("ONES_KAFKA_TOPIC must be a valid Kafka topic name")
-	}
-	config.group = strings.TrimSpace(getenv("ONES_KAFKA_EVENT_CONSUMER_GROUP"))
-	if config.group == "" {
-		config.group = defaultProjectionGroup
 	}
 	files, err := loadTLS(getenv)
 	if err != nil {

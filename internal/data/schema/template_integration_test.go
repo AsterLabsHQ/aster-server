@@ -57,7 +57,7 @@ func openTemplateDatabase(t *testing.T, shared upgradeFixture) (upgradeFixture, 
 		t.Fatal(err)
 	}
 	plan.Refresh = func(ctx context.Context, tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, templateGrants(t, 1, "event_outbox")); err != nil {
+		if _, err := tx.ExecContext(ctx, templateGrants(t)); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, runtimeStatusSQL)
@@ -77,27 +77,24 @@ func openTemplateDatabase(t *testing.T, shared upgradeFixture) (upgradeFixture, 
 
 // Request full DML on the two logs to exercise the policy projection even
 // when the manifest itself would allow updates.
-func templateManifest(outboxes ...string) []runtimeGrant {
+func templateManifest() []runtimeGrant {
 	grants := []runtimeGrant{
 		{Object: "audit_events", Permissions: "siud"},
 		{Object: "background_job_leases", Permissions: "siud"},
-		{Object: "event_relay_queue", Permissions: "siu"},
-		{Object: "event_relay_streams", Permissions: "siu"},
 		{Object: "idempotency_keys", Permissions: "si"},
 		{Object: "job_delivery_scopes", Permissions: "siu"},
+		{Object: "message_outbox", Permissions: "siud"},
+		{Object: "message_relay_queue", Permissions: "siu"},
+		{Object: "message_relay_streams", Permissions: "siu"},
 		{Object: "runtime_schema_status", Permissions: "s"},
 		{Object: "sample_items", Permissions: "i"},
 	}
-	for _, name := range outboxes {
-		grants = append(grants, runtimeGrant{Object: name, Permissions: "siud"})
-	}
-	slices.SortFunc(grants, func(a, b runtimeGrant) int { return strings.Compare(a.Object, b.Object) })
 	return grants
 }
 
-func templateGrants(t *testing.T, version int, outboxes ...string) string {
+func templateGrants(t *testing.T) string {
 	t.Helper()
-	grants := templateManifest(outboxes...)
+	grants := templateManifest()
 	data, err := json.Marshal(grants)
 	if err != nil {
 		t.Fatal(err)
@@ -105,12 +102,12 @@ func templateGrants(t *testing.T, version int, outboxes ...string) string {
 	return fmt.Sprintf(`CREATE OR REPLACE VIEW runtime_service_grants_desired AS
         SELECT '%s'::text AS role_name, object AS object_name, 'sample'::text AS owner_service,
             permissions, ''::text AS task, '%s'::text AS role_grants_checksum, NULL::text AS lock_column,
-            %d::bigint AS grants_version, 0::bigint AS min_compatible_grants_version
+            1::bigint AS grants_version, 0::bigint AS min_compatible_grants_version
         FROM jsonb_to_recordset($grants$%s$grants$) AS g(object text, permissions text)`,
-		sampleRole, grantChecksum(grants), version, data)
+		sampleRole, grantChecksum(grants), data)
 }
 
-func checkTemplateStatus(t *testing.T, status runtimeStatus, history []migration, outboxes ...string) {
+func checkTemplateStatus(t *testing.T, status runtimeStatus, history []migration) {
 	t.Helper()
 	if len(history) != 2 || len(status.Migrations) != len(history) {
 		t.Fatalf("expected two migrations, got plan %v and ledger %v", history, status.Migrations)
@@ -120,14 +117,14 @@ func checkTemplateStatus(t *testing.T, status runtimeStatus, history []migration
 			t.Fatalf("template migration prefix %d: %v, ledger %+v", i+1, err, status.Migrations)
 		}
 	}
-	if !status.PrivilegesReady || !status.coversGrants(templateManifest(outboxes...), status.Checksum, true) {
+	if !status.PrivilegesReady || !status.coversGrants(templateManifest(), status.Checksum, true) {
 		t.Fatalf("unexpected active template grants: %+v", status)
 	}
 }
 
 func TestInfrastructureTemplateOnPostgres(t *testing.T) {
-	shared := openUpgradeFixtureWithRoles(t, []string{"aster_runtime", sampleRole})
-	if err := shared.migrateV1(); err != nil {
+	shared := openUpgradeFixtureWithRoles(t, []string{"aster_runtime", relayRole, sampleRole})
+	if err := Migrate(t.Context(), shared.db); err != nil {
 		t.Fatal(err)
 	}
 	if err := SeedDemo(t.Context(), shared.db); err != nil {
@@ -148,15 +145,16 @@ func TestInfrastructureTemplateOnPostgres(t *testing.T) {
 			f.activate(side.role)
 			status := f.readStatus(side.role)
 			if side.role == sampleRole {
-				checkTemplateStatus(t, status, history, "event_outbox")
+				checkTemplateStatus(t, status, history)
 			} else if !status.PrivilegesReady {
 				t.Fatal("runtime ACL not ready")
 			}
-			f.assert(`SELECT count(*)=2 AND bool_and(append_only AND can_insert AND NOT can_delete
+			f.assert(`SELECT count(*)=CASE WHEN $1='aster_runtime' THEN 3 ELSE 2 END
+                AND bool_and(append_only AND can_insert AND NOT can_delete
                 AND NOT can_update AND privileges_match AND
                 (update_column IS NOT DISTINCT FROM CASE WHEN $1='aster_runtime' AND object_name='event_outbox'
                 THEN 'cross_space_authorizations_captured'::name END))
-                FROM runtime_object_privileges WHERE role_name=$1 AND object_name IN ('audit_events','event_outbox')`, side.role)
+                FROM runtime_object_privileges WHERE role_name=$1 AND object_name IN ('audit_events','event_outbox','message_outbox')`, side.role)
 			f.assert(`SELECT NOT has_table_privilege($1::name,'runtime_active_grants','SELECT')
                 AND NOT has_table_privilege($1::name,'schema_migrations','SELECT')`, side.role)
 			f.exec(`CREATE TABLE clock_probe(created_at timestamptz, updated_at timestamptz);
@@ -251,13 +249,20 @@ func checkTemplateAuditConstraints(t *testing.T, f upgradeFixture) {
 // unique indexes, partial predicates and CHECK expressions.
 func compareTemplateCatalog(t *testing.T, shared, local upgradeFixture) {
 	t.Helper()
-	local.assert(`SELECT count(*)=11 AND bool_and(relname NOT IN ('event_projection_counts','space_event_outbox'))
+	local.assert(`SELECT count(*)=12 AND bool_and(relname NOT IN ('event_outbox','space_event_outbox','event_log_positions','event_log_streams'))
 		FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind='r'
 		AND relname NOT IN ('schema_migrations','sample_items')`)
-	local.exec(`INSERT INTO event_projection_quarantine (consumer, stream, partition, offset_id, reason)
-		VALUES ('sample', 'input', 0, 1, 'sample_error')`)
-	local.assert(`SELECT count(*)=1 AND bool_and(conrelid='event_relay_queue'::regclass AND confrelid='event_relay_streams'::regclass)
-        FROM pg_constraint WHERE connamespace=current_schema()::regnamespace AND contype='f'`)
+	local.assert(`SELECT count(*)=3
+		AND count(*) FILTER (WHERE conrelid='message_relay_queue'::regclass AND confrelid='message_relay_streams'::regclass)=1
+		AND count(*) FILTER (WHERE conrelid='message_relay_queue'::regclass AND confrelid='message_outbox'::regclass)=1
+		AND count(*) FILTER (WHERE conrelid='message_quarantine'::regclass AND confrelid='message_offsets'::regclass)=1
+		FROM pg_constraint WHERE connamespace=current_schema()::regnamespace AND contype='f'`)
+	local.exec(`INSERT INTO message_offsets (consumer, cluster_id, topic_id, group_id, partition, next_offset)
+		VALUES ('sample', 'cluster', gen_random_uuid(), 'group', 0, 1);
+		INSERT INTO message_quarantine (consumer, cluster_id, topic_id, group_id, partition, offset_id,
+			topic, reason, failures, raw_headers, digest)
+		SELECT consumer, cluster_id, topic_id, group_id, partition, next_offset,
+			'aster.sample.v1', 'sample_error', 1, '', decode(repeat('00',32),'hex') FROM message_offsets`)
 	const columns = `SELECT attname || ' ' || format_type(atttypid,atttypmod) || ' ' || attnotnull::text || ' ' ||
             attidentity::text || ' ' || attcollation::regcollation::text || ' ' || coalesce(pg_get_expr(adbin,adrelid),'')
         FROM pg_attribute LEFT JOIN pg_attrdef ON adrelid=attrelid AND adnum=attnum
@@ -273,11 +278,8 @@ func compareTemplateCatalog(t *testing.T, shared, local upgradeFixture) {
 		('audit_events'::regclass, 'audit_events_automation_causation_scope'),
 		('audit_events'::regclass, 'audit_events_check'),
 		('audit_events'::regclass, 'audit_events_cross_space_sync_record_canonical'),
-		('event_outbox'::regclass, 'event_outbox_customer_payload_check'),
 		('idempotency_keys'::regclass, 'idempotency_keys_actor_identity'),
 		('idempotency_keys'::regclass, 'idempotency_keys_record_scope'),
-		('event_relay_streams'::regclass, 'event_relay_streams_scope_kind_check'),
-		('event_projection_quarantine'::regclass, 'event_projection_quarantine_reason_check'),
 		('job_delivery_scopes'::regclass, 'job_delivery_scopes_queue_kind_check'))`
 	read := func(f upgradeFixture, query, table string) []string {
 		t.Helper()
@@ -304,20 +306,16 @@ func compareTemplateCatalog(t *testing.T, shared, local upgradeFixture) {
 		t.Fatal("audit_events_check on another table was excluded from the comparison")
 	}
 	shared.exec("DROP TABLE check_name_probe")
-	for _, table := range []string{"audit_events", "event_outbox", "event_projection_inbox",
-		"event_projection_partition_offsets", "event_projection_quarantine", "event_relay_streams",
-		"event_relay_queue", "background_job_leases", "job_delivery_scopes", "idempotency_keys", "runtime_active_grants"} {
+	for _, table := range []string{"audit_events", "message_outbox", "message_inbox", "message_inbox_streams",
+		"message_offsets", "message_quarantine", "message_relay_streams", "message_relay_queue",
+		"background_job_leases", "job_delivery_scopes", "idempotency_keys", "runtime_active_grants"} {
 		want := read(shared, columns, table)
 		keys := read(shared, indexes, table)
 		rules := read(shared, sharedChecks, table)
 		switch table {
-		case "event_relay_streams":
-			rules = append(rules, "CHECK ((scope_kind <> ''::text))")
-		case "event_projection_quarantine":
-			rules = append(rules, "CHECK ((reason ~ '^[a-z][a-z0-9_]{0,79}$'::text))")
 		case "job_delivery_scopes":
 			rules = append(rules, "CHECK ((queue_kind <> ''::text))")
-		case "audit_events", "event_outbox", "idempotency_keys":
+		case "audit_events", "idempotency_keys":
 			rules = append(rules, "CHECK ((scope_kind <> ''::text))", "CHECK ((scope_id <> ''::text))")
 			want = slices.DeleteFunc(want, func(v string) bool {
 				col, _, _ := strings.Cut(v, " ")
@@ -340,8 +338,6 @@ func compareTemplateCatalog(t *testing.T, shared, local upgradeFixture) {
 					return !strings.HasPrefix(v, "pk ") && !strings.HasPrefix(v, "unique btree (tenant_id, project_id, id)") &&
 						!strings.Contains(v, "caused_by_automation_project_id") && !strings.HasSuffix(v, "resource_type, resource_id, occurred_at)")
 				})
-			case "event_outbox":
-				keys = slices.DeleteFunc(keys, func(v string) bool { return strings.Contains(v, "customer_visible") })
 			case "idempotency_keys":
 				rules = append(rules, "CHECK ((actor_kind <> ''::text))", "CHECK ((actor_id <> ''::text))")
 				want = append(want, "actor_kind text true  \"default\" ", "actor_id text true  \"default\" ",
@@ -377,39 +373,22 @@ func TestTemplateProvisionOnPostgres(t *testing.T) {
 		}
 		f.assert("SELECT NOT EXISTS (SELECT FROM runtime_active_grants)")
 	}
-	f.exec("ALTER TABLE event_outbox OWNER TO " + sampleRole)
+	f.exec("ALTER TABLE message_outbox OWNER TO " + sampleRole)
 	reject()
-	f.exec("CREATE TABLE event_outbox_v2 (id text PRIMARY KEY)")
+	f.exec("ALTER TABLE message_outbox OWNER TO CURRENT_USER; ALTER TABLE message_outbox RENAME TO missing")
 	reject()
-	f.exec("ALTER TABLE event_outbox OWNER TO CURRENT_USER; ALTER TABLE event_outbox_v2 OWNER TO " + sampleRole)
+	f.exec("CREATE VIEW message_outbox AS SELECT * FROM missing")
 	reject()
-	f.exec("DROP TABLE event_outbox_v2; CREATE VIEW event_outbox_v2 AS SELECT event_id FROM event_outbox")
+	f.exec("DROP VIEW message_outbox; CREATE TABLE event_outbox (event_id text PRIMARY KEY)")
 	reject()
-	f.exec("DROP VIEW event_outbox_v2; ALTER TABLE event_outbox RENAME TO missing")
+	f.exec("ALTER TABLE missing RENAME TO message_outbox; ALTER TABLE event_outbox OWNER TO " + sampleRole)
 	reject()
-	// Exercise the v2 name and policy only. Its actual DDL belongs to B4.
-	f.exec("ALTER TABLE missing RENAME TO event_outbox_v2; ALTER TABLE event_outbox_v2 OWNER TO " + sampleRole)
+	f.exec("DROP TABLE event_outbox; CREATE VIEW event_outbox AS SELECT event_id FROM message_outbox")
 	reject()
-	f.exec("ALTER TABLE event_outbox_v2 OWNER TO CURRENT_USER")
-	f.exec(`CREATE OR REPLACE VIEW runtime_table_write_policy (relation_name, update_column) AS
-        VALUES ('audit_events'::name,NULL::name),('event_outbox_v2'::name,NULL::name)`)
-	f.exec(templateGrants(t, 1, "event_outbox_v2"))
+	f.exec("DROP VIEW event_outbox")
 	f.activate(sampleRole)
-	checkTemplateStatus(t, f.readStatus(sampleRole), history, "event_outbox_v2")
-	f.assert(`SELECT has_table_privilege($1::name,'event_outbox_v2','INSERT')
-        AND NOT has_any_column_privilege($1::name,'event_outbox_v2','UPDATE')
-        AND NOT has_table_privilege($1::name,'event_outbox_v2','DELETE')`, sampleRole)
-
-	f.exec(`ALTER TABLE event_outbox_v2 RENAME TO event_outbox;
-		CREATE TABLE event_outbox_v2 (id text PRIMARY KEY);
-		CREATE OR REPLACE VIEW runtime_table_write_policy (relation_name, update_column) AS
-		VALUES ('audit_events'::name,NULL::name),('event_outbox'::name,NULL::name),('event_outbox_v2'::name,NULL::name)`)
-	f.exec(templateGrants(t, 2, "event_outbox", "event_outbox_v2"))
-	f.activate(sampleRole)
-	checkTemplateStatus(t, f.readStatus(sampleRole), history, "event_outbox", "event_outbox_v2")
-	f.assert(`SELECT count(*)=2 AND bool_and(append_only AND privileges_match AND update_column IS NULL
-		AND has_table_privilege(role_name::name,object_oid,'INSERT')
-		AND NOT has_any_column_privilege(role_name::name,object_oid,'UPDATE')
-		AND NOT has_table_privilege(role_name::name,object_oid,'DELETE'))
-		FROM runtime_object_privileges WHERE role_name=$1 AND object_name IN ('event_outbox','event_outbox_v2')`, sampleRole)
+	checkTemplateStatus(t, f.readStatus(sampleRole), history)
+	f.assert(`SELECT has_table_privilege($1::name,'message_outbox','INSERT')
+        AND NOT has_any_column_privilege($1::name,'message_outbox','UPDATE')
+        AND NOT has_table_privilege($1::name,'message_outbox','DELETE')`, sampleRole)
 }

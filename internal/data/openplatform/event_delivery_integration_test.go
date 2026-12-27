@@ -213,8 +213,8 @@ func TestEventSubscriptionAndWebhookFollowProjectCommitOrderOnPostgres(t *testin
 	mustOpenPlatform(t, f.service.EnqueueWebhookDeliveries(f.ctx))
 	var lowPosition, highPosition, lowSequence, highSequence int64
 	mustOpenPlatform(t, f.db.QueryRowContext(f.ctx, `SELECT low.position, high.position, first.stream_sequence, second.stream_sequence
-		FROM event_outbox low JOIN event_relay_queue first ON first.event_id = low.event_id
-		CROSS JOIN event_outbox high JOIN event_relay_queue second ON second.event_id = high.event_id
+		FROM event_outbox low JOIN event_log_positions first ON first.event_id = low.event_id
+		CROSS JOIN event_outbox high JOIN event_log_positions second ON second.event_id = high.event_id
 		WHERE low.event_id = $1 AND high.event_id = $2`, lowRaw, highRaw).Scan(&lowPosition, &highPosition, &lowSequence, &highSequence))
 	if lowPosition >= highPosition || lowSequence != highSequence+1 {
 		t.Fatalf("fixture did not invert raw positions and commit order: positions %d/%d, sequences %d/%d", lowPosition, highPosition, lowSequence, highSequence)
@@ -234,7 +234,7 @@ func TestEventSubscriptionAndWebhookFollowProjectCommitOrderOnPostgres(t *testin
 	latePull := f.subscribe(t, "")
 	lateHook := f.subscribe(t, endpoint)
 	read(latePull, latePull.StartCursor, "")
-	execOpenPlatform(t, f.ctx, f.db, `DELETE FROM event_relay_queue WHERE (scope_kind,event_id)=('project',$1)`, lowRaw)
+	execOpenPlatform(t, f.ctx, f.db, `DELETE FROM event_log_positions WHERE (scope_kind,event_id)=('project',$1)`, lowRaw)
 	const afterEnrollment = "written-after-enrollment"
 	f.publish(t, afterEnrollment, true, time.Now().UTC())
 	read(latePull, latePull.StartCursor, afterEnrollment)
@@ -302,7 +302,7 @@ func TestSubscriptionActivationWaitsForProjectStreamFenceOnPostgres(t *testing.T
 				result <- subscription
 				done <- err
 			}()
-			pgfixture.WaitForBlockedStatement(t, ctx, f.db, blocker, "INSERT INTO event_relay_streams", done)
+			pgfixture.WaitForBlockedStatement(t, ctx, f.db, blocker, "INSERT INTO event_log_streams", done)
 			mustOpenPlatform(t, fence.Commit())
 			mustOpenPlatform(t, <-done)
 			subscription := <-result
@@ -402,7 +402,7 @@ func TestWebhookEnqueueCommitsOnlyValidPrefixOnPostgres(t *testing.T) {
 		(SELECT count(*) FROM event_webhook_deliveries WHERE (tenant_id,subscription_id,event_id)=($1,$2,'valid-prefix'))`,
 		f.owner.TenantID(), sub.ID).Scan(&position, &deliveries))
 	var expected int64
-	mustOpenPlatform(t, f.db.QueryRowContext(f.ctx, `SELECT stream_sequence FROM event_relay_queue
+	mustOpenPlatform(t, f.db.QueryRowContext(f.ctx, `SELECT stream_sequence FROM event_log_positions
 		WHERE (scope_kind, event_id) = ('project', 'valid-prefix')`).Scan(&expected))
 	if deliveries != 1 || position != expected {
 		t.Fatalf("valid prefix and its cursor were not committed before the diagnostic: rows=%d position=%d expected=%d", deliveries, position, expected)

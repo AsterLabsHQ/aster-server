@@ -307,12 +307,12 @@ func (s *Service) saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, ac
 			return automationbiz.AutomationRule{}, err
 		}
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((
-			SELECT relay.stream_sequence FROM event_relay_queue relay
+			SELECT pos.stream_sequence FROM event_log_positions pos
 			JOIN event_outbox event ON (event.tenant_id, event.project_id, event.event_id)
-				= (relay.tenant_id, relay.scope_id, relay.event_id)
-			WHERE (relay.tenant_id, relay.scope_kind, relay.scope_id) = ($1, 'project', $2)
-				AND relay.stream_sequence <= $3 AND event.customer_visible
-			ORDER BY relay.stream_sequence DESC LIMIT 1
+				= (pos.tenant_id, pos.scope_id, pos.event_id)
+			WHERE (pos.tenant_id, pos.scope_kind, pos.scope_id) = ($1, 'project', $2)
+				AND pos.stream_sequence <= $3 AND event.customer_visible
+			ORDER BY pos.stream_sequence DESC LIMIT 1
 		), 0)`, rule.TenantID, projectID, head).Scan(&rule.StartPosition); err != nil {
 			return automationbiz.AutomationRule{}, err
 		}

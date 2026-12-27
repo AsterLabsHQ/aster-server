@@ -93,9 +93,9 @@ func TestRetainedMixedUpgradeOnPostgres(t *testing.T) {
 	versions := currentGrantVersions()
 	versions[identityRole] = grantVersion{Version: 1, Checksum: strings.Repeat("0", 64)}
 	reject(versions, "installed grants for "+identityRole)
-	f.checkB31a(nil, identityRole, "aster_runtime")
+	f.checkB31a(identityRole, "aster_runtime")
 	f.resumeMixedUpgrade(plan, 2)
-	f.checkB31a(nil, identityRole, "aster_runtime")
+	f.checkContract(identityRole, "aster_runtime")
 	// The current reader may require permissions beyond the v1 backfill.
 	f.activate(identityRole, "aster_runtime")
 	if err := CheckServiceRuntimeSchema(t.Context(), f.logins[identityRole], "identity"); err != nil {
@@ -121,7 +121,7 @@ func (f upgradeFixture) resumeMixedUpgrade(plan migrate.Plan, activeRoles int) {
 		UNION ALL (SELECT * FROM runtime_service_grants_desired EXCEPT ALL SELECT * FROM runtime_active_grants)
 	)`)
 	if activeRoles > 0 {
-		f.checkB31a(nil, identityRole, "aster_runtime")
+		f.checkContract(identityRole, "aster_runtime")
 	}
 	f.exec("DROP TABLE mixed_idx")
 	if err := apply(); err != nil {

@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -48,5 +49,20 @@ func TestSharedPlan(t *testing.T) {
 	versions["aster_new_runtime"] = grantVersion{1, 1, baselineChecksum}
 	if _, err := grantPayload(versions); err == nil {
 		t.Fatal("new role must accept v0")
+	}
+}
+
+func TestMessageRelayGrants(t *testing.T) {
+	want := []runtimeGrant{
+		{Object: "message_outbox", Permissions: "s"},
+		{Object: "message_quarantine", Permissions: "s"},
+		{Object: "message_relay_queue", Permissions: "sul"},
+		{Object: "runtime_schema_status", Permissions: "s"},
+	}
+	if got := embeddedGrants("aster_relay_runtime"); !slices.Equal(got, want) {
+		t.Fatalf("relay manifest = %+v, want %+v", got, want)
+	}
+	if strings.Contains(desiredSQL, "'message_quarantine'") {
+		t.Fatal("shared role must not read quarantined messages")
 	}
 }

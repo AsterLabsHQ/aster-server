@@ -54,8 +54,8 @@ WHERE occurred_at < :'as_of'::timestamptz - interval '90 days' AND included
 GROUP BY relation_name, tenant_id, metric
 ORDER BY relation_name, tenant_id, metric;
 
--- Keep the complete chain until cursor checks and projection rebuilds can
--- operate without it. An old published relay entry is also a terminal entry.
+-- Log positions share the history window of the events they order.
+-- A published message can count both as terminal and as held.
 WITH events (relation_name, tenant_id, row_bytes, occurred_at, published_at, blocked_at) AS (
     SELECT 'event_outbox', tenant_id, pg_column_size(o), occurred_at, NULL::timestamptz, NULL::timestamptz
     FROM :"inventory_schema".event_outbox o
@@ -65,8 +65,16 @@ WITH events (relation_name, tenant_id, row_bytes, occurred_at, published_at, blo
     FROM :"inventory_schema".space_event_outbox o
     WHERE occurred_at < :'as_of'::timestamptz - interval '30 days'
     UNION ALL
-    SELECT 'event_relay_queue', tenant_id, pg_column_size(q), occurred_at, published_at, blocked_at
-    FROM :"inventory_schema".event_relay_queue q
+    SELECT 'event_log_positions', tenant_id, pg_column_size(p), occurred_at, NULL, NULL
+    FROM :"inventory_schema".event_log_positions p
+    WHERE occurred_at < :'as_of'::timestamptz - interval '30 days'
+    UNION ALL
+    SELECT 'message_outbox', tenant_id, pg_column_size(o), created_at, NULL, NULL
+    FROM :"inventory_schema".message_outbox o
+    WHERE created_at < :'as_of'::timestamptz - interval '30 days'
+    UNION ALL
+    SELECT 'message_relay_queue', tenant_id, pg_column_size(q), created_at, published_at, blocked_at
+    FROM :"inventory_schema".message_relay_queue q
 )
 SELECT jsonb_build_object('kind', 'detail', 'table', relation_name, 'tenant_id', tenant_id,
                           'metric', metric, 'rows', count(*), 'row_bytes', sum(row_bytes),
@@ -77,10 +85,10 @@ SELECT jsonb_build_object('kind', 'detail', 'table', relation_name, 'tenant_id',
                           END)
 FROM events
 CROSS JOIN LATERAL (VALUES
-    ('past_30d_held', relation_name <> 'event_relay_queue'
+    ('past_30d_held', relation_name <> 'message_relay_queue'
                       OR published_at < :'as_of'::timestamptz - interval '30 days'),
     ('terminal', published_at IS NOT NULL),
-    ('pending', relation_name = 'event_relay_queue' AND published_at IS NULL),
+    ('pending', relation_name = 'message_relay_queue' AND published_at IS NULL),
     ('blocked', blocked_at IS NOT NULL)
 ) m(metric, included)
 WHERE included

@@ -66,7 +66,7 @@ WITH relations AS (
              WHEN relname IN ('project_config_revisions', 'project_template_revisions',
                               'tenant_work_calendar_revisions') THEN 'published_at'
              WHEN 'issued_at' = ANY(cols) THEN 'issued_at'
-             WHEN 'quarantined_at' = ANY(cols) THEN 'quarantined_at' END AS birth,
+             WHEN relname = 'message_quarantine' THEN 'failed_at' END AS birth,
         CASE WHEN 'updated_at' = ANY(cols) THEN 'updated_at'
              WHEN relname = 'record_field_clocks' THEN 'changed_at' END AS changed,
         CASE WHEN fk_join IS NULL THEN 'false' ELSE 'refs.row_tid IS NOT NULL' END AS referenced,
@@ -103,7 +103,7 @@ SELECT format($query$
                sum(bytes) FILTER (WHERE referenced) AS referenced_bytes
         FROM measured GROUP BY tenant_id
     ), scopes AS (
-        -- Historical projection rows may outlive the directory entry.
+        -- Historical rows may outlive the directory entry.
         %9$s UNION SELECT tenant_id FROM totals
     )
     SELECT jsonb_build_object(

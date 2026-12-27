@@ -47,9 +47,8 @@ write_env /webhook ONES_WEBHOOK_SIGNING_KEY
 printf '%s\n' "$ONES_POSTGRES_PASSWORD" > /postgres/password
 write_database_env /seed ones "$ONES_POSTGRES_PASSWORD"
 write_database_env /database aster_runtime "$ASTER_RUNTIME_PASSWORD"
-# Upgrade retained state in place. Recreating a service volume must reuse the
-# password used to create its LOGIN, even after an interrupted first startup.
-for service in identity project workitem planning insights; do
+# Recreating a service volume must reuse its LOGIN password.
+for service in identity project workitem planning insights relay; do
   key="keys/$service.password"
   if [[ ! -f $key ]]; then
     openssl rand -hex 24 > keys/.next

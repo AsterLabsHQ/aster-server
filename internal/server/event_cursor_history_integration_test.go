@@ -59,7 +59,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		t.Helper()
 		var event persistedEvent
 		must(t, db.QueryRowContext(t.Context(), `SELECT o.position, q.stream_sequence, o.event_id, o.customer_visible
-			FROM event_relay_queue q JOIN event_outbox o
+			FROM event_log_positions q JOIN event_outbox o
 			ON (o.tenant_id, o.project_id, o.event_id) = (q.tenant_id, q.scope_id, q.event_id)
 			WHERE (q.tenant_id,q.scope_kind,q.scope_id)=($1,'project',$2) ORDER BY q.stream_sequence DESC LIMIT 1`,
 			owner.TenantID, install.project.ID).Scan(&event.position, &event.sequence, &event.id, &event.visible))
@@ -68,7 +68,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 	removeEvents := func(t *testing.T, install eventTestInstallation, first, last, wantRemoved int64) {
 		t.Helper()
 		removed, err := db.ExecContext(t.Context(), `WITH removed AS (
-			DELETE FROM event_relay_queue WHERE (tenant_id,scope_kind,scope_id)=($1,'project',$2)
+			DELETE FROM event_log_positions WHERE (tenant_id,scope_kind,scope_id)=($1,'project',$2)
 			AND stream_sequence BETWEEN $3 AND $4 RETURNING event_id
 		) DELETE FROM event_outbox o USING removed r WHERE (o.tenant_id,o.project_id,o.event_id)=($1,$2,r.event_id)`,
 			owner.TenantID, install.project.ID, first, last)
@@ -83,7 +83,7 @@ func TestEventSubscriptionCursorHistoryOnPostgres(t *testing.T) {
 		t.Helper()
 		// Rewind both counters inside the isolated fixture before inserting replacement events.
 		removeEvents(t, install, event.sequence, tail(t, install).sequence, wantRemoved)
-		_, err := db.ExecContext(t.Context(), `UPDATE event_relay_streams SET last_sequence = $3 - 1
+		_, err := db.ExecContext(t.Context(), `UPDATE event_log_streams SET last_sequence = $3 - 1
 			WHERE (tenant_id,scope_kind,scope_id)=($1,'project',$2)`, owner.TenantID, install.project.ID, event.sequence)
 		must(t, err)
 		_, err = db.ExecContext(t.Context(), `SELECT setval(pg_get_serial_sequence('event_outbox','position'), $1, false)`, event.position)

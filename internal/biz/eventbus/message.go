@@ -91,6 +91,15 @@ func (m Message) Key() string {
 
 // ValidateContent checks what a writer supplies before the sequence is assigned.
 func (m Message) ValidateContent() error {
+	if m.OccurredAt.Nanosecond()%1000 != 0 || m.OccurredAt.IsZero() ||
+		m.OccurredAt.UTC().Year() < 1 || m.OccurredAt.UTC().Year() > 9999 {
+		return fmt.Errorf("%w: occurrence time", ErrMessageMetadata)
+	}
+	return m.ValidateIdentity()
+}
+
+// ValidateIdentity checks the envelope before the audit supplies its timestamp.
+func (m Message) ValidateIdentity() error {
 	source := messageSource.FindStringSubmatch(m.Source)
 	kind := messageType.FindStringSubmatch(m.Type)
 	schema := messageSchema.FindStringSubmatch(m.DataSchema)
@@ -99,10 +108,6 @@ func (m Message) ValidateContent() error {
 	}
 	if !messageID.MatchString(m.ID) || m.OriginID != "" && !messageID.MatchString(m.OriginID) {
 		return fmt.Errorf("%w: message identity", ErrMessageMetadata)
-	}
-	if m.OccurredAt.Nanosecond()%1000 != 0 || m.OccurredAt.IsZero() ||
-		m.OccurredAt.UTC().Year() < 1 || m.OccurredAt.UTC().Year() > 9999 {
-		return fmt.Errorf("%w: occurrence time", ErrMessageMetadata)
 	}
 	aggregate, id, ok := strings.Cut(m.Subject, "/")
 	if !ok || !keySegment.MatchString(aggregate) || !keySegment.MatchString(id) || !keySegment.MatchString(m.TenantID) ||

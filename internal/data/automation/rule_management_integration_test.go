@@ -111,7 +111,7 @@ func TestRuleManagementTransactionOnPostgres(t *testing.T) {
 	var sequence, visibleSequence int64
 	mustAutomation(t, db.QueryRowContext(ctx, `SELECT last_position FROM automation_rule_progress
         WHERE (tenant_id,project_id,rule_id,rule_revision)=($1,$2,$3,1)`, tenant, project, ruleID).Scan(&sequence))
-	mustAutomation(t, db.QueryRowContext(ctx, `SELECT stream_sequence FROM event_relay_queue
+	mustAutomation(t, db.QueryRowContext(ctx, `SELECT stream_sequence FROM event_log_positions
 		WHERE (tenant_id,scope_kind,scope_id,event_id)=($1,'project',$2,'visible')`, tenant, project).Scan(&visibleSequence))
 	if sequence != visibleSequence {
 		t.Fatalf("start sequence = %d, want customer-visible sequence %d", sequence, visibleSequence)

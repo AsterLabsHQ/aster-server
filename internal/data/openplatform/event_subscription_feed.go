@@ -18,7 +18,7 @@ const (
         o.tenant_id, o.project_id, o.event_type, ` + outbox.CustomerOutboxSnapshotSQL + `, `
 	feedSubscriptionOutboxPayloadSQL    = subscriptionOutboxPayloadPrefixSQL + `$5) END`
 	webhookSubscriptionOutboxPayloadSQL = subscriptionOutboxPayloadPrefixSQL + `s.installation_id) END`
-	projectRelayOutboxSQL               = `event_relay_queue q JOIN event_outbox o
+	projectEventLogSQL                  = `event_log_positions q JOIN event_outbox o
 		ON (o.tenant_id, o.project_id, o.event_id) = (q.tenant_id, q.scope_id, q.event_id)`
 )
 
@@ -48,7 +48,7 @@ func verifyDeliveredEvent(ctx context.Context, tx *sql.Tx, row eventSubscription
 		return nil
 	}
 	var exists bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+projectRelayOutboxSQL+`
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+projectEventLogSQL+`
 		WHERE (q.tenant_id, q.scope_kind, q.scope_id, q.stream_sequence, o.event_id) = ($1, 'project', $2, $3, $4))`,
 		row.TenantID, row.ProjectID, anchor.Position, anchor.EventID).Scan(&exists)
 	if err == nil && !exists {
@@ -68,7 +68,7 @@ func (s *Service) EventSubscriptionCheckpoint(ctx context.Context, actor openpla
 			return err
 		}
 		var tail int64
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT last_sequence FROM event_relay_streams
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT last_sequence FROM event_log_streams
 			WHERE (tenant_id, scope_kind, scope_id) = ($1, 'project', $2)), 0)`, row.TenantID, row.ProjectID).Scan(&tail); err != nil {
 			return err
 		}
@@ -114,7 +114,7 @@ func (s *Service) EventSubscriptionEvents(ctx context.Context, actor openplatfor
 		after := state.position()
 		const customerPayload = `CASE WHEN ` + crossSpaceFeedMemberAccessSQL + ` THEN ` + feedSubscriptionOutboxPayloadSQL + ` END`
 		var expired bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+projectRelayOutboxSQL+`
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+projectEventLogSQL+`
 		WHERE (q.tenant_id, q.scope_kind, q.scope_id) = ($1, 'project', $2)
 		AND q.stream_sequence > $3 AND o.customer_visible AND o.event_type = ANY($4::text[])
 		AND o.occurred_at < CURRENT_TIMESTAMP - interval '7 days' AND (`+customerPayload+`) IS NOT NULL)`,
@@ -129,7 +129,7 @@ func (s *Service) EventSubscriptionEvents(ctx context.Context, actor openplatfor
 			position int64
 			event    openplatformbiz.SubscriptionEvent
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT q.stream_sequence, o.event_id, o.event_type, (`+customerPayload+`) FROM `+projectRelayOutboxSQL+`
+		rows, err := tx.QueryContext(ctx, `SELECT q.stream_sequence, o.event_id, o.event_type, (`+customerPayload+`) FROM `+projectEventLogSQL+`
 		WHERE (q.tenant_id, q.scope_kind, q.scope_id) = ($1, 'project', $2)
 		AND q.stream_sequence > $3 AND o.customer_visible AND o.event_type = ANY($4::text[])
 		AND (`+customerPayload+`) IS NOT NULL ORDER BY q.stream_sequence LIMIT $8`,

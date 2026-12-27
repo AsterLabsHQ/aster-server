@@ -61,9 +61,8 @@ workers:
   deliver-events: {enabled: true, replicas: 1, env: {}}
   # Needs fileStore.enabled.
   file-jobs: {enabled: false, replicas: 1, env: {}}
-  # Need kafka.brokers.
-  relay-events: {enabled: false, replicas: 1, env: {}}
-  project-events: {enabled: false, replicas: 1, env: {}}
+  # Needs kafka.brokers and the destination topics.
+  relay-messages: {enabled: false, replicas: 1, env: {}}
 
 # Runs "ones migrate" and renews the rights of the runtime accounts before an
 # installation and before every upgrade. The accounts must exist.
@@ -77,6 +76,7 @@ migration:
 database:
   migrationSecret: aster-db-migration
   workerSecret: aster-db-worker
+  relaySecret: aster-db-relay
   secrets:
     identity: aster-db-identity
     project: aster-db-project
@@ -124,8 +124,6 @@ mail:
 
 kafka:
   brokers: ""
-  topic: aster-events
-  consumerGroup: aster-projection-v1
   tls:
     enabled: false
     # With Strimzi: secret <cluster>-cluster-ca-cert, key ca.crt.

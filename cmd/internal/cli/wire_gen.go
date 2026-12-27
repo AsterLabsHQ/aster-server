@@ -176,22 +176,12 @@ func wireDelivery(cfg conf.Config, resources *data.Resources) ([]jobrunner.Queue
 	return v2, nil
 }
 
-func wireEventPublisher(ctx context.Context, cfg kafkaevents.Config) (eventbus.Publisher, func(), error) {
-	publisher, cleanup, err := kafkaevents.NewPublisher(ctx, cfg)
+func wireMessagePublisher(ctx context.Context, cfg kafkaevents.Config) (eventbus.MessagePublisher, func(), error) {
+	messagePublisher, cleanup, err := kafkaevents.NewMessagePublisher(ctx, cfg)
 	if err != nil {
 		return nil, nil, err
 	}
-	return publisher, func() {
-		cleanup()
-	}, nil
-}
-
-func wireEventConsumer(ctx context.Context, cfg kafkaevents.Config, projector kafkaevents.Projector) (*kafkaevents.Consumer, func(), error) {
-	consumer, cleanup, err := kafkaevents.NewConsumer(ctx, cfg, projector)
-	if err != nil {
-		return nil, nil, err
-	}
-	return consumer, func() {
+	return messagePublisher, func() {
 		cleanup()
 	}, nil
 }

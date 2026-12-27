@@ -15,7 +15,7 @@ provision_runtime() {
   sql -v app_schema=public -v runtime_role="$role" -f provision-runtime.sql
 }
 provision_runtime aster_runtime "$ASTER_RUNTIME_PASSWORD"
-for service in identity project workitem planning insights; do
+for service in identity project workitem planning insights relay; do
   provision_runtime "aster_${service}_runtime" "$(< "/state/keys/$service.password")"
 done
 # Recover the initial setup link if create-tenant committed before its file

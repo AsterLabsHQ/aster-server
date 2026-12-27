@@ -9,11 +9,11 @@ import (
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
-// The relay orders commits, so the first pending sequence may not have the earliest time.
+// The event log orders commits, so the first pending sequence may not have the earliest time.
 const sprintTrendProgressSQL = `SELECT s.base_time_zone, transaction_timestamp(),
 		CASE WHEN progress.backfilled_at IS NOT NULL THEN COALESCE((
 			SELECT min(q.occurred_at)
-			FROM event_relay_queue q
+			FROM event_log_positions q
 			JOIN audit_events ev ON (ev.tenant_id, ev.project_id, ev.id) = (q.tenant_id, q.scope_id, q.event_id)
 			WHERE (q.tenant_id, q.scope_kind, q.scope_id) = ($1, 'project', $2)
 			  AND q.stream_sequence > progress.last_sequence

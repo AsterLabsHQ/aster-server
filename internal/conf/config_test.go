@@ -140,13 +140,7 @@ func TestRoleDefaultsAndOverridesAcrossAllProcessRoles(t *testing.T) {
 			wantAttempt: 20 * time.Second,
 		},
 		{
-			role:        RoleRelayEvents,
-			env:         map[string]string{"ONES_DATABASE_URL": dsn},
-			wantMaxOpen: 6,
-			wantMaxIdle: 3,
-		},
-		{
-			role:        RoleProjectEvents,
+			role:        RoleRelayMessages,
 			env:         map[string]string{"ONES_DATABASE_URL": dsn},
 			wantMaxOpen: 6,
 			wantMaxIdle: 3,
@@ -229,7 +223,7 @@ func TestValidationDiagnosticsAndRoleIsolation(t *testing.T) {
 	}
 
 	// Non-serve roles ignore invalid ONES_WORKFLOW_JOBS and ONES_HTTP_TIMEOUT
-	for _, role := range []Role{RoleWorkflowJobs, RoleAutomation, RoleRelayEvents, RoleProjectEvents} {
+	for _, role := range []Role{RoleWorkflowJobs, RoleAutomation, RoleRelayMessages} {
 		if _, err := Load(role, envFromMap(map[string]string{
 			"ONES_DATABASE_URL":  dsn,
 			"ONES_WORKFLOW_JOBS": "invalid",
@@ -321,18 +315,16 @@ func TestSecretRedactionInFormattingJSONAndLogs(t *testing.T) {
 
 func TestRoleForCommandCoverage(t *testing.T) {
 	for cmd, want := range map[string]Role{
-		"":                         RoleServe,
-		"serve":                    RoleServe,
-		"run-workflow-jobs":        RoleWorkflowJobs,
-		"run-automation":           RoleAutomation,
-		"deliver-events":           RoleDeliverEvents,
-		"relay-events":             RoleRelayEvents,
-		"project-events":           RoleProjectEvents,
-		"migrate":                  RoleMigrate,
-		"import-holidays":          RoleOperator,
-		"create-tenant":            RoleOperator,
-		"disable-sso-required":     RoleOperator,
-		"rebuild-event-projection": RoleOperator,
+		"":                     RoleServe,
+		"serve":                RoleServe,
+		"run-workflow-jobs":    RoleWorkflowJobs,
+		"run-automation":       RoleAutomation,
+		"deliver-events":       RoleDeliverEvents,
+		"relay-messages":       RoleRelayMessages,
+		"migrate":              RoleMigrate,
+		"import-holidays":      RoleOperator,
+		"create-tenant":        RoleOperator,
+		"disable-sso-required": RoleOperator,
 	} {
 		got, ok := RoleForCommand(cmd)
 		if !ok || got != want {

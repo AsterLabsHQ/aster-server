@@ -355,7 +355,9 @@ func readPrototypeProjectConfig(ctx context.Context, db *sql.DB, tenantID, proje
 func truncateBenchTables(ctx context.Context, db *sql.DB) error {
 	_, err := db.ExecContext(ctx, `TRUNCATE TABLE
 		tenants, users, applications, user_account_audit_events,
-		event_relay_queue, event_relay_streams
+		event_log_positions, event_log_streams,
+		message_relay_queue, message_relay_streams, message_outbox,
+		message_inbox, message_inbox_streams, message_quarantine, message_offsets
 		RESTART IDENTITY CASCADE`)
 	if err != nil {
 		return fmt.Errorf("truncate benchmark tables: %w", err)

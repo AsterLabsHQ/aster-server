@@ -11,15 +11,17 @@ curl -fsS http://localhost:18080/healthz
 curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
 ```
 
-[单文件 Compose](../compose.yaml) 使用独立项目 `aster-all`。五个初始化任务 `credentials`、`migrate`、`provision`、`tenant`、`kafka-init` 正常退出码均为 0。等两网关健康后再登录。下表列出默认的 17 个常驻容器。
+[单文件 Compose](../compose.yaml) 使用独立项目 `aster-all`。五个初始化任务 `credentials`、`migrate`、`provision`、`tenant`、`kafka-init` 正常退出码均为 0。等两网关健康后再登录。下表列出默认的 16 个常驻容器。
 
 | 服务 | 用途 |
 | --- | --- |
 | business-gateway、openapi-gateway | 成员和应用入口，分别为 18080 与 18081，使用同一组织 Host `localhost:18080` |
 | identity、project、workitem、planning、insights | 领域 HTTP、双向 TLS 身份 RPC 和动态发现，详见[服务边界](services.md) |
-| postgres、nacos、kafka、minio | PostgreSQL 17、注册中心、Kafka 4.1.1 单节点三分区主题 `aster-events`、私有 S3 桶 `aster-files` |
+| postgres、nacos、kafka、minio | PostgreSQL 17、注册中心、单节点 Kafka 4.1.1、私有 S3 桶 `aster-files` |
 | workflow-jobs、automation、deliver-events | 工作流、自动化、Webhook 和通知投递 |
-| file-jobs、relay-events、project-events | 上传与回收、事件中继、Kafka 投影 |
+| file-jobs、relay-messages | 上传与回收、[Kafka 消息中继](services.md#kafka-连接) |
+
+`kafka-init` 为五个领域服务各建一个 `aster.<服务名>.v1` 主题，另建项目流主题 `aster.project-stream.v1`。每个主题有三个分区，单副本。Kafka 关闭自动建主题，使用其他目的地前须先建好对应主题。`relay-messages` 只发布经 `AppendMessageTx` 写入的消息。当前业务命令只写[业务事件日志](../api/events.md)，中继队列通常为空。
 
 仅两个网关与 S3 签名请求端口发布到回环。对象服务采用 pgsty 的 MinIO 兼容发行版，关闭管理界面。对象桶沿用应用生成的待确认标签回收规则，未完成的分片由 MinIO 的 48 小时超时策略清理。应用在内网访问 `http://minio:9000`，宿主浏览器和工具直接使用签名 URL 中的 `http://127.0.0.1:19000`。不启动旧单体、前端、可观测性采集器或外部通知接收端。
 
@@ -52,9 +54,9 @@ curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
 
 ## 数据库账号与回滚
 
-五个领域服务共用 PostgreSQL 的 `ones` 数据库和 `public` schema。每个服务只读挂载自己的 `<服务名>_db` 卷，从 `/secrets/db/env` 读取 `ONES_DATABASE_URL`，账号为 `aster_<服务名>_runtime`。网关不挂载数据库凭据。独立的 `ones` 工作进程和单体模式 `ones serve` 继续使用 `database` 卷中的共享运行账号 `aster_runtime`（新增对象默认无权）。
+五个领域服务与消息中继共用 PostgreSQL 的 `ones` 数据库和 `public` schema。各自只读挂载 `<服务名>_db` 卷，从 `/secrets/db/env` 读取 `ONES_DATABASE_URL`，账号为 `aster_<服务名>_runtime`。其中 `relay-messages` 挂载 `relay_db`，只用 `aster_relay_runtime`。网关不挂载数据库凭据。其余独立工作进程和单体模式 `ones serve` 使用 `database` 卷中的共享运行账号 `aster_runtime`（新增对象默认无权）。
 
-首次启动时，`credentials` 在 `state` 卷中为五个账号分别生成并保存随机口令，后续启动复用。`migrate` 安装[按服务生成的授权清单](arch/architecture-guard.md)，`provision` 创建缺少的账号并逐个重新授权。在基线相同的数据库上更新授权时，重新构建并运行这两个任务即可。已创建的账号不会自动更改口令。
+首次启动时，`credentials` 在 `state` 卷中为每个账号分别生成并保存随机口令，后续启动复用。`migrate` 安装[按服务生成的授权清单](arch/architecture-guard.md)，`provision` 创建缺少的账号并逐个重新授权。在基线相同的数据库上更新授权时，重新构建并运行这两个任务即可。已创建的账号不会自动更改口令。
 
 保卷升级前先部署兼容读端。账本从 #111 单行基线升级后仅允许向前修正。授权按角色分别提交，失败可重跑。若并发索引留下 `applying` 行，按[迁移恢复说明](arch/architecture-guard.md#非事务索引与恢复)核实并处理，再继续发布。
 
@@ -88,4 +90,4 @@ docker compose --profile media up -d --build
 
 业务镜像使用[后端 Dockerfile](../deploy/docker/backend.Dockerfile)和本仓 Go 源码。[初始化镜像](../deploy/all/Dockerfile)只复制 [凭据生成](../deploy/all/prepare.sh)、[进程密钥分发](../deploy/all/credentials.sh)、[服务初始化](../deploy/all/provision.sh)和[数据库授权](../deploy/postgres/provision-runtime.sql)所需的文件。两者都不依赖 Git 元数据。默认服务不绑定宿主目录。凭据保存在专用卷，各服务只读挂载所需的部分。不要分享密码设置链接、会话、密钥或卷内容。
 
-安装 Bash 和 jq 后，执行 `bash deploy/all/check.sh` 离线检查默认拓扑、构建路径、脚本和媒体配置。使用 `docker compose config --services` 核对 22 项，启用媒体后共 23 项。
+安装 Bash 和 jq 后，执行 `bash deploy/all/check.sh` 离线检查默认拓扑、构建路径、脚本和媒体配置。使用 `docker compose config --services` 核对 21 项，启用媒体后共 22 项。

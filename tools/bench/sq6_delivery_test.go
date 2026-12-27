@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AsterLabsHQ/aster-server/internal/biz/eventbus"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
@@ -78,11 +77,11 @@ func TestSQ6DeliveryReconcilesRealCursorAndTerminalSinksOnPostgres(t *testing.T)
 	})
 	evidence, err := delivery.Drain(ctx)
 	if err != nil {
-		t.Fatalf("drain: %v, observations=%d/%d/%d pending=%d/%d anomalies=%v", err,
-			len(evidence.Relay), len(evidence.Pull), len(evidence.Webhook), evidence.RelayPending, evidence.WebhookPending, evidence.Anomalies)
+		t.Fatalf("drain: %v, observations=%d/%d/%d pending=%d anomalies=%v", err,
+			len(evidence.LogPositions), len(evidence.Pull), len(evidence.Webhook), evidence.WebhookPending, evidence.Anomalies)
 	}
-	if len(evidence.Relay) != mainCreated+2 || len(evidence.Pull) != mainCreated+1 || len(evidence.Webhook) != mainCreated+1 || evidence.AnomalyCount != 0 {
-		t.Fatalf("unexpected evidence totals: relay=%d pull=%d webhook=%d anomalies=%v", len(evidence.Relay), len(evidence.Pull), len(evidence.Webhook), evidence.Anomalies)
+	if len(evidence.LogPositions) != mainCreated+2 || len(evidence.Pull) != mainCreated+1 || len(evidence.Webhook) != mainCreated+1 || evidence.AnomalyCount != 0 {
+		t.Fatalf("unexpected evidence totals: log=%d pull=%d webhook=%d anomalies=%v", len(evidence.LogPositions), len(evidence.Pull), len(evidence.Webhook), evidence.Anomalies)
 	}
 	assertLane := func(want, got []sq6DeliveryEvent) {
 		t.Helper()
@@ -96,20 +95,26 @@ func TestSQ6DeliveryReconcilesRealCursorAndTerminalSinksOnPostgres(t *testing.T)
 		}
 		return cmp.Compare(a.Sequence, b.Sequence)
 	}
-	slices.SortFunc(evidence.Relay, order)
 	slices.SortFunc(evidence.Webhook, order)
 	slices.SortFunc(evidence.Pull, order)
-	assertLane(evidence.RelayPublished, evidence.Relay)
+	var visible []sq6DeliveryEvent
+	for _, event := range evidence.LogPositions {
+		if event.ProjectID != project || event.Sequence != evidence.CutoffSequence[project] {
+			visible = append(visible, event)
+		}
+	}
+	assertLane(visible, evidence.Pull)
 	assertLane(evidence.WebhookDelivered, evidence.Webhook)
 	assertLane(evidence.Pull, evidence.Webhook)
 	if evidence.PullAckSequence[project]+1 != evidence.CutoffSequence[project] || evidence.WebhookProgress[project] != evidence.CutoffSequence[project] ||
 		evidence.PullAckSequence[peer] != evidence.CutoffSequence[peer] {
 		t.Fatalf("filtered tail was acknowledged incorrectly: pull=%v webhook=%v cutoff=%v", evidence.PullAckSequence, evidence.WebhookProgress, evidence.CutoffSequence)
 	}
-	// A duplicate or wrong-scope receipt must fail sign-off even after DB queues are drained.
+	// A duplicate receipt or an unexpected stream must fail sign-off even after draining.
 	delivery.record("pull", sq6SinkReceipt{event: evidence.Pull[0]})
-	if err := delivery.Publish(ctx, eventbus.Event{TenantID: m.TenantID, ScopeKind: eventbus.ProjectScope, ScopeID: "wrong-project", Sequence: 1}); err == nil {
-		t.Fatal("unexpected scope accepted by relay publisher")
+	if _, err := conn.ExecContext(ctx, `INSERT INTO event_log_streams (tenant_id, scope_kind, scope_id, last_sequence)
+		VALUES ($1, 'project', 'wrong-project', 1)`, m.TenantID); err != nil {
+		t.Fatal(err)
 	}
 	if duplicate, err := delivery.Drain(ctx); err == nil || duplicate.AnomalyCount != 2 {
 		t.Fatalf("expected duplicate and scope evidence to fail drain, got err=%v anomalies=%v", err, duplicate.Anomalies)
