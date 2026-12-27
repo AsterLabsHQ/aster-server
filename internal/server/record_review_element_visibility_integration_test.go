@@ -193,7 +193,7 @@ func retypeReviewSource(t *testing.T, db *sql.DB, tenant, project, id string) {
         RETURNING config_revision`, tenant, project, id).Scan(&revision))
 	_, err = tx.ExecContext(ctx, `DELETE FROM record_links WHERE tenant_id=$1 AND project_id=$2 AND (source_id=$3 OR target_id=$3)`, tenant, project, id)
 	must(t, err)
-	_, err = tx.ExecContext(ctx, `UPDATE records SET type_id='retyped',flow_config_revision=$4,config_revision=$4
+	_, err = tx.ExecContext(ctx, `UPDATE records SET type_id='retyped',flow_revision_override=NULL,config_revision=$4
         WHERE (tenant_id,project_id,id)=($1,$2,$3)`, tenant, project, id, revision)
 	must(t, err)
 	must(t, tx.Commit())
