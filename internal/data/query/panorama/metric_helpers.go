@@ -14,6 +14,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
@@ -287,7 +288,7 @@ func (s MetricSource) ColumnFieldSpec(columnID string) (fieldID, fieldKind strin
 		}
 		fieldID = col.field.ID
 		fieldKind = col.field.Kind
-		if col.field.Kind == "select" && len(col.field.Options) > 0 {
+		if (col.field.Kind == "select" || col.field.Kind == "multi_select") && len(col.field.Options) > 0 {
 			selectOptions = make(map[string]string, len(col.field.Options))
 			for _, opt := range col.field.Options {
 				selectOptions[opt.ID] = opt.Label
@@ -581,10 +582,13 @@ func LoadPanoramaMetricSourcesTx(
 	}
 	stored := view.toStored()
 	rawSources := panoramaQuerySourcesFromCatalog(stored, catalog, includeProject)
-	stamps, projectedRaw, operationKinds, err := panoramaRecordReadProjection(ctx, tx, caller.Subject, stored, rawSources)
+	stamps, projectedRaw, _, err := panoramaRecordReadProjection(ctx, tx, caller.Subject, stored, rawSources)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
+	// Retain the requested mappings for the availability check. A mapping
+	// removed by field policy must not turn into a missing-value bucket.
+	operationKinds = panoramaColumnKinds(stored, projectedRaw, true)
 	return wrapMetricSources(rawSources), stamps, wrapMetricSources(projectedRaw), operationKinds, nil
 }
 
@@ -638,9 +642,7 @@ func LoadCrossProjectMetricSourcesTx(
 				return nil, nil, err
 			}
 			kind := panoramaFieldKind(field)
-			switch kind {
-			case "text", "number", "percentage", "date", "boolean", "select":
-			default:
+			if !viewsmodel.MetricColumnKind(kind) {
 				return nil, nil, unavailable()
 			}
 			if prev := kinds[column.ID]; !allowed || (prev != "" && prev != kind) {

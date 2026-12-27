@@ -36,9 +36,9 @@ func validateProjectViewScheduleSettingsJSON(raw json.RawMessage, template bool)
 			return validateScheduleViewCalendarJSON(value)
 		case "zoom":
 			switch string(value) {
-			case `"day"`, `"week"`, `"month"`, `"quarter"`, `"year"`:
+			case `"day"`, `"week"`, `"month"`, `"two_months"`, `"quarter"`, `"half_year"`, `"year"`:
 			default:
-				return errors.New("schedule zoom must be day, week, month, quarter or year")
+				return errors.New("schedule zoom must be day, week, month, two_months, quarter, half_year or year")
 			}
 		case "colorBy":
 			return viewsapi.ValidateViewGroupByJSON(validateObjectProperties, validIdentifier, value)

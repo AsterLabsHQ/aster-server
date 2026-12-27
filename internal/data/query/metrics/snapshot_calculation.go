@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -83,6 +84,7 @@ type metricPublicCapture struct {
 	projects  []string
 	fields    map[metricSnapshotField]bool
 	relations map[metricSnapshotRelation]bool
+	keys      map[metricSnapshotKey]bool
 	records   map[metricSnapshotRecord]bool
 	nodes     map[metricSnapshotNode]bool
 	members   map[PanoramaViewRecordRef]bool
@@ -95,6 +97,7 @@ func newMetricPublicCapture(projects []string) *metricPublicCapture {
 		projects:  sliceOrEmpty(slices.Clone(projects)),
 		fields:    make(map[metricSnapshotField]bool),
 		relations: make(map[metricSnapshotRelation]bool),
+		keys:      make(map[metricSnapshotKey]bool),
 		records:   make(map[metricSnapshotRecord]bool),
 		nodes:     make(map[metricSnapshotNode]bool),
 		traversed: make(map[PanoramaViewRecordRef]bool),
@@ -208,12 +211,51 @@ func (capture *metricPublicCapture) addCandidates(ctx context.Context, tx *sql.T
 		parentID, nodeID string
 		source           int
 	}
+	// Resolve each mapped option field once per source. Record evidence uses
+	// the same distinct key sets as aggregation, before their Cartesian product.
+	optionFields := make([][4]string, len(plan.sources))
+	for i, dim := range plan.input.Dimensions {
+		if kind := plan.kinds[dim.ColumnID]; kind == "select" || kind == "multi_select" {
+			for j, source := range plan.sources {
+				optionFields[j][i], _, _ = source.ColumnFieldSpec(dim.ColumnID)
+			}
+		}
+	}
 	var matches []candidate
 	if rows != nil {
 		matches, err = platformdb.ScanRows(rows, func(row platformdb.RowScanner) (candidate, error) {
 			var item candidate
-			err := row.Scan(&item.record.ProjectID, &item.record.TypeID, &item.record.RecordID, &item.parentID, &item.nodeID, &item.source)
-			return item, err
+			dest := []any{&item.record.ProjectID, &item.record.TypeID, &item.record.RecordID, &item.parentID, &item.nodeID, &item.source}
+			if plan.input.Object != panoramaMetricObjectWorkItem {
+				err := row.Scan(dest...)
+				return item, err
+			}
+			var revision int64
+			var flow string
+			var raw []byte
+			if err := row.Scan(append(dest, &revision, &flow, &raw)...); err != nil {
+				return item, err
+			}
+			var sets [4][]string
+			if err := json.Unmarshal(raw, &sets); err != nil {
+				return item, err
+			}
+			for i, dim := range plan.input.Dimensions {
+				kind := plan.kinds[dim.ColumnID]
+				switch {
+				case dim.Property == "status" || dim.Property == "statusCategory":
+					capture.keys[metricSnapshotKey{ProjectID: item.record.ProjectID, RecordID: item.record.RecordID, FlowRevision: revision, FlowKey: flow}] = true
+				case dim.Property == "assignee" || kind == "member" || kind == "multi_member":
+					for _, value := range sets[i] {
+						capture.keys[metricSnapshotKey{ProjectID: item.record.ProjectID, Value: value}] = true
+					}
+				case kind == "select" || kind == "multi_select":
+					for _, value := range sets[i] {
+						capture.keys[metricSnapshotKey{ProjectID: item.record.ProjectID, TypeID: item.record.TypeID, FieldID: optionFields[item.source][i], Value: value}] = true
+					}
+				}
+			}
+			return item, nil
 		})
 		if err != nil {
 			return err
@@ -325,6 +367,10 @@ func (capture *metricPublicCapture) addTraversedRecords(ctx context.Context, tx 
 func (capture *metricPublicCapture) evidence() metricSnapshotProof {
 	proof := metricSnapshotProof{
 		ProjectIDs: capture.projects,
+		Keys: sliceOrEmpty(slices.SortedFunc(maps.Keys(capture.keys), func(a, b metricSnapshotKey) int {
+			return cmp.Or(cmp.Compare(a.ProjectID, b.ProjectID), cmp.Compare(a.RecordID, b.RecordID), cmp.Compare(a.TypeID, b.TypeID),
+				cmp.Compare(a.FieldID, b.FieldID), cmp.Compare(a.Value, b.Value))
+		})),
 		Fields: sliceOrEmpty(slices.SortedFunc(maps.Keys(capture.fields), func(a, b metricSnapshotField) int {
 			return slices.Compare([]string{a.ProjectID, a.TypeID, a.FieldID}, []string{b.ProjectID, b.TypeID, b.FieldID})
 		})),

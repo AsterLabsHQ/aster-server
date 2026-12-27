@@ -11,6 +11,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
@@ -41,6 +42,10 @@ func invalidPanoramaOperationColumn() error {
 // Only current public fields may drive selection and ordering, regardless of
 // whether the reader could see a restricted value in a particular record.
 func panoramaOperationKinds(view storedPanoramaView, sources []panoramaQuerySource) map[string]string {
+	return panoramaColumnKinds(view, sources, false)
+}
+
+func panoramaColumnKinds(view storedPanoramaView, sources []panoramaQuerySource, metric bool) map[string]string {
 	active := make(map[[2]string]panoramaQuerySource, len(sources))
 	for _, source := range sources {
 		active[[2]string{source.source.ProjectID, source.source.TypeID}] = source
@@ -48,9 +53,7 @@ func panoramaOperationKinds(view storedPanoramaView, sources []panoramaQuerySour
 	result := make(map[string]string, len(view.Columns))
 	for _, column := range view.Columns {
 		kind := view.ColumnKinds[column.ID]
-		switch kind {
-		case "text", "number", "percentage", "date", "boolean", "select":
-		default:
+		if !viewsmodel.MetricColumnKind(kind) || (!metric && viewsmodel.MetricDimensionOnly(kind)) {
 			continue
 		}
 		mapped := false
@@ -131,7 +134,7 @@ func compilePanoramaOperationFilter(filter panoramaquery.RecordQueryFilter, kind
 			return nil
 		}
 		colKind := kinds[node.FieldID]
-		if colKind == "" {
+		if colKind == "" || viewsmodel.MetricDimensionOnly(colKind) {
 			return invalidPanoramaOperationColumn()
 		}
 		sqlKind := operationColumnSQLKind(colKind)

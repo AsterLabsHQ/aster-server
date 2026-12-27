@@ -69,7 +69,7 @@ func ValidProjectViewReadRevision(revision ProjectViewReadRevision) bool {
 // PanoramaMetricQueryInput specifies grouping, measures, filters, and object options for a metric query.
 type PanoramaMetricQueryInput = viewsmodel.PanoramaMetricQueryInput
 
-// PanoramaMetricDimension specifies one grouping dimension ("project", mapped "column", or built-in date "property").
+// PanoramaMetricDimension specifies one grouping dimension ("project", mapped "column", or work item "property").
 type PanoramaMetricDimension = viewsmodel.PanoramaMetricDimension
 
 // PanoramaMetricBucket holds one grouped aggregate row.
@@ -91,14 +91,14 @@ type MetricResult[V MetricViewRevision] struct {
 // PanoramaMetricResult is the result of a panorama ad-hoc or saved chart metric query.
 type PanoramaMetricResult = MetricResult[PanoramaReadRevision]
 
-// ProjectViewMetricResult is the result of a saved project view metric chart query.
+// ProjectViewMetricResult is the result of a project view chart query or preview.
 type ProjectViewMetricResult = MetricResult[ProjectViewReadRevision]
 
-// MetricBoardChartResult is the result of a metric board chart query.
+// MetricBoardChartResult is the result of a metric board chart query or preview.
 type MetricBoardChartResult struct {
 	Snapshot           *MetricChartSnapshotSummary `json:"snapshot,omitempty"`
 	BoardRevision      int64                       `json:"boardRevision"`
-	ChartRevision      int64                       `json:"chartRevision"`
+	ChartRevision      int64                       `json:"chartRevision,omitempty"`
 	SourceRevision     string                      `json:"sourceRevision"`
 	Buckets            []PanoramaMetricBucket      `json:"buckets"`
 	Pivot              *MetricChartPivotResult     `json:"pivot,omitempty"`

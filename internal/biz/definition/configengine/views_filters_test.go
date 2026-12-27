@@ -10,6 +10,21 @@ import (
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 )
 
+func TestScheduleZoom(t *testing.T) {
+	for _, tc := range []struct {
+		zoom  string
+		valid bool
+	}{
+		{"", true}, {"day", true}, {"week", true}, {"month", true}, {"two_months", true},
+		{"quarter", true}, {"half_year", true}, {"year", true},
+		{"two_month", false}, {"half-year", false}, {"HALF_YEAR", false}, {"hour", false},
+	} {
+		if err := CheckScheduleAppearance(tc.zoom, nil); (err == nil) != tc.valid {
+			t.Errorf("zoom %q: valid=%t, error=%v", tc.zoom, tc.valid, err)
+		}
+	}
+}
+
 func TestSavedViewGroupBy(t *testing.T) {
 	catalog := ViewCatalog{Types: map[string]Type{"issue": {ID: "issue", Fields: []Field{
 		{ID: "labels", Kind: "multi_select"}, {ID: "note", Kind: "text"}, {ID: "score", Kind: "select", Formula: &FormulaDefinition{}},

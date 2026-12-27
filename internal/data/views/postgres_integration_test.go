@@ -172,7 +172,7 @@ func seedViewsWorld(t *testing.T, db *sql.DB, prefix string) *viewsWorld {
 					Buckets: []viewsmodel.PanoramaMetricBucket{{Keys: []*string{}, RowCount: 2, Values: map[string]*string{"count": &count}}},
 					Display: viewsmodel.MetricChartDisplay{Type: "table"},
 				},
-				ProofJSON: json.RawMessage(`{"projectIds":["` + w.projectID + `"],"fields":[],"records":[],"nodes":[]}`),
+				ProofJSON: json.RawMessage(`{"projectIds":["` + w.projectID + `"],"fields":[],"keys":[],"records":[],"nodes":[]}`),
 			}, nil
 		}),
 		ProjectViews: viewstx.ProjectViewCollaborators{

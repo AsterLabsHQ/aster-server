@@ -651,8 +651,10 @@ func prepareMetricBoardChartPlan(
 	if caller.isApplication() && panoramaMetricUsesMemberSchedule(plan.input.Object) {
 		return metricPlan{}, applicationOperationForbidden()
 	}
+	// Saved chart readers translate invalid bindings to a conflict. New
+	// definitions report validation errors directly to the editor.
 	if err := plan.resolveSources(ctx, tx, caller, resolved.spaceID, resolved.sources, resolved.kinds); err != nil {
-		return metricPlan{}, metricBoardChartQueryError(err)
+		return metricPlan{}, err
 	}
 	if err := validateMetricPlanApplicationAccess(plan, caller); err != nil {
 		return metricPlan{}, err

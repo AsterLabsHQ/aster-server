@@ -8,6 +8,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	metricsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/metrics"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filtersql"
@@ -235,7 +236,7 @@ const (
 			COALESCE(octet_length(COALESCE(d3_text, trim_scale(d3_num)::text, d3_bool::text)) > 4096, false) AS k3_long,
 			count(*) AS row_count,`
 
-	sqlBucketGroupedTail = ` FROM candidates
+	sqlBucketGroupedTail = `
 		GROUP BY
 			d0_text, d0_num, d0_bool,
 			d1_text, d1_num, d1_bool,
@@ -249,64 +250,96 @@ const (
 		LIMIT 201
 	) grouped`
 
-	// Dimension slot projection from src.d_i_* against record alias r.
+	// Each slot has a set of distinct, nonempty text keys. Numbers and booleans
+	// stay typed for sorting. Both aggregation and drilldown use these sets.
 	sqlRecordDimProjection = `
-		CASE WHEN src.d0_mode = 'project' THEN r.project_id
-		     WHEN src.d0_mode = 'select' THEN CASE WHEN jsonb_typeof(r.attributes->src.d0_fid) = 'string' THEN (src.d0_opts->>NULLIF(r.attributes->>src.d0_fid, '')) END
-		     WHEN src.d0_mode = 'text' THEN CASE WHEN jsonb_typeof(r.attributes->src.d0_fid) = 'string' THEN NULLIF(r.attributes->>src.d0_fid, '') END
-		     WHEN src.d0_mode = 'date_field' THEN CASE WHEN jsonb_typeof(r.attributes->src.d0_fid) = 'string'
-		          AND (r.attributes->>src.d0_fid) COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-		          AND pg_catalog.pg_input_is_valid(r.attributes->>src.d0_fid, 'date')
-		          THEN to_char(date_trunc(src.d0_gran, (r.attributes->>src.d0_fid)::date::timestamp)::date, 'YYYY-MM-DD') END
-		     WHEN src.d0_mode = 'prop_created_at' THEN to_char(date_trunc(src.d0_gran, r.created_at AT TIME ZONE src.time_zone)::date, 'YYYY-MM-DD')
-		     WHEN src.d0_mode = 'prop_updated_at' THEN CASE WHEN r.updated_at IS NOT NULL THEN to_char(date_trunc(src.d0_gran, r.updated_at AT TIME ZONE src.time_zone)::date, 'YYYY-MM-DD') END
-		     WHEN src.d0_mode = 'prop_start_date' THEN CASE WHEN r.planned_start_date IS NOT NULL THEN to_char(date_trunc(src.d0_gran, r.planned_start_date::timestamp)::date, 'YYYY-MM-DD') END
-		     WHEN src.d0_mode = 'prop_due_date' THEN CASE WHEN r.planned_due_date IS NOT NULL THEN to_char(date_trunc(src.d0_gran, r.planned_due_date::timestamp)::date, 'YYYY-MM-DD') END
-		END COLLATE "C" AS d0_text,
+		keys.d0_keys, keys.d1_keys, keys.d2_keys, keys.d3_keys,
 		CASE WHEN src.d0_mode = 'numeric' AND jsonb_typeof(r.attributes->src.d0_fid) = 'number' THEN (r.attributes->>src.d0_fid)::numeric END AS d0_num,
 		CASE WHEN src.d0_mode = 'boolean' AND jsonb_typeof(r.attributes->src.d0_fid) = 'boolean' THEN (r.attributes->>src.d0_fid)::boolean END AS d0_bool,
-		CASE WHEN src.d1_mode = 'project' THEN r.project_id
-		     WHEN src.d1_mode = 'select' THEN CASE WHEN jsonb_typeof(r.attributes->src.d1_fid) = 'string' THEN (src.d1_opts->>NULLIF(r.attributes->>src.d1_fid, '')) END
-		     WHEN src.d1_mode = 'text' THEN CASE WHEN jsonb_typeof(r.attributes->src.d1_fid) = 'string' THEN NULLIF(r.attributes->>src.d1_fid, '') END
-		     WHEN src.d1_mode = 'date_field' THEN CASE WHEN jsonb_typeof(r.attributes->src.d1_fid) = 'string'
-		          AND (r.attributes->>src.d1_fid) COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-		          AND pg_catalog.pg_input_is_valid(r.attributes->>src.d1_fid, 'date')
-		          THEN to_char(date_trunc(src.d1_gran, (r.attributes->>src.d1_fid)::date::timestamp)::date, 'YYYY-MM-DD') END
-		     WHEN src.d1_mode = 'prop_created_at' THEN to_char(date_trunc(src.d1_gran, r.created_at AT TIME ZONE src.time_zone)::date, 'YYYY-MM-DD')
-		     WHEN src.d1_mode = 'prop_updated_at' THEN CASE WHEN r.updated_at IS NOT NULL THEN to_char(date_trunc(src.d1_gran, r.updated_at AT TIME ZONE src.time_zone)::date, 'YYYY-MM-DD') END
-		     WHEN src.d1_mode = 'prop_start_date' THEN CASE WHEN r.planned_start_date IS NOT NULL THEN to_char(date_trunc(src.d1_gran, r.planned_start_date::timestamp)::date, 'YYYY-MM-DD') END
-		     WHEN src.d1_mode = 'prop_due_date' THEN CASE WHEN r.planned_due_date IS NOT NULL THEN to_char(date_trunc(src.d1_gran, r.planned_due_date::timestamp)::date, 'YYYY-MM-DD') END
-		END COLLATE "C" AS d1_text,
 		CASE WHEN src.d1_mode = 'numeric' AND jsonb_typeof(r.attributes->src.d1_fid) = 'number' THEN (r.attributes->>src.d1_fid)::numeric END AS d1_num,
 		CASE WHEN src.d1_mode = 'boolean' AND jsonb_typeof(r.attributes->src.d1_fid) = 'boolean' THEN (r.attributes->>src.d1_fid)::boolean END AS d1_bool,
-		CASE WHEN src.d2_mode = 'project' THEN r.project_id
-		     WHEN src.d2_mode = 'select' THEN CASE WHEN jsonb_typeof(r.attributes->src.d2_fid) = 'string' THEN (src.d2_opts->>NULLIF(r.attributes->>src.d2_fid, '')) END
-		     WHEN src.d2_mode = 'text' THEN CASE WHEN jsonb_typeof(r.attributes->src.d2_fid) = 'string' THEN NULLIF(r.attributes->>src.d2_fid, '') END
-		     WHEN src.d2_mode = 'date_field' THEN CASE WHEN jsonb_typeof(r.attributes->src.d2_fid) = 'string'
-		          AND (r.attributes->>src.d2_fid) COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-		          AND pg_catalog.pg_input_is_valid(r.attributes->>src.d2_fid, 'date')
-		          THEN to_char(date_trunc(src.d2_gran, (r.attributes->>src.d2_fid)::date::timestamp)::date, 'YYYY-MM-DD') END
-		     WHEN src.d2_mode = 'prop_created_at' THEN to_char(date_trunc(src.d2_gran, r.created_at AT TIME ZONE src.time_zone)::date, 'YYYY-MM-DD')
-		     WHEN src.d2_mode = 'prop_updated_at' THEN CASE WHEN r.updated_at IS NOT NULL THEN to_char(date_trunc(src.d2_gran, r.updated_at AT TIME ZONE src.time_zone)::date, 'YYYY-MM-DD') END
-		     WHEN src.d2_mode = 'prop_start_date' THEN CASE WHEN r.planned_start_date IS NOT NULL THEN to_char(date_trunc(src.d2_gran, r.planned_start_date::timestamp)::date, 'YYYY-MM-DD') END
-		     WHEN src.d2_mode = 'prop_due_date' THEN CASE WHEN r.planned_due_date IS NOT NULL THEN to_char(date_trunc(src.d2_gran, r.planned_due_date::timestamp)::date, 'YYYY-MM-DD') END
-		END COLLATE "C" AS d2_text,
 		CASE WHEN src.d2_mode = 'numeric' AND jsonb_typeof(r.attributes->src.d2_fid) = 'number' THEN (r.attributes->>src.d2_fid)::numeric END AS d2_num,
 		CASE WHEN src.d2_mode = 'boolean' AND jsonb_typeof(r.attributes->src.d2_fid) = 'boolean' THEN (r.attributes->>src.d2_fid)::boolean END AS d2_bool,
-		CASE WHEN src.d3_mode = 'project' THEN r.project_id
-		     WHEN src.d3_mode = 'select' THEN CASE WHEN jsonb_typeof(r.attributes->src.d3_fid) = 'string' THEN (src.d3_opts->>NULLIF(r.attributes->>src.d3_fid, '')) END
-		     WHEN src.d3_mode = 'text' THEN CASE WHEN jsonb_typeof(r.attributes->src.d3_fid) = 'string' THEN NULLIF(r.attributes->>src.d3_fid, '') END
-		     WHEN src.d3_mode = 'date_field' THEN CASE WHEN jsonb_typeof(r.attributes->src.d3_fid) = 'string'
-		          AND (r.attributes->>src.d3_fid) COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-		          AND pg_catalog.pg_input_is_valid(r.attributes->>src.d3_fid, 'date')
-		          THEN to_char(date_trunc(src.d3_gran, (r.attributes->>src.d3_fid)::date::timestamp)::date, 'YYYY-MM-DD') END
-		     WHEN src.d3_mode = 'prop_created_at' THEN to_char(date_trunc(src.d3_gran, r.created_at AT TIME ZONE src.time_zone)::date, 'YYYY-MM-DD')
-		     WHEN src.d3_mode = 'prop_updated_at' THEN CASE WHEN r.updated_at IS NOT NULL THEN to_char(date_trunc(src.d3_gran, r.updated_at AT TIME ZONE src.time_zone)::date, 'YYYY-MM-DD') END
-		     WHEN src.d3_mode = 'prop_start_date' THEN CASE WHEN r.planned_start_date IS NOT NULL THEN to_char(date_trunc(src.d3_gran, r.planned_start_date::timestamp)::date, 'YYYY-MM-DD') END
-		     WHEN src.d3_mode = 'prop_due_date' THEN CASE WHEN r.planned_due_date IS NOT NULL THEN to_char(date_trunc(src.d3_gran, r.planned_due_date::timestamp)::date, 'YYYY-MM-DD') END
-		END COLLATE "C" AS d3_text,
 		CASE WHEN src.d3_mode = 'numeric' AND jsonb_typeof(r.attributes->src.d3_fid) = 'number' THEN (r.attributes->>src.d3_fid)::numeric END AS d3_num,
 		CASE WHEN src.d3_mode = 'boolean' AND jsonb_typeof(r.attributes->src.d3_fid) = 'boolean' THEN (r.attributes->>src.d3_fid)::boolean END AS d3_bool`
+
+	// Apply the same membership rule to live buckets and retained snapshots.
+	sqlMetricMembers = `SELECT pm.tenant_id, pm.project_id, pm.member_id
+		FROM project_members pm
+		JOIN tenant_members tm ON (tm.tenant_id,tm.id) = (pm.tenant_id,pm.member_id)
+		LEFT JOIN users u ON u.id = tm.user_id
+		WHERE tm.disabled_at IS NULL AND (tm.user_id IS NULL OR u.status = 'active')`
+
+	sqlRecordKeySets = `
+		LEFT JOIN LATERAL (
+			SELECT
+				array_agg(DISTINCT k.value COLLATE "C") FILTER (WHERE d.slot = 0) AS d0_keys,
+				array_agg(DISTINCT k.value COLLATE "C") FILTER (WHERE d.slot = 1) AS d1_keys,
+				array_agg(DISTINCT k.value COLLATE "C") FILTER (WHERE d.slot = 2) AS d2_keys,
+				array_agg(DISTINCT k.value COLLATE "C") FILTER (WHERE d.slot = 3) AS d3_keys
+			FROM (VALUES
+				(0, src.d0_mode, src.d0_fid, src.d0_gran, src.d0_opts),
+				(1, src.d1_mode, src.d1_fid, src.d1_gran, src.d1_opts),
+				(2, src.d2_mode, src.d2_fid, src.d2_gran, src.d2_opts),
+				(3, src.d3_mode, src.d3_fid, src.d3_gran, src.d3_opts)
+			) d(slot, mode, fid, gran, opts)
+			CROSS JOIN LATERAL (
+				SELECT CASE d.mode
+					WHEN 'project' THEN r.project_id
+					WHEN 'prop_type' THEN r.type_id
+					WHEN 'text' THEN CASE WHEN jsonb_typeof(r.attributes->d.fid) = 'string' THEN r.attributes->>d.fid END
+					WHEN 'select' THEN CASE WHEN jsonb_typeof(r.attributes->d.fid) = 'string' THEN d.opts->>(r.attributes->>d.fid) END
+					WHEN 'date_field' THEN CASE WHEN jsonb_typeof(r.attributes->d.fid) = 'string'
+						AND (r.attributes->>d.fid) COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+						AND pg_catalog.pg_input_is_valid(r.attributes->>d.fid, 'date')
+						THEN to_char(date_trunc(d.gran, (r.attributes->>d.fid)::date::timestamp), 'YYYY-MM-DD') END
+					WHEN 'prop_created_at' THEN to_char(date_trunc(d.gran, r.created_at AT TIME ZONE src.time_zone), 'YYYY-MM-DD')
+					WHEN 'prop_updated_at' THEN to_char(date_trunc(d.gran, r.updated_at AT TIME ZONE src.time_zone), 'YYYY-MM-DD')
+					WHEN 'prop_start_date' THEN to_char(date_trunc(d.gran, r.planned_start_date::timestamp), 'YYYY-MM-DD')
+					WHEN 'prop_due_date' THEN to_char(date_trunc(d.gran, r.planned_due_date::timestamp), 'YYYY-MM-DD')
+				END
+				UNION ALL
+				SELECT CASE d.mode WHEN 'prop_status' THEN r.status ELSE state.item->>'category' END
+				FROM project_record_flows flow
+				CROSS JOIN LATERAL jsonb_array_elements(flow.snapshot->'statuses') state(item)
+				WHERE d.mode IN ('prop_status', 'prop_statusCategory')
+				  AND (flow.tenant_id,flow.project_id,flow.type_id,flow.config_revision,flow.flow_key)
+				    = (r.tenant_id,r.project_id,r.type_id,r.flow_config_revision,r.flow_key)
+				  AND state.item->>'id' = r.status
+				UNION ALL
+				SELECT CASE d.mode WHEN 'multi_select' THEN d.opts->>(item.value #>> '{}') ELSE item.value #>> '{}' END
+				FROM jsonb_array_elements(CASE WHEN d.mode IN ('tags', 'multi_select') AND jsonb_typeof(r.attributes->d.fid) = 'array'
+					THEN r.attributes->d.fid ELSE '[]'::jsonb END) item(value)
+				WHERE jsonb_typeof(item.value) = 'string'
+				UNION ALL
+				SELECT pm.member_id FROM (
+					SELECT a.member_id FROM record_assignees a
+					WHERE d.mode = 'prop_assignee' AND (a.tenant_id,a.project_id,a.record_id) = (r.tenant_id,r.project_id,r.id)
+					UNION ALL
+					SELECT r.attributes->>d.fid WHERE d.mode = 'member' AND jsonb_typeof(r.attributes->d.fid) = 'string'
+					UNION ALL
+					SELECT item.value #>> '{}' FROM jsonb_array_elements(
+						CASE WHEN d.mode = 'multi_member' AND jsonb_typeof(r.attributes->d.fid) = 'array'
+						THEN r.attributes->d.fid ELSE '[]'::jsonb END) item(value)
+					WHERE jsonb_typeof(item.value) = 'string'
+				) picked
+				JOIN (` + sqlMetricMembers + `) pm ON (pm.tenant_id,pm.project_id,pm.member_id) = (r.tenant_id,r.project_id,picked.member_id)
+			) k(value)
+			WHERE d.mode IS NOT NULL AND k.value <> ''
+		) keys ON true`
+
+	// Each product is unique within one item. Its first 201 tuples alone
+	// suffice to trigger the bucket limit, even with four large lists.
+	sqlRecordBucketFrom = ` FROM candidates
+		CROSS JOIN LATERAL (
+			SELECT a.value COLLATE "C" AS d0_text, b.value COLLATE "C" AS d1_text,
+			       c.value COLLATE "C" AS d2_text, d.value COLLATE "C" AS d3_text
+			FROM unnest(COALESCE(d0_keys, ARRAY[NULL::text])) a(value)
+			CROSS JOIN unnest(COALESCE(d1_keys, ARRAY[NULL::text])) b(value)
+			CROSS JOIN unnest(COALESCE(d2_keys, ARRAY[NULL::text])) c(value)
+			CROSS JOIN unnest(COALESCE(d3_keys, ARRAY[NULL::text])) d(value)
+			LIMIT 201
+		) tuples`
 
 	sqlRecordMeasureValues = `
 		CASE WHEN src.m0_fid <> '' AND jsonb_typeof(r.attributes->src.m0_fid) = 'number' THEN (r.attributes->>src.m0_fid)::numeric END AS mv0,
@@ -322,19 +355,15 @@ const (
 		CASE q.d0_mode WHEN 'project' THEN r.project_id WHEN 'name' THEN NULLIF(r.name, '') WHEN 'status' THEN NULLIF(r.status, '') WHEN 'memberId' THEN NULLIF(r.member_id, '') END COLLATE "C" AS d0_text,
 		CASE q.d0_mode WHEN 'estimatedMinutes' THEN r.estimate_minutes::numeric WHEN 'allocatedMinutes' THEN r.allocated_minutes::numeric WHEN 'actualMinutes' THEN r.actual_minutes::numeric WHEN 'entryCount' THEN r.entry_count::numeric END AS d0_num,
 		NULL::boolean AS d0_bool,
-		NULL::date AS d0_date,
 		CASE q.d1_mode WHEN 'project' THEN r.project_id WHEN 'name' THEN NULLIF(r.name, '') WHEN 'status' THEN NULLIF(r.status, '') WHEN 'memberId' THEN NULLIF(r.member_id, '') END COLLATE "C" AS d1_text,
 		CASE q.d1_mode WHEN 'estimatedMinutes' THEN r.estimate_minutes::numeric WHEN 'allocatedMinutes' THEN r.allocated_minutes::numeric WHEN 'actualMinutes' THEN r.actual_minutes::numeric WHEN 'entryCount' THEN r.entry_count::numeric END AS d1_num,
 		NULL::boolean AS d1_bool,
-		NULL::date AS d1_date,
 		CASE q.d2_mode WHEN 'project' THEN r.project_id WHEN 'name' THEN NULLIF(r.name, '') WHEN 'status' THEN NULLIF(r.status, '') WHEN 'memberId' THEN NULLIF(r.member_id, '') END COLLATE "C" AS d2_text,
 		CASE q.d2_mode WHEN 'estimatedMinutes' THEN r.estimate_minutes::numeric WHEN 'allocatedMinutes' THEN r.allocated_minutes::numeric WHEN 'actualMinutes' THEN r.actual_minutes::numeric WHEN 'entryCount' THEN r.entry_count::numeric END AS d2_num,
 		NULL::boolean AS d2_bool,
-		NULL::date AS d2_date,
 		CASE q.d3_mode WHEN 'project' THEN r.project_id WHEN 'name' THEN NULLIF(r.name, '') WHEN 'status' THEN NULLIF(r.status, '') WHEN 'memberId' THEN NULLIF(r.member_id, '') END COLLATE "C" AS d3_text,
 		CASE q.d3_mode WHEN 'estimatedMinutes' THEN r.estimate_minutes::numeric WHEN 'allocatedMinutes' THEN r.allocated_minutes::numeric WHEN 'actualMinutes' THEN r.actual_minutes::numeric WHEN 'entryCount' THEN r.entry_count::numeric END AS d3_num,
-		NULL::boolean AS d3_bool,
-		NULL::date AS d3_date`
+		NULL::boolean AS d3_bool`
 
 	sqlObjectMeasureValues = `
 		CASE q.m0_col WHEN 'estimatedMinutes' THEN r.estimate_minutes::numeric WHEN 'allocatedMinutes' THEN r.allocated_minutes::numeric WHEN 'actualMinutes' THEN r.actual_minutes::numeric WHEN 'entryCount' THEN r.entry_count::numeric END AS mv0,
@@ -438,12 +467,12 @@ func dimSlotForSource(source querypanorama.MetricSource, dim metricsquery.Panora
 		return "project", "", "", nil
 	case "property":
 		gran = dim.Granularity
-		if gran == "" {
+		if gran == "" && viewsmodel.MetricDateProperty(dim.Property) {
 			gran = "day"
 		}
 		return "prop_" + dim.Property, "", gran, nil
 	}
-	fieldID, fieldKind, selectOpts := source.ColumnFieldSpec(dim.ColumnID)
+	fieldID, _, selectOpts := source.ColumnFieldSpec(dim.ColumnID)
 	if fieldID == "" {
 		return "", "", "", nil
 	}
@@ -458,16 +487,12 @@ func dimSlotForSource(source querypanorama.MetricSource, dim metricsquery.Panora
 			return "date_field", fieldID, dim.Granularity, nil
 		}
 		return "text", fieldID, "", nil
-	case "select":
-		if fieldKind == "select" {
-			if len(selectOpts) == 0 {
-				return "", "", "", nil
-			}
-			return "select", fieldID, "", selectOpts
-		}
-		return "text", fieldID, "", nil
+	case "select", "multi_select":
+		return colKind, fieldID, "", selectOpts
+	case "member", "multi_member", "tags", "text":
+		return colKind, fieldID, "", nil
 	default:
-		return "text", fieldID, "", nil
+		return "", "", "", nil
 	}
 }
 
@@ -732,7 +757,7 @@ func querySimpleRecordBucketsRowsTx(
 			m0_fid text, m1_fid text, m2_fid text, m3_fid text,
 			m4_fid text, m5_fid text, m6_fid text, m7_fid text
 		)
-		JOIN records r ON r.tenant_id = $1 AND r.project_id = src.project_id AND r.type_id = src.type_id
+		JOIN records r ON r.tenant_id = $1 AND r.project_id = src.project_id AND r.type_id = src.type_id` + sqlRecordKeySets + `
 		WHERE ` + lifecycle + ` AND ((src.public_only AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
 			OR (NOT src.public_only AND (src.unrestricted OR ` + rowVisible + `)))
 	) `
@@ -761,7 +786,7 @@ func querySimpleRecordBucketsRowsTx(
 			CASE ($4::text[])[6] WHEN 'count' THEN (count(*) FILTER (WHERE mc5))::text WHEN 'sum' THEN trim_scale(sum(mv5) FILTER (WHERE mc5))::text WHEN 'avg' THEN trim_scale(avg(mv5) FILTER (WHERE mc5))::text WHEN 'min' THEN trim_scale(min(mv5) FILTER (WHERE mc5))::text WHEN 'max' THEN trim_scale(max(mv5) FILTER (WHERE mc5))::text END AS c5,
 			CASE ($4::text[])[7] WHEN 'count' THEN (count(*) FILTER (WHERE mc6))::text WHEN 'sum' THEN trim_scale(sum(mv6) FILTER (WHERE mc6))::text WHEN 'avg' THEN trim_scale(avg(mv6) FILTER (WHERE mc6))::text WHEN 'min' THEN trim_scale(min(mv6) FILTER (WHERE mc6))::text WHEN 'max' THEN trim_scale(max(mv6) FILTER (WHERE mc6))::text END AS c6,
 			CASE ($4::text[])[8] WHEN 'count' THEN (count(*) FILTER (WHERE mc7))::text WHEN 'sum' THEN trim_scale(sum(mv7) FILTER (WHERE mc7))::text WHEN 'avg' THEN trim_scale(avg(mv7) FILTER (WHERE mc7))::text WHEN 'min' THEN trim_scale(min(mv7) FILTER (WHERE mc7))::text WHEN 'max' THEN trim_scale(max(mv7) FILTER (WHERE mc7))::text END AS c7` +
-		sqlBucketGroupedTail
+		sqlRecordBucketFrom + sqlBucketGroupedTail
 	return tx.QueryContext(ctx, groupedQuery, caller.tenantID(), caller.memberID(), string(rawSpecs), mOps)
 }
 
@@ -824,7 +849,8 @@ func queryGeneralRecordBucketsRowsTx(
 	revSelectorReadable := `((src.public_only AND project_public_field_allows(selector.read_role_ids,selector.read_group_ids)) OR (NOT src.public_only AND ` + authzsql.FieldReadable(authzsql.Table("anchor"), authzsql.Table("selector"), authzsql.Param(2), authzsql.Ref("src.admin")) + `))`
 
 	candidatesCTE := `WITH candidates AS NOT MATERIALIZED (
-		SELECT r.project_id,r.type_id,r.id AS record_id,src.source_index,
+		SELECT r.project_id,r.type_id,r.id AS record_id,src.source_index,r.flow_config_revision,r.flow_key,
+			src.d0_mode,src.d1_mode,src.d2_mode,src.d3_mode,
 			` + sqlRecordDimProjection + `, ` + sqlRecordMeasureValues + `,
 			(q.mf0 IS NULL OR ` + sqlRecordOpFilterPrefix + `q.mf0` + sqlRecordOpFilterMid1 + `src.col_opts` + sqlRecordOpFilterMid2 + `src.col_fields` + sqlRecordOpFilterEnd + `) AS mc0,
 			(q.mf1 IS NULL OR ` + sqlRecordOpFilterPrefix + `q.mf1` + sqlRecordOpFilterMid1 + `src.col_opts` + sqlRecordOpFilterMid2 + `src.col_fields` + sqlRecordOpFilterEnd + `) AS mc1,
@@ -878,7 +904,7 @@ func queryGeneralRecordBucketsRowsTx(
 			board_created_before timestamptz,
 			board_assignee_member_ids text[]
 		)
-		JOIN records r ON r.tenant_id = $1 AND r.project_id = src.project_id AND r.type_id = src.type_id
+		JOIN records r ON r.tenant_id = $1 AND r.project_id = src.project_id AND r.type_id = src.type_id` + sqlRecordKeySets + `
 		WHERE ` + lifecycle + `
 		AND ((src.public_only AND ` + authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active) + `)
 			OR (NOT src.public_only AND (src.unrestricted OR ` + rowVisible + `)))
@@ -987,8 +1013,16 @@ func queryGeneralRecordBucketsRowsTx(
 	) `
 
 	if evidence {
-		return tx.QueryContext(ctx, candidatesCTE+`SELECT DISTINCT project_id,type_id,record_id,
-			''::text,''::text,source_index FROM candidates LIMIT $5`,
+		// Each source has one candidate per record. Keep text and tag payloads
+		// out of the proof stream, even for a chart with 10,000 contributors.
+		return tx.QueryContext(ctx, candidatesCTE+`SELECT project_id,type_id,record_id,
+			''::text,''::text,source_index,flow_config_revision,flow_key,
+			jsonb_build_array(
+				CASE WHEN d0_mode IN ('prop_assignee','member','multi_member','select','multi_select') THEN d0_keys END,
+				CASE WHEN d1_mode IN ('prop_assignee','member','multi_member','select','multi_select') THEN d1_keys END,
+				CASE WHEN d2_mode IN ('prop_assignee','member','multi_member','select','multi_select') THEN d2_keys END,
+				CASE WHEN d3_mode IN ('prop_assignee','member','multi_member','select','multi_select') THEN d3_keys END
+			) FROM candidates LIMIT $5`,
 			caller.tenantID(), caller.memberID(), string(rawSpecs), string(rawQ), maxMetricSnapshotRecords+1)
 	}
 	if len(plan.input.Dimensions) == 0 {
@@ -1016,7 +1050,7 @@ func queryGeneralRecordBucketsRowsTx(
 			CASE ($5::text[])[6] WHEN 'count' THEN (count(*) FILTER (WHERE mc5))::text WHEN 'sum' THEN trim_scale(sum(mv5) FILTER (WHERE mc5))::text WHEN 'avg' THEN trim_scale(avg(mv5) FILTER (WHERE mc5))::text WHEN 'min' THEN trim_scale(min(mv5) FILTER (WHERE mc5))::text WHEN 'max' THEN trim_scale(max(mv5) FILTER (WHERE mc5))::text END AS c5,
 			CASE ($5::text[])[7] WHEN 'count' THEN (count(*) FILTER (WHERE mc6))::text WHEN 'sum' THEN trim_scale(sum(mv6) FILTER (WHERE mc6))::text WHEN 'avg' THEN trim_scale(avg(mv6) FILTER (WHERE mc6))::text WHEN 'min' THEN trim_scale(min(mv6) FILTER (WHERE mc6))::text WHEN 'max' THEN trim_scale(max(mv6) FILTER (WHERE mc6))::text END AS c6,
 			CASE ($5::text[])[8] WHEN 'count' THEN (count(*) FILTER (WHERE mc7))::text WHEN 'sum' THEN trim_scale(sum(mv7) FILTER (WHERE mc7))::text WHEN 'avg' THEN trim_scale(avg(mv7) FILTER (WHERE mc7))::text WHEN 'min' THEN trim_scale(min(mv7) FILTER (WHERE mc7))::text WHEN 'max' THEN trim_scale(max(mv7) FILTER (WHERE mc7))::text END AS c7` +
-		sqlBucketGroupedTail
+		sqlRecordBucketFrom + sqlBucketGroupedTail
 	return tx.QueryContext(ctx, groupedQuery, caller.tenantID(), caller.memberID(), string(rawSpecs), string(rawQ), qSpec.MOps)
 }
 
@@ -1157,6 +1191,6 @@ func queryObjectBucketsRowsTx(
 			CASE ($3::text[])[6] WHEN 'count' THEN (count(*) FILTER (WHERE mc5))::text WHEN 'sum' THEN trim_scale(sum(mv5) FILTER (WHERE mc5))::text WHEN 'avg' THEN trim_scale(avg(mv5) FILTER (WHERE mc5))::text WHEN 'min' THEN trim_scale(min(mv5) FILTER (WHERE mc5))::text WHEN 'max' THEN trim_scale(max(mv5) FILTER (WHERE mc5))::text END AS c5,
 			CASE ($3::text[])[7] WHEN 'count' THEN (count(*) FILTER (WHERE mc6))::text WHEN 'sum' THEN trim_scale(sum(mv6) FILTER (WHERE mc6))::text WHEN 'avg' THEN trim_scale(avg(mv6) FILTER (WHERE mc6))::text WHEN 'min' THEN trim_scale(min(mv6) FILTER (WHERE mc6))::text WHEN 'max' THEN trim_scale(max(mv6) FILTER (WHERE mc6))::text END AS c6,
 			CASE ($3::text[])[8] WHEN 'count' THEN (count(*) FILTER (WHERE mc7))::text WHEN 'sum' THEN trim_scale(sum(mv7) FILTER (WHERE mc7))::text WHEN 'avg' THEN trim_scale(avg(mv7) FILTER (WHERE mc7))::text WHEN 'min' THEN trim_scale(min(mv7) FILTER (WHERE mc7))::text WHEN 'max' THEN trim_scale(max(mv7) FILTER (WHERE mc7))::text END AS c7` +
-		sqlBucketGroupedTail
+		` FROM candidates` + sqlBucketGroupedTail
 	return tx.QueryContext(ctx, groupedQuery, string(rawObjects), string(rawQ), mOps)
 }

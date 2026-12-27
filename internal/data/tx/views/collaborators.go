@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 
+	metricsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/metrics"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	definitiontx "github.com/AsterLabsHQ/aster-server/internal/data/tx/definition"
 )
@@ -92,9 +93,11 @@ type MetricsCollaborators struct {
 	CapturePanoramaPublication         func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, view viewsmodel.PanoramaView) (*viewsmodel.PanoramaMetricSourcePublication, error)
 	ValidatePanoramaMetricQuery        func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, view viewsmodel.PanoramaView, query *viewsmodel.PanoramaMetricQueryInput) error
 	ProjectProjectViewChart            func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, projectID string, view viewsmodel.SavedView, chart *viewsmodel.MetricChart) error
+	PreviewProjectViewChart            func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, projectID, viewID string, chart viewsmodel.MetricChart) (metricsquery.ProjectViewMetricResult, error)
 	ValidateProjectViewMetricQuery     func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, projectID string, view viewsmodel.SavedView, query *viewsmodel.PanoramaMetricQueryInput) error
 	ProjectMetricBoardChart            func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, board viewsmodel.MetricBoard, chart viewsmodel.MetricChart) (viewsmodel.MetricBoardChart, error)
 	LockMetricBoardChartSourceProjects func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, board viewsmodel.MetricBoard, source viewsmodel.MetricBoardChartSource) (*viewsmodel.PanoramaMetricSourcePublication, error)
+	PreviewBoardChart                  func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, board viewsmodel.MetricBoard, chart *viewsmodel.MetricChart) (metricsquery.MetricBoardChartResult, error)
 	ValidateMetricBoardChartPlan       func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, board viewsmodel.MetricBoard, source viewsmodel.MetricBoardChartSource, publication *viewsmodel.PanoramaMetricSourcePublication, query *viewsmodel.PanoramaMetricQueryInput) error
 }
 

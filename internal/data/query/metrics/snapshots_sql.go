@@ -49,7 +49,20 @@ type metricSnapshotNode struct {
 	NodeID        string `json:"nodeId"`
 }
 
+// A member key must still belong to its project, an option label to its
+// field, and a status key to the record's pinned workflow.
+type metricSnapshotKey struct {
+	ProjectID    string `json:"projectId"`
+	TypeID       string `json:"typeId,omitempty"`
+	FieldID      string `json:"fieldId,omitempty"`
+	Value        string `json:"value,omitempty"`
+	RecordID     string `json:"recordId,omitempty"`
+	FlowRevision int64  `json:"flowRevision"`
+	FlowKey      string `json:"flowKey"`
+}
+
 type metricSnapshotProof struct {
+	Keys         []metricSnapshotKey      `json:"keys"`
 	ProjectIDs   []string                 `json:"projectIds"`
 	Fields       []metricSnapshotField    `json:"fields"`
 	Relations    []metricSnapshotRelation `json:"relations,omitempty"`
@@ -443,7 +456,7 @@ func (chart metricSnapshotChart) verifyPublicSnapshot(ctx context.Context, tx *s
 		return false, nil
 	}
 	proof := snapshot.Proof
-	if proof.ProjectIDs == nil || proof.Fields == nil || proof.Records == nil || proof.Nodes == nil ||
+	if proof.ProjectIDs == nil || proof.Keys == nil || proof.Fields == nil || proof.Records == nil || proof.Nodes == nil ||
 		!slices.Equal(chart.plan.snapshotProjectIDs, proof.ProjectIDs) {
 		return false, nil
 	}
@@ -500,8 +513,8 @@ func validateMetricSnapshotPublicProof(ctx context.Context, tx *sql.Tx, tenantID
 			return false, err
 		}
 	}
-	if len(proof.Records) != 0 {
-		allowed, err := validateMetricSnapshotRecords(ctx, tx, tenantID, proof.Records)
+	if len(proof.Records) != 0 || len(proof.Keys) != 0 {
+		allowed, err := validateMetricSnapshotRecords(ctx, tx, tenantID, proof.Records, proof.Keys)
 		if !allowed || err != nil {
 			return false, err
 		}
@@ -551,7 +564,11 @@ func validateMetricSnapshotFields(ctx context.Context, tx *sql.Tx, tenantID stri
 	return allowed, err
 }
 
-func validateMetricSnapshotRecords(ctx context.Context, tx *sql.Tx, tenantID string, records []metricSnapshotRecord) (bool, error) {
+func validateMetricSnapshotRecords(ctx context.Context, tx *sql.Tx, tenantID string, records []metricSnapshotRecord, keys []metricSnapshotKey) (bool, error) {
+	rawKeys, err := json.Marshal(sliceOrEmpty(keys))
+	if err != nil {
+		return false, err
+	}
 	projects := make([]string, len(records))
 	types := make([]string, len(records))
 	ids := make([]string, len(records))
@@ -559,11 +576,24 @@ func validateMetricSnapshotRecords(ctx context.Context, tx *sql.Tx, tenantID str
 		projects[i], types[i], ids[i] = record.ProjectID, record.TypeID, record.RecordID
 	}
 	var allowed bool
-	err := tx.QueryRowContext(ctx, `SELECT count(*)=cardinality($4::uuid[])
+	err = tx.QueryRowContext(ctx, `SELECT count(*)=cardinality($4::uuid[]) AND NOT EXISTS (
+			SELECT 1 FROM jsonb_to_recordset($5::jsonb) k("projectId" text,"typeId" text,"fieldId" text,value text,
+				"recordId" uuid,"flowRevision" bigint,"flowKey" text)
+			WHERE NOT CASE
+				WHEN k."recordId" IS NOT NULL THEN EXISTS (
+					SELECT 1 FROM records item WHERE (item.tenant_id,item.project_id,item.id,item.flow_config_revision,item.flow_key)
+						= ($1,k."projectId",k."recordId",k."flowRevision",k."flowKey"))
+				WHEN k."fieldId" IS NOT NULL THEN EXISTS (
+					SELECT 1 FROM field_options opt WHERE (opt.tenant_id,opt.project_id,opt.type_id,opt.field_id,opt.label)
+						= ($1,k."projectId",k."typeId",k."fieldId",k.value))
+				ELSE EXISTS (
+					SELECT 1 FROM (`+sqlMetricMembers+`) pm
+					WHERE (pm.tenant_id,pm.project_id,pm.member_id)=($1,k."projectId",k.value))
+			END)
 		FROM unnest($2::text[],$3::text[],$4::uuid[]) picked(project_id,type_id,record_id)
 		JOIN active_projects p ON (p.tenant_id,p.id)=($1,picked.project_id)
 		JOIN records r ON (r.tenant_id,r.project_id,r.type_id,r.id)=(p.tenant_id,p.id,picked.type_id,picked.record_id)
-		WHERE `+authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.NotDeleted), tenantID, projects, types, ids).Scan(&allowed)
+		WHERE `+authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.NotDeleted), tenantID, projects, types, ids, string(rawKeys)).Scan(&allowed)
 	return allowed, err
 }
 

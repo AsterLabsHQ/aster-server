@@ -104,10 +104,6 @@ func PersistMetricSnapshotTx(ctx context.Context, tx *sql.Tx, tenantID string, s
 	if err != nil {
 		return MetricChartSnapshot{}, err
 	}
-	proofJSON := capture.ProofJSON
-	if len(proofJSON) == 0 {
-		proofJSON = json.RawMessage(`{"projectIds":[],"fields":[],"records":[],"nodes":[]}`)
-	}
 	streamID, err := newSystemID()
 	if err != nil {
 		return MetricChartSnapshot{}, err
@@ -149,7 +145,7 @@ func PersistMetricSnapshotTx(ctx context.Context, tx *sql.Tx, tenantID string, s
 		(tenant_id,id,stream_id,sequence,captured_by_member_id,chart_revision,source_scope,query_scope,result,proof)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING captured_at`,
 		tenantID, snapshotID, streamID, sequence, actorMemberID, capture.ChartRevision, capture.SourceScope, capture.QueryScope,
-		resultJSON, []byte(proofJSON)).Scan(&out.CapturedAt); err != nil {
+		resultJSON, []byte(capture.ProofJSON)).Scan(&out.CapturedAt); err != nil {
 		return MetricChartSnapshot{}, err
 	}
 	out.CapturedAt = out.CapturedAt.UTC()

@@ -3,6 +3,7 @@ package metrics
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -37,6 +38,21 @@ func ViewCommands(
 			return bindChartFields(query, plan, err)
 		},
 		ProjectProjectViewChart: projectProjectViewChartCommand,
+		PreviewProjectViewChart: previewProjectViewChart,
+		PreviewBoardChart: func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, board viewsmodel.MetricBoard, chart *viewsmodel.MetricChart) (metricsquery.MetricBoardChartResult, error) {
+			source := chart.BoardSettings.Source
+			if source.Kind == metricBoardSourcePanoramaView {
+				view, err := loadPanorama(ctx, tx, actor, source.ViewID)
+				if err != nil {
+					return metricsquery.MetricBoardChartResult{}, metricBoardSourceError(err)
+				}
+				chart.PanoramaPublication, err = querypanorama.CaptureMetricPublicationTx(ctx, tx, actor, view)
+				if err != nil {
+					return metricsquery.MetricBoardChartResult{}, metricBoardSourceError(err)
+				}
+			}
+			return previewBoardChart(ctx, tx, metricCommandCaller(actor), metricCommandBoard(board), chart)
+		},
 		ValidateProjectViewMetricQuery: func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, projectID string, view viewsmodel.SavedView, query *metricsquery.PanoramaMetricQueryInput) error {
 			plan, err := projectViewMetricCommandPlan(ctx, tx, metricCommandCaller(actor), projectID, view.ID, unboundChartQuery(*query))
 			return bindChartFields(query, plan, err)
@@ -188,6 +204,43 @@ func projectPanoramaChartCommand(ctx context.Context, tx *sql.Tx, actor viewsmod
 		}
 	}
 	return false, nil
+}
+
+// Previews validate and execute a single plan in the owner's read transaction.
+// The caller supplies a creation input, so no prior bindings can be retained.
+func previewProjectViewChart(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, projectID, viewID string, chart viewsmodel.MetricChart) (metricsquery.ProjectViewMetricResult, error) {
+	caller := metricCommandCaller(actor)
+	owner, err := queryviews.FindProjectViewMetricOwnerTx(ctx, tx, caller.viewsCaller(), projectID, viewID)
+	if err != nil {
+		return metricsquery.ProjectViewMetricResult{}, err
+	}
+	if !owner.View.CanEdit {
+		return metricsquery.ProjectViewMetricResult{}, errs.Forbidden("project_admin_required", "需要项目管理员或视图协作者权限")
+	}
+	chart.Query.Bindings = nil
+	plan, err := prepareProjectViewMetricPlan(ctx, tx, caller, projectID, owner.View, *chart.Query, true)
+	if err := bindChartFields(chart.Query, plan, err); err != nil {
+		return metricsquery.ProjectViewMetricResult{}, err
+	}
+	plan.input.Bindings = chart.Query.Bindings
+	return queryLiveChart(ctx, tx, caller, owner.ReadRevision, plan, *chart.Display)
+}
+
+func previewBoardChart(ctx context.Context, tx *sql.Tx, caller queryCaller, board metricBoardRow, chart *viewsmodel.MetricChart) (metricsquery.MetricBoardChartResult, error) {
+	chart.Query.Bindings = nil
+	plan, err := prepareMetricBoardChartPlan(ctx, tx, caller, board, chart.BoardSettings.Source,
+		metricCommandPublication(chart.PanoramaPublication), true, *chart.Query, true)
+	if err := bindChartFields(chart.Query, plan, err); err != nil {
+		return metricsquery.MetricBoardChartResult{}, err
+	}
+	plan.input.Bindings = chart.Query.Bindings
+	// A proposal has no saved ID or revision. Scope its source token to the
+	// complete normalized definition and the bindings visible to this editor.
+	definition, err := json.Marshal([]any{chart.Name, chart.UpdateMode, chart.Query, chart.Query.Bindings, chart.Display, chart.BoardSettings})
+	if err != nil {
+		return metricsquery.MetricBoardChartResult{}, err
+	}
+	return queryLiveBoardChart(ctx, tx, caller, board, recordQueryChecksum(definition), 0, plan, *chart.Display)
 }
 
 func projectViewMetricCommandPlan(ctx context.Context, tx *sql.Tx, caller queryCaller, projectID, viewID string, query metricsquery.PanoramaMetricQueryInput) (metricPlan, error) {
