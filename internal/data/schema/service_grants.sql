@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE, USAGE on sequences.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"589460ce49f88170e66361cc12fd69a14a7065da9903144d845d56e47d544c0d","aster_insights_runtime":"c117f7ab7abd2ede99040c7895a45958b2d3882f8b46036176c7af27d3087c25","aster_planning_runtime":"f43abda91e72323ceff676a0ca443d995617e96011d314dc839a64076b309e25","aster_project_runtime":"2fa2f0c8fc0d1bacf26852e686714612625d5a6aaf1eb206da60e7fb46d3afec","aster_relay_runtime":"a3d90ce4f95dba0252467a30dea1e3ff29c4a2fe98e940b5027cfbe744a01a49","aster_runtime":"c27b2f2d1006373ec6ddb3aaefee47413aa726b98d3973edd96b9924a0cfa3aa","aster_workitem_runtime":"c28976f13cfe5f11a30064067649465bf0c8350680127306650ce57e8a2e0c8f"}$checksums$::jsonb ->> grants.role_name AS role_grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"589460ce49f88170e66361cc12fd69a14a7065da9903144d845d56e47d544c0d","aster_insights_runtime":"c117f7ab7abd2ede99040c7895a45958b2d3882f8b46036176c7af27d3087c25","aster_planning_runtime":"f43abda91e72323ceff676a0ca443d995617e96011d314dc839a64076b309e25","aster_project_runtime":"2fa2f0c8fc0d1bacf26852e686714612625d5a6aaf1eb206da60e7fb46d3afec","aster_relay_runtime":"a3d90ce4f95dba0252467a30dea1e3ff29c4a2fe98e940b5027cfbe744a01a49","aster_runtime":"3aa8de0b44862b6da9a2cffcff92dea1b288c2cb5d20cab8d2c006cdae786fd5","aster_workitem_runtime":"c28976f13cfe5f11a30064067649465bf0c8350680127306650ce57e8a2e0c8f"}$checksums$::jsonb ->> grants.role_name AS role_grants_checksum, lock_column
 FROM (VALUES
     ('aster_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -105,7 +105,7 @@ FROM (VALUES
     ('aster_runtime', 'member_comment_mention_notifications', 'notification', 'siud', '', NULL),
     ('aster_runtime', 'member_follower_notifications', 'notification', 'siud', '', NULL),
     ('aster_runtime', 'member_metric_digest_notifications', 'notification', 'siud', '', NULL),
-    ('aster_runtime', 'member_notification_mail_deliveries', 'notification', 'siud', '', NULL),
+    ('aster_runtime', 'member_notification_mail_deliveries', 'notification', 'siu', '', NULL),
     ('aster_runtime', 'member_notification_preferences', 'notification', 'siud', '', NULL),
     ('aster_runtime', 'member_notifications', 'notification', 'siud', '', NULL),
     ('aster_runtime', 'member_personal_notifications', 'notification', 'siud', '', NULL),
