@@ -15,7 +15,7 @@ version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
-  desired_sha256: c356886fa73088775f3429d67a5d2318c62b3c1036725249a2f065ecb1130d79
+  desired_sha256: 05cf90d57368e9c660ecb75065b4a8d665715b5348e483648bf31af0671e829c
   sql_sha256: 50943fae7bb63ea6151c042efa75a8b31ae077a79a365d1af0bf772fd91ccf52
   removed_write_paths:
     - kind: maintenance
