@@ -95,3 +95,49 @@ func TestCommitBatchSavepoints(t *testing.T) {
 		t.Fatalf("flushed %v, want [[1 4 6 9]]", flushed)
 	}
 }
+
+func TestTxCacheLifetime(t *testing.T) {
+	ctx := t.Context()
+	conn := openIsolatedTestDB(t, ctx)
+	var cache platformdb.TxCache[string, int]
+	for _, commit := range []bool{true, false} {
+		managed, err := platformdb.BeginManaged(ctx, conn, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer managed.Rollback()
+		tx := managed.Tx
+		check := func(want int, present bool) {
+			t.Helper()
+			if got, ok := cache.Get(tx, "type"); got != want || ok != present {
+				t.Fatalf("cached value (%d,%t), want (%d,%t)", got, ok, want, present)
+			}
+		}
+		check(0, false)
+		cache.Put(tx, "type", 1)
+		check(1, true)
+		cache.Put(tx, "other", 4)
+		cache.Invalidate(tx, func(key string) bool { return key == "type" })
+		if value, ok := cache.Get(tx, "other"); !ok || value != 4 {
+			t.Fatal("unrelated entry invalidated")
+		}
+		check(0, false)
+		if err := platformdb.WithSavepoint(ctx, tx, func() error {
+			cache.Put(tx, "type", 2)
+			return platformdb.ErrRollbackSavepoint
+		}); err != nil {
+			t.Fatal(err)
+		}
+		check(0, false)
+		cache.Put(tx, "type", 3)
+		if commit {
+			err = managed.Commit()
+		} else {
+			err = managed.Rollback()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(0, false)
+	}
+}

@@ -186,7 +186,7 @@ func (s *Service) createCrossSpaceRecordLinkInTransaction(ctx context.Context, t
 		target.SpaceID, target.ProjectID, target.TypeID, target.ID); err != nil {
 		return crossspacebiz.CrossSpaceRecordLink{}, err
 	}
-	if err := s.appendCrossSpaceLinkEvent(ctx, tx, actor, "work_item.cross_space_linked", link, relation); err != nil {
+	if err := s.appendCrossSpaceLinkEvent(ctx, tx, actor, "work_item.cross_space_linked", link, relation, source, target); err != nil {
 		return crossspacebiz.CrossSpaceRecordLink{}, err
 	}
 	return link, nil
@@ -331,7 +331,7 @@ func (s *Service) deleteCrossSpaceRecordLink(ctx context.Context, actor actor, p
 	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
 		return err
 	}
-	if err := s.appendCrossSpaceLinkEvent(ctx, tx, actor, "work_item.cross_space_unlinked", link, relation); err != nil {
+	if err := s.appendCrossSpaceLinkEvent(ctx, tx, actor, "work_item.cross_space_unlinked", link, relation, source, target); err != nil {
 		return err
 	}
 	return transaction.Commit()
@@ -353,9 +353,9 @@ func staleCrossSpaceViewRelation() error {
 	return conflict("stale_cross_space_relation_revision", "跨空间关系已变更，请重新打开关联视图")
 }
 
-func (s *Service) appendCrossSpaceLinkEvent(ctx context.Context, tx *sql.Tx, actor actor, eventType string, link crossspacebiz.CrossSpaceRecordLink, relation crossspacebiz.CrossSpaceRelation) error {
+func (s *Service) appendCrossSpaceLinkEvent(ctx context.Context, tx *sql.Tx, actor actor, eventType string, link crossspacebiz.CrossSpaceRecordLink, relation crossspacebiz.CrossSpaceRelation, source, target linkRecord) error {
 	data := crossspacemodel.LinkEvent{
-		Relation:   relation,
+		Relation: relation, Source: source, Target: target,
 		RelationID: link.RelationID, SourceProjectID: link.SourceProjectID, SourceRecordID: link.SourceRecordID,
 		TargetProjectID: link.TargetProjectID, TargetRecordID: link.TargetRecordID,
 	}

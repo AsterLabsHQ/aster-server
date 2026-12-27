@@ -63,18 +63,18 @@ func AppendProjectAuditAndOutboxTx(ctx context.Context, tx *sql.Tx, entry Projec
 	)
 	defer outboxSpan.End()
 	var position int64
-	// Use the audit row as the source of the outbox key and timestamp.
+	// The modifying CTE runs once. Reuse its parameters so append-only writers
+	// need no SELECT privilege on audit_events.
 	if err := tx.QueryRowContext(outboxCtx, `WITH audited AS (
 		INSERT INTO audit_events (id, tenant_id, project_id, actor_member_id,
 		actor_application_id, actor_installation_id, actor_automation_run_id, actor_cross_space_sync_job_id,
 		caused_by_automation_project_id, caused_by_automation_run_id, request_id, event_type, resource_type,
 		resource_id, resource_revision, details, occurred_at, private_changes, actor_work_item_type_reuse_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15::bigint, 0), $16, $17, $18, $19)
-		RETURNING id, tenant_id, project_id, event_type, occurred_at
 	)
 	INSERT INTO event_outbox (event_id, tenant_id, project_id, event_type,
 		schema_version, payload, occurred_at, customer_visible, customer_payload)
-	SELECT id, tenant_id, project_id, event_type, $20, $21, occurred_at, $22, $23 FROM audited
+	VALUES ($1, $2, $3, $12, $20, $21, $17, $22, $23)
 	RETURNING position`,
 		entry.EventID, entry.TenantID, entry.ProjectID,
 		nullableActorID(entry.ActorMemberID), nullableActorID(entry.ActorApplicationID),

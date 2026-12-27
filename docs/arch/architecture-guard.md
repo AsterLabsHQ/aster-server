@@ -26,7 +26,9 @@
 
 撤销节点确认、工作项预设、共享视图、指标和关联视图设置的项目事件只写审计与发件箱。它们均不匹配 [agent 事件](../../internal/biz/projectevents/agent.go)、[关注通知](../../internal/data/workitem/follower_notifications.go)、[提及和评审通知](../../internal/data/workitem/event_notifications.go)、[导入通知](../../internal/data/importexport/event_notifications.go)或[跨空间事件](../../internal/data/crossspace/event_hooks.go)的消费条件。新增事件时应核对这些条件，再选择发布路径。
 
-[项目事件](../../internal/data/projectevents/facts.go)在业务事务内收集事实。工作项域提供记录和回收状态，定义域提供类型、字段、关系、配置修订和节点，计划与评审域提供绑定，导入域提供终态摘要，跨空间域提供锁定的双端关系。[客户快照](../../internal/biz/event/snapshot.go)只依赖事件和这些事实。缺少公开依据的事件或引用不对外披露，存储错误随命令回滚。
+[项目事件](../../internal/data/projectevents/facts.go)在业务事务内使用命令持有的完整记录、关系和流程节点。工作项域按需补读记录和回收状态，跨空间链接的两次发布共用锁定的双端记录。导入域用终态更新返回的会话行发布摘要。[客户快照](../../internal/biz/event/snapshot.go)只依赖事件和这些事实。缺少公开依据的事件或引用不对外披露，存储错误随命令回滚。
+
+[生产装配](../../internal/data/assembly/events/writer.go)为工作项、项目和计划服务注入定义域的事务内读取函数，核对配置修订、流程节点和公开策略。计划域写入或裁剪交付物、评审域写入问题时，通过 `RETURNING` 提供实际绑定。[评审写入回调](../../internal/biz/review/model/collaborators.go)用 `biz/event.ReviewFacts` 传递绑定，不依赖事件写入实现。原始和当前修订相同时复用命令已读取的固定节点。身份服务的撤销确认事件只需要工作项和定义策略，视图命令只写审计与发件箱。两者均无需评审实现。定义域按租户、项目、类型和字段集合批量读取公开策略，在同一事务内复用。写配置时清空该项目的策略，回滚保存点时清空事务内的策略，事务结束即释放。
 
 [发件箱](../../internal/data/outbox/project_events.go)将客户快照与内部事件写在同一行。[补拉与 Webhook](../../internal/data/openplatform/access.go)及[自动化](../../internal/data/automation/automation_runs.go)在分页、领取或执行前复核当前范围和[记录权限](../../internal/data/authzsql/events.go)，只对快照做裁剪。自动化从审计读取资源修订用于判断动作是否过期。
 

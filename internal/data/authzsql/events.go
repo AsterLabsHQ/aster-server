@@ -13,8 +13,12 @@ const PublicItems = `SELECT item.tenant_id,item.project_id,item.id,item.type_id,
       ON (kind.tenant_id,kind.project_id,kind.id)=(item.tenant_id,item.project_id,item.type_id)
     WHERE ` + PublicItemAudience
 
-// The original review node is sealed at publication. The binding, the child
-// and the node on the source's current pinned workflow must still be public.
+// Both pins are resolved against the source's current type. Reusing a flow
+// and node ID after retyping does not prove the node existed at the origin.
+const publicOrigin = ` AND EXISTS (
+    SELECT 1 FROM jsonb_array_elements(origin.snapshot #> '{nodeFlow,nodes}') AS original(n)
+    WHERE original.n->>'id'=b.source_node_id AND original.n->'restricted' IS DISTINCT FROM 'true'::jsonb)`
+
 const reviewAccess = `EXISTS (
     SELECT 1 FROM (` + PublicItems + `) child
     JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.type_id,flow.flow_key,flow.config_revision)=
@@ -28,13 +32,18 @@ const reviewAccess = `EXISTS (
           WHERE n->>'id'=o.customer_payload #>> '{data,nodeId}' AND n->'restricted' IS DISTINCT FROM 'true'::jsonb)
       AND CASE WHEN o.event_type='work_item.review_issue_raised' THEN EXISTS (
           SELECT 1 FROM record_review_issues b
+          JOIN project_record_flows origin ON (origin.tenant_id,origin.project_id,origin.type_id,origin.flow_key,origin.config_revision)=
+              (b.tenant_id,b.project_id,item.type_id,b.source_workflow_id,b.source_flow_config_revision)
           WHERE (b.tenant_id,b.project_id,b.source_record_id,b.issue_record_id,b.source_workflow_id,b.source_node_id)=
-              (item.tenant_id,item.project_id,item.id,child.id,item.flow_key,o.customer_payload #>> '{data,nodeId}'))
+              (item.tenant_id,item.project_id,item.id,child.id,item.flow_key,o.customer_payload #>> '{data,nodeId}')
+          ` + publicOrigin + `)
       ELSE EXISTS (
           SELECT 1 FROM record_plan_generated_deliverables b
+          JOIN project_record_flows origin ON (origin.tenant_id,origin.project_id,origin.type_id,origin.flow_key,origin.config_revision)=
+              (b.tenant_id,b.project_id,item.type_id,b.source_workflow_id,b.source_config_revision)
           WHERE (b.tenant_id,b.project_id,b.source_id,b.deliverable_id,b.source_workflow_id,b.source_node_id)=
               (item.tenant_id,item.project_id,item.id,child.id,item.flow_key,o.customer_payload #>> '{data,nodeId}')
-          AND b.element_key<>'') END)`
+          AND b.element_key<>'' ` + publicOrigin + `) END)`
 
 // RecordAccess returns the stored snapshot plus current permissions. Visibility
 // must be decided before LIMIT, cursor expiry, queue claims and replay. Go

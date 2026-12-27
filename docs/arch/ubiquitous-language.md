@@ -22,5 +22,5 @@
 | 状态时段（Status Span） | 工作项处于一个状态的起止时间，由任务从审计事件推导，供累积流图、周期统计和迭代燃尽使用，不作为流程事实。终止时关闭时段，恢复时另起时段。 [时段](../../internal/data/views/status_spans.go) |
 | 登录服务与登录策略 | 登录服务（Identity Connection）是组织接入的外部身份提供方。登录策略决定组织是否强制使用它。外部身份绑定到已有账号，不替代租户成员。 [组织登录](../../internal/data/identity/connection_sign_in.go) |
 | 发生时快照、投递时复核 | 业务事务将事件发生时可以公开的信封和数据保存在 `event_outbox.customer_payload`。空值表示事件仅供内部使用。补拉、Webhook 和自动化按当前作用域和权限排除事件、移除引用或缩小字段集合。日后放宽权限无法补出快照中缺失的数据。 [快照生成](../../internal/biz/event/snapshot.go) · [当前权限](../../internal/data/openplatform/access.go) · [字段裁剪](../../internal/biz/event/access.go) |
-| 事件 ID、命令收据、消费水位、查询游标 | 事件 ID 是去重键。命令收据表示特定动作的已处理结果，含原命令作用域、原因或版本。消费水位推进已处理事件范围，查询游标保存结果排序锚点。项目出箱位置、业务事件提交序号、消息流序号、Kafka 分区位移和页面坐标使用不同顺序约束。 [顺序与恢复](lock-and-cursor-map.md#水位排序锚点及恢复语义) |
+| 事件 ID、命令收据、消费水位、查询游标 | 补拉按事件 ID 去重，Webhook 接收方按投递 ID（`webhook-id`）去重。命令收据表示特定动作的已处理结果，含原命令作用域、原因或版本。消费水位推进已处理事件范围，查询游标保存结果排序锚点。项目出箱位置、业务事件提交序号、消息流序号、Kafka 分区位移和页面坐标使用不同顺序约束。 [顺序与恢复](lock-and-cursor-map.md#水位排序锚点及恢复语义) |
 | 系统归因与自动化因果 | actor 记录真正执行者，例如成员、安装、自动化运行和跨空间任务。因果证明保留会触发系统后续动作的自动化来源，不会改变执行身份。自动化消费用两类坐标过滤直接和衍生副作用。 [归因](../../internal/data/projectevents/attribution.go) · [事务内因果](../../internal/data/tx/automation/context.go) · [防环](../../internal/data/automation/worker.go) |

@@ -11,6 +11,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
 func TestRecordPresetCommandAdmission(t *testing.T) {
@@ -58,7 +59,7 @@ func TestRecordPresetEvent(t *testing.T) {
 		t.Fatal("missing event writer must fail the transaction")
 	}
 	failure := errors.New("event failed")
-	s.projectEvents = ProjectEventWriterFunc(func(_ context.Context, eventTx *sql.Tx, _ workitembiz.Actor, projectID, eventType string, resource ProjectEventResource, data any) error {
+	s.projectEvents = func(_ context.Context, eventTx *sql.Tx, _ workitembiz.Actor, projectID, eventType string, resource ProjectEventResource, data any, _ workitemtx.EventDetails) error {
 		if eventTx != tx || projectID != "project" || eventType != recordPresetUpdatedEvent ||
 			resource.ID != preset.ID || resource.Type != "record_preset" || resource.Revision != preset.Revision {
 			t.Fatalf("event target = %v, %s, %s, %+v", eventTx, projectID, eventType, resource)
@@ -68,7 +69,7 @@ func TestRecordPresetEvent(t *testing.T) {
 			t.Fatalf("unexpected preset event body: %+v", data)
 		}
 		return failure
-	})
+	}
 	if err := s.appendRecordPresetEvent(ctx, tx, workitembiz.Actor{}, "project", recordPresetUpdatedEvent, preset); !errors.Is(err, failure) {
 		t.Fatalf("append failure = %v", err)
 	}

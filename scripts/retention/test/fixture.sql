@@ -49,18 +49,32 @@ SELECT tenant_id, id, 's', id, recipient_member_id, kind FROM member_notificatio
 
 -- Three old source events are pinned by the outbox. Two audits are unreferenced.
 INSERT INTO audit_events (tenant_id, id, project_id, actor_member_id, request_id,
-    event_type, resource_type, resource_id, details, occurred_at)
+    event_type, resource_type, resource_id, resource_revision, details, occurred_at)
 SELECT tenant_id, id, 'p', 'm', id, 'project.config_published', 'project_config', 'p',
-       '{"marker":"private-fixture-value"}', happened
-FROM (VALUES ('alpha', 'e1', timestamptz '2026-08-01'),
-             ('alpha', 'e2', timestamptz '2026-08-02'),
-             ('alpha', 'e3', timestamptz '2026-08-03'),
-             ('alpha', 'e4', timestamptz '2026-12-11 23:00'),
-             ('beta',  'e5', timestamptz '2025-01-01')) AS e(tenant_id, id, happened);
+       revision, jsonb_build_object('revision', revision, 'marker', 'private-fixture-value'), happened
+FROM (VALUES ('alpha', 'e1', 1, timestamptz '2026-08-01'),
+             ('alpha', 'e2', 2, timestamptz '2026-08-02'),
+             ('alpha', 'e3', 3, timestamptz '2026-08-03'),
+             ('alpha', 'e4', 4, timestamptz '2026-12-11 23:00'),
+             ('beta',  'e5', 1, timestamptz '2025-01-01')) AS e(tenant_id, id, revision, happened);
+INSERT INTO project_config_revisions (tenant_id, project_id, revision, snapshot, definition, published_at)
+SELECT tenant_id, project_id, resource_revision, jsonb_build_object('revision', resource_revision),
+       '{}', occurred_at
+FROM audit_events WHERE event_type = 'project.config_published';
 INSERT INTO event_outbox (tenant_id, event_id, project_id, event_type, schema_version,
-    payload, customer_payload, occurred_at)
-SELECT tenant_id, id, project_id, event_type, 1, '{}', '{}', occurred_at
-FROM audit_events WHERE id IN ('e1', 'e2', 'e3') ORDER BY id;
+    payload, customer_visible, customer_payload, occurred_at)
+SELECT tenant_id, id, project_id, event_type, 1,
+       envelope || jsonb_build_object('actor', jsonb_build_object('kind', 'member', 'memberId', actor_member_id),
+                                      'data', details),
+       true, envelope || jsonb_build_object('actor', jsonb_build_object('kind', 'member'),
+                                            'data', jsonb_build_object('revision', resource_revision)), occurred_at
+FROM audit_events
+CROSS JOIN LATERAL (SELECT jsonb_build_object(
+    'event_id', id, 'type', event_type, 'schema_version', 1, 'occurred_at', occurred_at,
+    'tenant_id', tenant_id, 'project_id', project_id,
+    'resource', jsonb_build_object('type', resource_type, 'id', resource_id, 'revision', resource_revision)
+) AS envelope) public_event
+WHERE id IN ('e1', 'e2', 'e3') ORDER BY id;
 INSERT INTO event_log_streams (tenant_id, scope_kind, scope_id, last_sequence)
 VALUES ('alpha', 'project', 'p', 3);
 INSERT INTO event_log_positions (tenant_id, scope_kind, scope_id, stream_sequence, event_id,

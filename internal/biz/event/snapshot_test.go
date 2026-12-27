@@ -3,6 +3,7 @@ package event
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 )
@@ -21,6 +22,48 @@ func snapshotJSON(t *testing.T, v any) json.RawMessage {
 	return b
 }
 
+// Public contract fixtures stay independent of the catalogue, including
+// optional fields and events whose public data is always empty.
+var publicExamples = map[string]string{
+	"project.config_published":             `{"revision":2}`,
+	"work_item.created":                    `{"typeId":"delivery","ownerId":"` + targetID + `","workflowId":"delivery-flow","businessLineId":"studio","displayCode":"REQ-1042","origin":"import","importId":"019b76b1-5d7d-703e-8113-4eba4b56b34e"}`,
+	"work_item.import_completed":           `{"importId":"019b76b1-5d7d-703e-8113-4eba4b56b34e","mode":"update","typeId":"delivery","status":"partially_succeeded","totalRows":100,"createdRows":0,"updatedRows":93,"unchangedRows":5,"failedRows":2,"skippedRows":0}`,
+	"work_item.business_line_changed":      `{"previousBusinessLineId":null,"businessLineId":"studio"}`,
+	"work_item.assignees_changed":          `{}`,
+	"work_item.followed":                   `{}`,
+	"work_item.unfollowed":                 `{}`,
+	"work_item.comment_mentioned":          `{}`,
+	"work_item.roles_changed":              `{"roleIds":["reviewer"]}`,
+	"work_item.role_appearance_changed":    `{"activatedRoleIds":["advisor"],"deactivatedRoleIds":["reviewer"]}`,
+	"work_item.updated":                    `{"titleChanged":true,"fieldIds":["priority"],"origin":"import","importId":"019b76b1-5d7d-703e-8113-4eba4b56b34e"}`,
+	"work_item.status_changed":             `{"previousStatus":"in_progress","status":"completed"}`,
+	"work_item.workflow_migrated":          `{"workflowId":"delivery-flow","previousStatus":"in_progress","status":"completed","projectRevision":3}`,
+	"work_item.type_changed":               `{"previousTypeId":"bug","typeId":"delivery","previousStatus":"in_progress","status":"completed","statusCategory":"in_progress","previousWorkflowId":"bug-flow","workflowId":"delivery-flow","fieldIds":["priority"],"droppedFieldIds":["severity"]}`,
+	"work_item.archived":                   `{"archivedAt":"2026-10-20T15:30:00Z"}`,
+	"work_item.restored":                   `{"previousArchivedAt":"2026-10-20T15:30:00Z"}`,
+	"work_item.terminated":                 `{"terminatedAt":"2026-10-20T15:30:00Z","reasonId":"duplicate"}`,
+	"work_item.resumed":                    `{"previousTerminatedAt":"2026-10-20T15:30:00Z"}`,
+	"work_item.frozen":                     `{"frozenAt":"2026-10-20T15:30:00Z"}`,
+	"work_item.unfrozen":                   `{"previousFrozenAt":"2026-10-20T15:30:00Z"}`,
+	"work_item.deleted":                    `{"deletedAt":"2026-10-20T15:30:00Z"}`,
+	"work_item.recovered":                  `{"previousDeletedAt":"2026-10-20T15:30:00Z"}`,
+	"work_item.plan_baseline_created":      `{"baselineId":"019b76da-a801-7a87-858d-5ed207400010"}`,
+	"work_item.plan_baseline_deleted":      `{"baselineId":"019b76da-a801-7a87-858d-5ed207400010"}`,
+	"work_item.review_element_trimmed":     `{"workflowId":"delivery-flow","nodeId":"review","deliverableId":"` + targetID + `"}`,
+	"work_item.review_element_added":       `{"workflowId":"delivery-flow","nodeId":"review","deliverableId":"` + targetID + `"}`,
+	"work_item.review_issue_raised":        `{"workflowId":"delivery-flow","nodeId":"review","issueRecordId":"` + targetID + `"}`,
+	"work_item.linked":                     `{"relationId":"implements","sourceId":"` + sourceID + `","targetId":"` + targetID + `"}`,
+	"work_item.unlinked":                   `{"relationId":"implements","sourceId":"` + sourceID + `","targetId":"` + targetID + `"}`,
+	"work_item.cross_space_linked":         `{"relationId":"implements","sourceProjectId":"project","sourceRecordId":"` + sourceID + `","targetProjectId":"other","targetRecordId":"` + targetID + `"}`,
+	"work_item.cross_space_unlinked":       `{"relationId":"implements","sourceProjectId":"project","sourceRecordId":"` + sourceID + `","targetProjectId":"other","targetRecordId":"` + targetID + `"}`,
+	"work_item.node_activated":             `{"nodeId":"review","attempt":1,"workflowId":"delivery-flow"}`,
+	"work_item.node_confirmed":             `{"nodeId":"review","attempt":1,"workflowId":"delivery-flow","completed":true,"conclusionId":"go","conclusionRevised":true,"conclusionBlocked":true}`,
+	"work_item.node_completed":             `{"nodeId":"review","attempt":1,"workflowId":"delivery-flow","selectedSuccessorIds":["ship"],"confirmationOverridden":true,"completionTrigger":"deliverables","conclusionId":"go","conclusionOutcome":"passed","conclusionSource":"rule"}`,
+	"work_item.node_returned":              `{"nodeId":"review","attempt":1,"workflowId":"delivery-flow","targetNodeId":"build","targetAttempt":2,"delegated":true}`,
+	"work_item.node_assignees_changed":     `{"nodeId":"review","workflowId":"delivery-flow"}`,
+	"work_item.node_confirmations_revoked": `{"attempts":[{"nodeId":"review","attempt":1}]}`,
+}
+
 func snapshotExample(t *testing.T, name string) (SubscriptionEvent, CustomerFacts) {
 	t.Helper()
 	e := SubscriptionEvent{
@@ -29,9 +72,9 @@ func snapshotExample(t *testing.T, name string) (SubscriptionEvent, CustomerFact
 		Resource:   SubscriptionEventResource{Type: "work_item", ID: sourceID, Revision: 2},
 		Actor:      &SubscriptionEventActor{Kind: "member", ApplicationID: "private"},
 	}
-	for _, entry := range EventCatalog() {
-		if entry.Type == name {
-			e.Data = entry.Example
+	if raw, ok := publicExamples[name]; ok {
+		if err := json.Unmarshal([]byte(raw), &e.Data); err != nil {
+			t.Fatal(err)
 		}
 	}
 	public := func(id string) TypeFacts {
@@ -52,28 +95,18 @@ func snapshotExample(t *testing.T, name string) (SubscriptionEvent, CustomerFact
 		e.Resource = SubscriptionEventResource{Type: "record_import", ID: "019b76b1-5d7d-703e-8113-4eba4b56b34e"}
 		f.Import = ImportFacts{ImportID: e.Resource.ID, Mode: "update", TypeID: "delivery", Status: "partially_succeeded",
 			TotalRows: 100, UpdatedRows: 93, UnchangedRows: 5, FailedRows: 2}
-	case name == "work_item.created":
-		e.Data["ownerId"] = snapshotJSON(t, targetID)
 	case name == RecordDeletedEvent:
 		f.Record.DeletedAt = &e.OccurredAt
 	case name == RecordRecoveredEvent:
 		f.Record.RecoveredRevision = 2
 	case IsRecordReviewElementEvent(name) || name == RecordReviewIssueRaisedEvent:
-		key := "deliverableId"
-		if name == RecordReviewIssueRaisedEvent {
-			key = "issueRecordId"
-		}
-		e.Data[key] = snapshotJSON(t, targetID)
 		f.Review = ReviewFacts{SourceID: sourceID, ChildID: targetID, WorkflowID: "delivery-flow", NodeID: "review",
 			ElementKey: "element", OriginRevision: 1, Origin: []NodeFact{{ID: "review"}}, Current: []NodeFact{{ID: "review"}}}
 	case isRecordLinkEvent(name):
-		e.Data["sourceId"], e.Data["targetId"] = snapshotJSON(t, sourceID), snapshotJSON(t, targetID)
 		e.Resource = SubscriptionEventResource{Type: "record_link", ID: RecordLinkResourceID(e.TenantID, e.ProjectID, "implements", sourceID, targetID)}
 		f.Link = LinkFacts{ID: "implements", Source: Endpoint{TypeID: "delivery"}, Target: Endpoint{TypeID: "delivery"}, TargetFieldID: "priority"}
 	case IsCrossSpaceLinkEvent(name):
 		e.Resource = SubscriptionEventResource{Type: "cross_space_link", ID: "link"}
-		e.Data["sourceProjectId"], e.Data["targetProjectId"] = snapshotJSON(t, e.ProjectID), snapshotJSON(t, "other")
-		e.Data["sourceRecordId"], e.Data["targetRecordId"] = snapshotJSON(t, sourceID), snapshotJSON(t, targetID)
 		f.Record.SpaceID, f.Related.SpaceID, f.Related.ProjectID = "a", "b", "other"
 		f.Link = LinkFacts{ID: "implements", State: "active",
 			Source: Endpoint{TypeID: "delivery", ProjectID: e.ProjectID, SpaceID: "a", WorkflowIDs: []string{"delivery-flow"}},
@@ -84,9 +117,28 @@ func snapshotExample(t *testing.T, name string) (SubscriptionEvent, CustomerFact
 
 // Every catalogue entry must have a complete, independently checkable public example.
 func TestCustomerSnapshotCatalog(t *testing.T) {
+	catalog := make(map[string][]string)
 	for _, def := range EventCatalog() {
-		t.Run(def.Type, func(t *testing.T) {
-			e, f := snapshotExample(t, def.Type)
+		if _, exists := catalog[def.Type]; exists {
+			t.Fatalf("duplicate event %s", def.Type)
+		}
+		catalog[def.Type] = def.Fields
+	}
+	if len(catalog) != len(publicExamples) {
+		t.Fatalf("catalog has %d events, want %d", len(catalog), len(publicExamples))
+	}
+	for name := range publicExamples {
+		t.Run(name, func(t *testing.T) {
+			e, f := snapshotExample(t, name)
+			fields, ok := catalog[name]
+			if !ok || len(fields) != len(e.Data) {
+				t.Fatalf("catalog fields %v, want %s", fields, publicExamples[name])
+			}
+			for key := range e.Data {
+				if !slices.Contains(fields, key) {
+					t.Fatalf("missing public field %s", key)
+				}
+			}
 			// Normalize JSON values just as they are written by a producer.
 			raw := snapshotJSON(t, e)
 			var want SubscriptionEvent

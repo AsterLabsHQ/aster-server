@@ -4,44 +4,97 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/event"
+	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	definitiontx "github.com/AsterLabsHQ/aster-server/internal/data/tx/definition"
 )
 
-// EventTypeTx supplies the definition facts for one endpoint. Only requested
-// fields are loaded. The business rule decides whether each one is public.
-func EventTypeTx(ctx context.Context, tx *sql.Tx, tenant, project, kind string, ids []string) (event.TypeFacts, string, error) {
-	var t event.TypeFacts
-	var space string
-	var groups, rules, fields []byte
-	err := tx.QueryRowContext(ctx, `SELECT p.space_id,k.id,k.visibility,to_jsonb(k.read_group_ids),k.visibility_rules,
-        (SELECT jsonb_object_agg(f.id,jsonb_build_object('roles',f.read_role_ids,'groups',f.read_group_ids))
-         FROM field_defs f WHERE (f.tenant_id,f.project_id,f.type_id)=(k.tenant_id,k.project_id,k.id)
-         AND f.id=ANY($4::text[]))
-        FROM entity_types k JOIN projects p ON (p.tenant_id,p.id)=(k.tenant_id,k.project_id)
-        WHERE (k.tenant_id,k.project_id,k.id)=($1,$2,$3)`, tenant, project, kind, ids).
-		Scan(&space, &t.ID, &t.Visibility, &groups, &rules, &fields)
-	if err != nil {
-		return event.TypeFacts{}, "", err
-	}
-	if err = json.Unmarshal(groups, &t.ReadGroups); err != nil {
-		return event.TypeFacts{}, "", err
-	}
-	if err = json.Unmarshal(rules, &t.Rules); err != nil {
-		return event.TypeFacts{}, "", err
-	}
-	if len(fields) > 0 {
-		err = json.Unmarshal(fields, &t.Fields)
-	}
-	return t, space, err
+type policyKey struct {
+	tenant, project, kind, fields string
 }
 
-func EventRelationTx(ctx context.Context, tx *sql.Tx, tenant, project, id string) (event.LinkFacts, error) {
-	var d event.LinkFacts
-	err := tx.QueryRowContext(ctx, `SELECT id,source_type_id,target_type_id,COALESCE(target_field_id,'')
-        FROM relation_defs WHERE (tenant_id,project_id,id)=($1,$2,$3)`, tenant, project, id).
-		Scan(&d.ID, &d.Source.TypeID, &d.Target.TypeID, &d.TargetFieldID)
-	return d, err
+type eventPolicy struct {
+	kind  event.TypeFacts
+	space string
+}
+
+var eventPolicies platformdb.TxCache[policyKey, eventPolicy]
+
+// EventPoliciesTx loads all missing endpoint policies in one statement. Sort
+// a copy for the key only. The snapshot preserves the producer's field order.
+func EventPoliciesTx(ctx context.Context, tx *sql.Tx, tenant string, requests []definitiontx.EventPolicy) error {
+	var keys []policyKey
+	var projects, kinds, fields []string
+	pending := make(map[policyKey][]int)
+	for i, req := range requests {
+		ids := slices.Clone(req.Fields)
+		slices.Sort(ids)
+		encoded, err := json.Marshal(slices.Compact(ids))
+		if err != nil {
+			return err
+		}
+		k := policyKey{tenant, req.ProjectID, req.TypeID, string(encoded)}
+		if len(ids) == 0 {
+			k.fields = "[]"
+		}
+		if p, ok := eventPolicies.Get(tx, k); ok {
+			requests[i].Type, requests[i].SpaceID = p.kind, p.space
+			continue
+		}
+		if _, ok := pending[k]; !ok {
+			keys = append(keys, k)
+			projects, kinds, fields = append(projects, k.project), append(kinds, k.kind), append(fields, k.fields)
+		}
+		pending[k] = append(pending[k], i)
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT wanted.ord,p.space_id,k.id,k.visibility,to_jsonb(k.read_group_ids),k.visibility_rules,
+        (SELECT jsonb_object_agg(f.id,jsonb_build_object('roles',f.read_role_ids,'groups',f.read_group_ids))
+         FROM field_defs f WHERE (f.tenant_id,f.project_id,f.type_id)=(k.tenant_id,k.project_id,k.id)
+         AND f.id IN (SELECT jsonb_array_elements_text(wanted.ids::jsonb)))
+        FROM unnest($2::text[],$3::text[],$4::text[]) WITH ORDINALITY AS wanted(project,kind,ids,ord)
+        JOIN entity_types k ON (k.tenant_id,k.project_id,k.id)=($1,wanted.project,wanted.kind)
+        JOIN projects p ON (p.tenant_id,p.id)=(k.tenant_id,k.project_id)`, tenant, projects, kinds, fields)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	loaded := make([]eventPolicy, len(keys))
+	for rows.Next() {
+		var ord int
+		var p eventPolicy
+		var groups, rules, defs []byte
+		if err := rows.Scan(&ord, &p.space, &p.kind.ID, &p.kind.Visibility, &groups, &rules, &defs); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(groups, &p.kind.ReadGroups); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(rules, &p.kind.Rules); err != nil {
+			return err
+		}
+		if len(defs) > 0 {
+			if err := json.Unmarshal(defs, &p.kind.Fields); err != nil {
+				return err
+			}
+		}
+		loaded[ord-1] = p
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i, k := range keys {
+		p := loaded[i]
+		eventPolicies.Put(tx, k, p)
+		for _, index := range pending[k] {
+			requests[index].Type, requests[index].SpaceID = p.kind, p.space
+		}
+	}
+	return nil
 }
 
 func EventConfigTx(ctx context.Context, tx *sql.Tx, tenant, project string, revision int64) (int64, error) {

@@ -7,10 +7,25 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
-// EventRecordTx reads the work-item state after the command's writes. In
-// particular a deletion needs the retained row and its actual deletion time.
+// Only use full, unprojected command results. Visibility conditions must see
+// the values written to records, including fields the actor cannot read.
+func eventRecord(project string, record workitemmodel.Record) event.RecordFacts {
+	return event.RecordFacts{
+		ProjectID: project, ID: record.ID, TypeID: record.TypeID, Revision: record.Revision,
+		Archived: record.ArchivedAt != nil, WorkflowID: record.WorkflowID, Values: record.Values,
+	}
+}
+
+func writtenRecord(project string, record workitemmodel.Record) workitemtx.EventRecords {
+	return workitemtx.EventRecords{Record: eventRecord(project, record)}
+}
+
+// EventRecordTx supplies the record for ID-only producers such as membership
+// cleanup and planning commands. The row is read in the caller's transaction.
 func EventRecordTx(ctx context.Context, tx *sql.Tx, tenant, project, id string) (event.RecordFacts, error) {
 	var r event.RecordFacts
 	if !platformid.IsValidUUIDv7(id) {

@@ -616,11 +616,11 @@ func (draft recordPlanDraftAccess) applyDraftWorkItemEdits(ctx context.Context, 
 		}
 	}
 	for _, link := range change.added {
-		definition, err := pipeline.ValidateLinkDefinitionTx(ctx, access.tx, accessCtx, link, true)
+		checked, err := pipeline.ValidateLinkDefinitionTx(ctx, access.tx, accessCtx, link, true)
 		if err != nil {
 			return err
 		}
-		if err := pipeline.InsertRecordLinkWithEventTx(ctx, access.tx, accessCtx, link, definition); err != nil {
+		if err := pipeline.InsertRecordLinkWithEventTx(ctx, access.tx, accessCtx, checked); err != nil {
 			return err
 		}
 	}

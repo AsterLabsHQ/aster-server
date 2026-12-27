@@ -544,24 +544,8 @@ func (w planCoreWriter) ValidatePlanDeliverableGenerationTx(ctx context.Context,
 	return validatePlanDeliverableGeneration(ctx, w.accessFrom(ctx, tx, ctxAccess), source, remaining, automation)
 }
 
-func (w planCoreWriter) PrepareAddReviewElementDeliverableTx(ctx context.Context, tx *sql.Tx, ctxAccess planningmodel.PlanAccessContext, sourceJSON []byte, flowConfigRevision, workflowEpoch int64, nodeJSON []byte, elementKey string) (func(context.Context) (string, error), error) {
-	source, err := decodeRecordJSON(sourceJSON)
-	if err != nil {
-		return nil, err
-	}
-	var node configmodel.ProjectWorkflowNode
-	if err := json.Unmarshal(nodeJSON, &node); err != nil {
-		return nil, err
-	}
-	return prepareAddReviewElementDeliverable(ctx, w.accessFrom(ctx, tx, ctxAccess), source, flowConfigRevision, workflowEpoch, node, elementKey)
-}
-
 func (w planCoreWriter) RecoverTrimmedRecordReviewElementTx(ctx context.Context, tx *sql.Tx, ctxAccess planningmodel.PlanAccessContext, deliverableID string) error {
 	return recoverTrimmedRecordReviewElement(ctx, w.accessFrom(ctx, tx, ctxAccess), deliverableID)
-}
-
-func (w planCoreWriter) TrimReviewElementDeliverableBindingTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, deliverableID string, attempt int) error {
-	return trimReviewElementDeliverableBindingTx(ctx, tx, tenantID, projectID, deliverableID, attempt)
 }
 
 func (w planCoreWriter) CheckPlanDeliverablesCompletedTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordID, nodeID string, taskDeliverablesJSON []byte, plannedCategories map[string]string, collectCause bool) (planningmodel.AutomationCause, error) {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
@@ -81,20 +82,24 @@ type ProjectEventWriter interface {
 	AppendProjectEvent(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID, eventType string, resource workitemmodel.ProjectEventResource, data any) error
 }
 
-// ProjectEventWriterWithChanges extends ProjectEventWriter with private field
-// history changes and optional cross-space sync job audit attribution.
-type ProjectEventWriterWithChanges interface {
-	ProjectEventWriter
-	AppendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID, eventType string,
-		resource workitemmodel.ProjectEventResource, data any, changes []workitemmodel.RecordHistoryChange, syncAudit CrossSpaceEventAudit) error
+// EventRecords holds only the command's unprojected rows for this publication.
+// Never retain these across commands, writes or savepoints.
+type EventRecords struct {
+	Record, Related event.RecordFacts
+	ReviewNode      event.NodeFact
+	Binding         event.ReviewFacts
 }
 
-// ProjectEventWriterFunc adapts a function to ProjectEventWriter.
-type ProjectEventWriterFunc func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID, eventType string, resource workitemmodel.ProjectEventResource, data any) error
-
-func (fn ProjectEventWriterFunc) AppendProjectEvent(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID, eventType string, resource workitemmodel.ProjectEventResource, data any) error {
-	return fn(ctx, tx, actor, projectID, eventType, resource, data)
+// EventDetails carries the private history, attribution and command rows
+// that accompany a work item event in the producing transaction.
+type EventDetails struct {
+	Changes []workitemmodel.RecordHistoryChange
+	Audit   CrossSpaceEventAudit
+	Records EventRecords
 }
+
+type RecordEventWriter func(context.Context, *sql.Tx, workitemmodel.Actor, string, string,
+	workitemmodel.ProjectEventResource, any, EventDetails) error
 
 // LinkCollaborators provides narrow transaction-bound hooks into unextracted
 // plan deliverable publication and detail-tree query paths.

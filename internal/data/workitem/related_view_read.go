@@ -864,6 +864,7 @@ func requireRelatedViewWriteFilter(ctx context.Context, anchor crossSpaceLinkRea
 
 type crossSpaceLinkRecord struct {
 	crossspacemodel.CrossSpaceRecordEndpoint
+	values         map[string]json.RawMessage
 	flowKey        string
 	businessLineID string
 	draftValues    []byte
@@ -897,16 +898,24 @@ type crossSpaceResolvedRelatedView struct {
 }
 
 func loadCrossSpaceLinkRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (crossSpaceLinkRecord, error) {
+	return queryCrossSpaceLinkRecord(ctx, tx, tenantID, projectID, recordID, false)
+}
+
+func queryCrossSpaceLinkRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, includeValues bool) (crossSpaceLinkRecord, error) {
+	var values []byte
 	var row crossSpaceLinkRecord
 	err := tx.QueryRowContext(ctx, `SELECT r.id, r.type_id, r.title, r.status, r.revision, p.id, p.name, p.space_id,
-		COALESCE(r.flow_key, ''), COALESCE(r.business_line_id, ''), kind.disabled
+		COALESCE(r.flow_key, ''), COALESCE(r.business_line_id, ''), kind.disabled, CASE WHEN $4 THEN r.attributes END
 		FROM records r JOIN active_projects p ON (p.tenant_id, p.id) = (r.tenant_id, r.project_id)
 		JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.type_id)
-		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = $3 AND r.archived_at IS NULL`, tenantID, projectID, recordID).
+		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = $3 AND r.archived_at IS NULL AND (NOT $4 OR r.deleted_at IS NULL)`, tenantID, projectID, recordID, includeValues).
 		Scan(&row.ID, &row.TypeID, &row.Title, &row.Status, &row.Revision, &row.ProjectID, &row.ProjectName,
-			&row.SpaceID, &row.flowKey, &row.businessLineID, &row.typeDisabled)
+			&row.SpaceID, &row.flowKey, &row.businessLineID, &row.typeDisabled, &values)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, invisibleRecord()
+	}
+	if err == nil && includeValues {
+		err = json.Unmarshal(values, &row.values)
 	}
 	return row, err
 }

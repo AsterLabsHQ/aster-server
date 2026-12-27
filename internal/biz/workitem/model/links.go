@@ -7,6 +7,8 @@ import (
 	"time"
 
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 )
 
@@ -26,6 +28,14 @@ type Link struct {
 	RelationID string `json:"relationId"`
 	SourceID   string `json:"sourceId"`
 	TargetID   string `json:"targetId"`
+}
+
+// LinkEvent carries the checked endpoints to publication. Only the directed
+// edge belongs to the audit and outbox payloads.
+type LinkEvent struct {
+	Link
+	Definition     configmodel.Relation `json:"-"`
+	Source, Target event.RecordFacts    `json:"-"`
 }
 
 // CreateLinkInput carries the directed edge to create.

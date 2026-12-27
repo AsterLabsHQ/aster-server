@@ -133,7 +133,7 @@ func loadWritableCrossSpaceLinkRecord(ctx context.Context, tx *sql.Tx, actor cro
 
 func crossSpaceLinkRecordValue(record crossSpaceLinkRecord) crossspacemodel.LinkRecord {
 	return crossspacemodel.LinkRecord{
-		CrossSpaceRecordEndpoint: record.CrossSpaceRecordEndpoint, FlowKey: record.flowKey, BusinessLineID: record.businessLineID,
+		CrossSpaceRecordEndpoint: record.CrossSpaceRecordEndpoint, EventValues: record.values, FlowKey: record.flowKey, BusinessLineID: record.businessLineID,
 		DraftValues: record.draftValues, DraftPathLinks: record.draftPathLinks, TypeDisabled: record.typeDisabled,
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
@@ -138,15 +139,24 @@ func (binding planDeliverableBinding) recordInput(remaining *int) (workitemmodel
 	}, nil
 }
 
+const returningDeliverableBinding = ` RETURNING source_id::text,deliverable_id::text,source_workflow_id,
+    source_node_id,source_config_revision,element_key`
+
+func scanDeliverableBinding(row *sql.Row) (event.ReviewFacts, error) {
+	var binding event.ReviewFacts
+	err := row.Scan(&binding.SourceID, &binding.ChildID, &binding.WorkflowID, &binding.NodeID, &binding.OriginRevision, &binding.ElementKey)
+	return binding, err
+}
+
 func createRecordPlanDeliverable(ctx context.Context, access planAccess, source deliverableSource, epoch int64,
-	binding planDeliverableBinding, remaining *int) (workitemmodel.Record, error) {
+	binding planDeliverableBinding, remaining *int) (workitemtx.CreatedDeliverable, error) {
 	input, err := binding.recordInput(remaining)
 	if err != nil {
-		return workitemmodel.Record{}, err
+		return workitemtx.CreatedDeliverable{}, err
 	}
 	pipeline, err := access.requireWorkItemPipeline()
 	if err != nil {
-		return workitemmodel.Record{}, err
+		return workitemtx.CreatedDeliverable{}, err
 	}
 	accessCtx := access.workItemAccess()
 	staged, err := pipeline.StageRecordCreationTx(ctx, access.tx, workitemmodel.CreateRecordTxRequest{
@@ -156,10 +166,10 @@ func createRecordPlanDeliverable(ctx context.Context, access planAccess, source 
 		InitialValues:  input.Values,
 	}, true)
 	if err != nil {
-		return workitemmodel.Record{}, err
+		return workitemtx.CreatedDeliverable{}, err
 	}
 	if staged.IsTask {
-		return workitemmodel.Record{}, invalidGeneratedTaskDeliverable()
+		return workitemtx.CreatedDeliverable{}, invalidGeneratedTaskDeliverable()
 	}
 	workflowID := ""
 	if binding.nodeID != "" {
@@ -170,21 +180,22 @@ func createRecordPlanDeliverable(ctx context.Context, access planAccess, source 
 	if binding.ConclusionNodeID != "" {
 		conclusionWorkflowID, conclusionFlowConfigRevision = staged.Record.WorkflowID, staged.ConfigRevision
 	}
-	if _, err := access.tx.ExecContext(ctx, `INSERT INTO record_plan_generated_deliverables
+	stored, err := scanDeliverableBinding(access.tx.QueryRowContext(ctx, `INSERT INTO record_plan_generated_deliverables
 		(tenant_id,project_id,source_id,source_node_id,source_workflow_id,source_workflow_epoch,binding_id,
 		 source_config_revision,deliverable_id,requires_completion,conclusion_node_id,conclusion_workflow_id,
 		 conclusion_flow_config_revision,conclusion_workflow_epoch,element_key,trimmable,require_conclusion)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,0,$14,$15,$16)`,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,0,$14,$15,$16)`+returningDeliverableBinding,
 		access.tenantID(), access.projectID, source.record.ID, binding.nodeID, workflowID, epoch,
 		binding.ID, source.configRevision, staged.Record.ID, binding.RequireCompletion, binding.ConclusionNodeID,
-		conclusionWorkflowID, conclusionFlowConfigRevision, binding.ElementKey, binding.Trimmable, binding.RequireConclusion); err != nil {
-		return workitemmodel.Record{}, err
+		conclusionWorkflowID, conclusionFlowConfigRevision, binding.ElementKey, binding.Trimmable, binding.RequireConclusion))
+	if err != nil {
+		return workitemtx.CreatedDeliverable{}, err
 	}
 	staged.DeliverableBudget = remaining
 	if err := pipeline.FinishRecordCreationTx(ctx, access.tx, accessCtx, staged, true); err != nil {
-		return workitemmodel.Record{}, err
+		return workitemtx.CreatedDeliverable{}, err
 	}
-	return staged.Record, nil
+	return workitemtx.CreatedDeliverable{Record: staged.Record, Binding: stored}, nil
 }
 
 func validatePlanDeliverableGeneration(ctx context.Context, access planAccess, source deliverableSource, remaining *int, automation bool) error {
@@ -272,7 +283,7 @@ func missingReviewElementKey() error {
 
 func prepareAddReviewElementDeliverable(ctx context.Context, access planAccess, source workitemmodel.Record, flowConfigRevision, workflowEpoch int64,
 	node configmodel.ProjectWorkflowNode, elementKey string,
-) (func(context.Context) (string, error), error) {
+) (func(context.Context) (workitemtx.CreatedDeliverable, error), error) {
 	definition, err := loadProjectDefinitionSnapshot(ctx, access.tx, access.tenantID(), access.projectID, flowConfigRevision)
 	if err != nil {
 		return nil, err
@@ -298,19 +309,18 @@ func prepareAddReviewElementDeliverable(ctx context.Context, access planAccess, 
 	if !planDeliverableGenerationAppliesTo(entry, source.Values) {
 		return nil, conflict("review_element_condition_unmet", "此工作项不满足评审要素的生成条件")
 	}
-	return func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (workitemtx.CreatedDeliverable, error) {
 		if entry.ID == "" {
 			id, err := platformid.NewUUIDv7()
 			if err != nil {
-				return "", err
+				return workitemtx.CreatedDeliverable{}, err
 			}
 			entry.ID = id.String()
 		}
 		creation := deliverableSource{record: source, configRevision: flowConfigRevision}
 		budget := maxGeneratedPlanDeliverables
-		child, err := createRecordPlanDeliverable(ctx, access, creation, workflowEpoch,
+		return createRecordPlanDeliverable(ctx, access, creation, workflowEpoch,
 			planDeliverableBinding{nodeID: node.ID, ProjectPlanDeliverableGeneration: entry}, &budget)
-		return child.ID, err
 	}, nil
 }
 
@@ -356,8 +366,7 @@ func recoverTrimmedRecordReviewElement(ctx context.Context, access planAccess, d
 	return err
 }
 
-func trimReviewElementDeliverableBindingTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, deliverableID string, attempt int) error {
-	_, err := tx.ExecContext(ctx, `UPDATE record_plan_generated_deliverables SET binding_state='trimmed',trimmed_node_attempt=$4
-		WHERE (tenant_id,project_id,deliverable_id)=($1,$2,$3)`, tenantID, projectID, deliverableID, attempt)
-	return err
+func trimReviewElementDeliverableBindingTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, deliverableID string, attempt int) (event.ReviewFacts, error) {
+	return scanDeliverableBinding(tx.QueryRowContext(ctx, `UPDATE record_plan_generated_deliverables SET binding_state='trimmed',trimmed_node_attempt=$4
+		WHERE (tenant_id,project_id,deliverable_id)=($1,$2,$3)`+returningDeliverableBinding, tenantID, projectID, deliverableID, attempt))
 }

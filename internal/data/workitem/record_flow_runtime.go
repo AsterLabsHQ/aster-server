@@ -289,14 +289,14 @@ func (s *Service) appendRecordRoleAppearanceChanged(ctx context.Context, tx *sql
 	if deactivated == nil {
 		deactivated = []string{}
 	}
-	return s.appendProjectEvent(ctx, tx, actor, projectID, recordRoleAppearanceEvent, recordResource(record),
-		map[string][]string{"activatedRoleIds": activated, "deactivatedRoleIds": deactivated})
+	return s.writeEvent(ctx, tx, actor, projectID, recordRoleAppearanceEvent, recordResource(record),
+		map[string][]string{"activatedRoleIds": activated, "deactivatedRoleIds": deactivated}, nil, nil, writtenRecord(projectID, record))
 }
 
 func (s *Service) appendRecordRolesChangedFrom(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string, before, record workitembiz.Record, roleIDs []string) error {
 	snapshot := before
 	data := workitemmodel.RecordRolesChangedEventData{RoleIDs: roleIDs, Before: &snapshot}
-	if err := s.appendProjectEvent(ctx, tx, actor, projectID, recordRolesChangedEvent, recordResource(record), data); err != nil {
+	if err := s.writeEvent(ctx, tx, actor, projectID, recordRolesChangedEvent, recordResource(record), data, nil, nil, writtenRecord(projectID, record)); err != nil {
 		return err
 	}
 	var removedRoleMembers []string
@@ -514,22 +514,22 @@ func (s *Service) appendRecordNodeActivated(ctx context.Context, tx *sql.Tx, act
 	if imported {
 		data["origin"] = "import"
 	}
-	return s.appendProjectEvent(ctx, tx, actor, projectID, "work_item.node_activated", recordResource(record), data)
+	return s.writeEvent(ctx, tx, actor, projectID, "work_item.node_activated", recordResource(record), data, nil, nil, writtenRecord(projectID, record))
 }
 
 func (s *Service) appendRecordNodeConfirmationsRevoked(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string, record workitembiz.Record, attempts []recordNodeAttemptRef) error {
 	if len(attempts) == 0 {
 		return nil
 	}
-	return s.appendProjectEvent(ctx, tx, actor, projectID, "work_item.node_confirmations_revoked", recordResource(record),
-		map[string][]recordNodeAttemptRef{"attempts": attempts})
+	return s.writeEvent(ctx, tx, actor, projectID, "work_item.node_confirmations_revoked", recordResource(record),
+		map[string][]recordNodeAttemptRef{"attempts": attempts}, nil, nil, writtenRecord(projectID, record))
 }
 
 func (s *Service) appendRecordNodeAssigneesChanged(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string, record workitembiz.Record, nodeID string, previous, current []string) error {
-	return s.appendProjectEvent(ctx, tx, actor, projectID, recordNodeAssigneesEvent, recordResource(record), map[string]any{
+	return s.writeEvent(ctx, tx, actor, projectID, recordNodeAssigneesEvent, recordResource(record), map[string]any{
 		"nodeId": nodeID, "workflowId": record.WorkflowID,
 		"previousMemberIds": sliceOrEmpty(previous), "memberIds": sliceOrEmpty(current),
-	})
+	}, nil, nil, writtenRecord(projectID, record))
 }
 
 func (s *Service) appendRecordNodeAssigneeRefillEvents(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string, record workitembiz.Record, refills map[string][]string) error {

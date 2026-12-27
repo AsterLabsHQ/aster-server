@@ -286,6 +286,7 @@ func (s *Service) moveSprintItemsWithLimit(ctx context.Context, actor workitembi
 			}
 
 			var newLink workitembiz.Link
+			var checked workitemmodel.LinkEvent
 			var relDef configmodel.Relation
 			var capacity workitemmodel.LinkCapacity
 			if input.TargetSprintID != "" {
@@ -307,7 +308,7 @@ func (s *Service) moveSprintItemsWithLimit(ctx context.Context, actor workitembi
 					result.Skipped = append(result.Skipped, workitembiz.MoveSprintItemsSkipped{ID: item.ID, Code: code, Message: msg})
 					continue
 				}
-				if _, err := validateLinkDefinition(ctx, access, newLink, true); err != nil {
+				if checked, err = validateLinkDefinition(ctx, access, newLink, true); err != nil {
 					code, msg, fatal := rejectionReason(err)
 					if fatal != nil {
 						return fatal
@@ -332,7 +333,7 @@ func (s *Service) moveSprintItemsWithLimit(ctx context.Context, actor workitembi
 					var created bool
 					created, moveErr = insertRecordLink(ctx, access, newLink, relDef, capacity, nil)
 					if moveErr == nil && created {
-						moveErr = s.appendLinkEvent(ctx, tx, actor, projectID, "work_item.linked", newLink)
+						moveErr = s.appendLinkEvent(ctx, tx, actor, projectID, "work_item.linked", checked)
 					}
 				}
 				if moveErr != nil {

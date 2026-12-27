@@ -1,8 +1,9 @@
 package importexport_test
 
 import (
+	"bytes"
+	"database/sql"
 	"encoding/json"
-	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
 	notificationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/notification"
+	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/importexport"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -21,6 +23,28 @@ import (
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/projectfixture"
 )
+
+func assertTerminalImport(t *testing.T, db *sql.DB, tenant, project, id string) {
+	t.Helper()
+	var matches bool
+	must(t, db.QueryRowContext(t.Context(), `SELECT count(*)=1 AND bool_and(
+        s.finished_at IS NOT NULL AND o.customer_visible AND o.customer_payload IS NOT NULL
+        AND o.customer_payload->>'event_id'=a.id AND o.customer_payload->>'type'=a.event_type
+        AND o.customer_payload->>'tenant_id'=s.tenant_id AND o.customer_payload->>'project_id'=s.project_id
+        AND o.customer_payload->'resource'=jsonb_build_object('type','record_import','id',s.id)
+        AND o.customer_payload->'data'=a.details AND o.payload->'data'=a.details
+        AND a.details=jsonb_build_object('importId',s.id,'mode',s.mode,'typeId',s.type_id,'status',s.status,
+            'totalRows',s.total_rows,'createdRows',s.created_rows,'updatedRows',s.updated_rows,
+            'unchangedRows',s.unchanged_rows,'failedRows',s.failed_rows,'skippedRows',s.skipped_rows))
+        FROM record_import_sessions s JOIN audit_events a
+          ON (a.tenant_id,a.project_id,a.resource_id)=(s.tenant_id,s.project_id,s.id::text)
+        JOIN event_outbox o ON (o.tenant_id,o.project_id,o.event_id)=(a.tenant_id,a.project_id,a.id)
+        WHERE (s.tenant_id,s.project_id,s.id)=($1,$2,$3) AND a.resource_type='record_import'
+          AND a.event_type='work_item.import_completed'`, tenant, project, id).Scan(&matches))
+	if !matches {
+		t.Fatal("expected one complete published summary matching the terminal session")
+	}
+}
 
 func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T) {
 	ctx := t.Context()
@@ -70,6 +94,17 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 		ProjectID:      project.ID,
 		EventTypes:     []string{"work_item.created", "work_item.import_completed"},
 	})
+	must(t, err)
+
+	hook, err := repo.OpenPlatform.CreateEventSubscription(ctx, eventActor(appActor), openplatformfixture.CreateEventSubscriptionInput{
+		InstallationID: installed.Installation.ID, ProjectID: project.ID,
+		EventTypes: []string{"work_item.import_completed"}, EndpointURL: "https://events.example.test/imports",
+		SigningSeed: bytes.Repeat([]byte{1}, 32),
+	})
+	must(t, err)
+	challenge, err := repo.OpenPlatform.PrepareWebhookVerification(ctx, eventActor(appActor), hook.ID)
+	must(t, err)
+	_, err = repo.OpenPlatform.ActivateVerifiedWebhook(ctx, eventActor(appActor), challenge)
 	must(t, err)
 
 	// 1. Public type import: 2 valid rows + 1 invalid row (missing title) -> partially_succeeded.
@@ -156,16 +191,7 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 		t.Fatalf("unexpected import summary audit details: %+v", summary)
 	}
 
-	var complete bool
-	must(t, db.QueryRowContext(ctx, `SELECT o.customer_visible AND o.customer_payload->'data'=a.details
-        AND o.customer_payload->>'event_id'=a.id AND o.customer_payload->'resource'=o.payload->'resource'
-        FROM audit_events a JOIN event_outbox o ON o.event_id=a.id
-        WHERE a.tenant_id=$1 AND a.project_id=$2 AND a.resource_type='record_import'
-            AND a.resource_id=$3 AND a.event_type='work_item.import_completed'`,
-		admin.TenantID, project.ID, sess.ID).Scan(&complete))
-	if !complete {
-		t.Fatal("incomplete customer import summary")
-	}
+	assertTerminalImport(t, db, admin.TenantID, project.ID, sess.ID)
 
 	// Verify private import still wrote audit_events, but outbox customer_visible is false.
 	var privCustomerVisible bool
@@ -236,10 +262,23 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 			seenImportedCreated, seenManualCreated, seenImportCompleted, len(feed.Items))
 	}
 
-	// Session retention and current type authorization are independent.
-	_, err = db.ExecContext(ctx, `DELETE FROM record_import_sessions
-		WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, sess.ID)
+	failed, err := repo.OpenPlatform.LeaseWebhookDelivery(ctx)
 	must(t, err)
+	if failed == nil || failed.SubscriptionID != hook.ID || failed.Event.Resource.ID != sess.ID {
+		t.Fatal("missing public import delivery")
+	}
+	must(t, repo.OpenPlatform.FinishWebhookDelivery(ctx, *failed, openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusGone}))
+
+	// A delayed import can finish shortly before its session expires.
+	_, err = db.ExecContext(ctx, `UPDATE record_import_sessions
+        SET created_at=now()-interval '8 days', expires_at=now()-interval '1 second'
+        WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, sess.ID)
+	must(t, err)
+	cleaned, err := importer.CleanupExpiredRecordImports(ctx)
+	must(t, err)
+	if cleaned != 1 {
+		t.Fatalf("cleaned %d sessions, want 1", cleaned)
+	}
 	checkSummary := func(want bool) {
 		t.Helper()
 		page, err := repo.OpenPlatform.EventSubscriptionEvents(ctx, eventActor(appActor), sub.ID, openplatformfixture.EventFeedQuery{})
@@ -258,6 +297,28 @@ func TestRecordImportWorkItemCreatedOriginAndSummaryEventOnPostgres(t *testing.T
 		}
 	}
 	checkSummary(true)
+	_, err = repo.OpenPlatform.ReplayWebhookDelivery(ctx, eventActor(appActor), hook.ID, failed.ID)
+	must(t, err)
+	replay, err := repo.OpenPlatform.LeaseWebhookDelivery(ctx)
+	must(t, err)
+	if replay == nil || replay.ID != failed.ID || replay.Event.ID != failed.Event.ID ||
+		replay.Event.Resource.ID != sess.ID || string(replay.Event.Data["createdRows"]) != "2" {
+		t.Fatal("cleanup changed the replayed import summary")
+	}
+	must(t, repo.OpenPlatform.FinishWebhookDelivery(ctx, *replay, openplatformfixture.WebhookDeliveryResult{StatusCode: http.StatusNoContent}))
+
+	// The manual creation follows the summary. A cursor immediately before
+	// the summary must expire instead of silently advancing to that creation.
+	prior, err := repo.OpenPlatform.EventSubscriptionEvents(ctx, eventActor(appActor), sub.ID, openplatformfixture.EventFeedQuery{Limit: 2})
+	must(t, err)
+	if len(prior.Items) != 2 || !prior.HasMore || len(feed.Items) != 4 || feed.Items[2].Resource.ID != sess.ID || feed.Items[3].Resource.ID != manual.ID {
+		t.Fatal("expected two imported creations, the summary, then a fresh creation")
+	}
+	_, err = db.ExecContext(ctx, `UPDATE event_outbox SET occurred_at=now()-interval '8 days'
+        WHERE tenant_id=$1 AND project_id=$2 AND event_id=$3`, admin.TenantID, project.ID, failed.Event.ID)
+	must(t, err)
+	_, err = repo.OpenPlatform.EventSubscriptionEvents(ctx, eventActor(appActor), sub.ID, openplatformfixture.EventFeedQuery{Cursor: prior.NextCursor})
+	assertImportErrorCode(t, err, http.StatusGone, "event_cursor_expired")
 	_, err = db.ExecContext(ctx, `UPDATE entity_types SET visibility='participants'
 		WHERE (tenant_id,project_id,id)=($1,$2,'bug')`, admin.TenantID, project.ID)
 	must(t, err)
@@ -537,6 +598,7 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 	})
 	must(t, err)
 	drainRecordImports(t, ctx, importer, 10)
+	assertTerminalImport(t, db, admin.TenantID, project.ID, okSess.ID)
 
 	assigneeInbox, err = notifications.MemberNotifications(ctx, testSubject(assignee), notificationfixture.MemberNotificationQuery{
 		Kind: "record_import_completed",
@@ -565,6 +627,7 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 	must(t, err)
 	canceled, err := importer.CancelRecordImport(ctx, importExportActorForTest(t, admin), project.ID, cancelSess.ID)
 	must(t, err)
+	assertTerminalImport(t, db, admin.TenantID, project.ID, cancelSess.ID)
 	if canceled.Status != importexport.RecordImportStatusCanceled || canceled.SkippedRows != 2 {
 		t.Fatalf("unexpected canceled session: %+v", canceled)
 	}

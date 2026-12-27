@@ -106,7 +106,7 @@ func (definitionProjectMemberCleanup) InvalidateMemberNodeVotes(ctx context.Cont
 	// The only emitted event is node_confirmations_revoked. Consent notices
 	// are written separately by InvalidateMemberNodeVotesTx.
 	ctx = notificationtx.WithWriter(ctx, notification.NodeConsentWriter())
-	return workitemdata.InvalidateMemberNodeVotesTx(ctx, tx, projectevents.AuditWriter{}, planningdata.NodeStartWriter(), memberCleanupActor(actor), projectID, memberID)
+	return workitemdata.InvalidateMemberNodeVotesTx(ctx, tx, projectevents.AuditWriter{Policies: definition.EventPoliciesTx}, planningdata.NodeStartWriter(), memberCleanupActor(actor), projectID, memberID)
 }
 
 func (definitionProjectMemberCleanup) ClearProjectRoleDefaultMember(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) error {

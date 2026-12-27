@@ -58,6 +58,7 @@ type recordTypeChangeExistingLink struct {
 type recordTypeChangeLinkMove struct {
 	link       workitembiz.Link
 	definition configmodel.Relation
+	peer       eventmodel.RecordFacts
 }
 
 type recordTypeChangePlan struct {
@@ -828,7 +829,9 @@ func planTypeChangeLinks(
 		seenTargetLinks[newLink] = true
 		sourceCounts[countKey{targetRel.ID, newLink.SourceID}]++
 		targetCounts[countKey{targetRel.ID, newLink.TargetID}]++
-		moved = append(moved, recordTypeChangeLinkMove{link: newLink, definition: targetRel})
+		moved = append(moved, recordTypeChangeLinkMove{link: newLink, definition: targetRel,
+			peer: eventmodel.RecordFacts{ProjectID: projectID, ID: item.peerID, TypeID: item.peerTypeID, Archived: item.peerArchived, Values: item.peerValues},
+		})
 	}
 
 	dropped := make([]workitemmodel.RecordTypeChangeDroppedLink, 0, len(droppedCounts))
@@ -1441,7 +1444,11 @@ func (s *Service) applyRecordTypeChange(ctx context.Context, access recordAccess
 	}
 
 	for _, move := range plan.movedLinks {
-		if err := s.insertRecordLinkWithEvent(ctx, access, move.link, move.definition); err != nil {
+		edge := workitemmodel.LinkEvent{Link: move.link, Definition: move.definition, Source: eventRecord(projectID, after), Target: move.peer}
+		if edge.SourceID != after.ID {
+			edge.Source, edge.Target = edge.Target, edge.Source
+		}
+		if err := s.insertRecordLinkWithEvent(ctx, access, edge); err != nil {
 			return workitembiz.Record{}, err
 		}
 	}
@@ -1470,7 +1477,7 @@ func (s *Service) applyRecordTypeChange(ctx context.Context, access recordAccess
 	}
 	addEventWorkflows(eventData, before.WorkflowID, after.WorkflowID)
 	changes := recordContentChanges(before, after, fieldIDs)
-	if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, eventmodel.RecordTypeChangedEvent, recordResource(after), eventData, changes, nil); err != nil {
+	if err := s.writeEvent(ctx, tx, actor, projectID, eventmodel.RecordTypeChangedEvent, recordResource(after), eventData, changes, nil, writtenRecord(projectID, after)); err != nil {
 		return workitembiz.Record{}, err
 	}
 	if plan.targetFlow.NodeFlow != nil && len(plan.nodeState.Attempts) > 0 {

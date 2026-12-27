@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
@@ -25,6 +26,12 @@ type ResolvePreset func(ctx context.Context, tx *sql.Tx, revision int64, definit
 type PendingDateRuleOnCreateHooks struct {
 	Plan  func(ctx context.Context, actor workitemmodel.Actor, projectID string, input workitemmodel.CreateWorkItemInput, key string, resolve ResolvePreset) workitemmodel.DateRulePlan
 	Apply func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, record workitemmodel.Record, nodeFlow *configmodel.ProjectNodeFlow, plan workitemmodel.DateRulePlan, peersLocked bool) (workitemmodel.Record, error)
+}
+
+// CreatedDeliverable pairs the staged record with the persisted planning binding.
+type CreatedDeliverable struct {
+	Record  workitemmodel.Record
+	Binding event.ReviewFacts
 }
 
 // PlanDeliverableAndScheduleHooks owns task-template, deliverable generation,
@@ -59,8 +66,8 @@ type PlanDeliverableAndScheduleHooks struct {
 	RecordPlanDraftPermissions                   func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, projectEditor, writing bool, record workitemmodel.Record, flow *workitemmodel.RecordFlowSnapshot) (canEditDraft, canPublish bool, err error)
 	HasVisibleRecordPlan                         func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin bool, configRevision int64, record workitemmodel.Record) (bool, error)
 	RequireRecordPlanLivePublication             func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, projectEditor, writing bool, record workitemmodel.Record, flow *workitemmodel.RecordFlowSnapshot) error
-	TrimReviewElementDeliverableBinding          func(ctx context.Context, tx *sql.Tx, tenantID, projectID, deliverableID string, attempt int) error
-	PrepareAddReviewElementDeliverable           func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, source workitemmodel.Record, flowConfigRevision, workflowEpoch int64, node configmodel.ProjectWorkflowNode, elementKey string) (func(context.Context) (string, error), error)
+	TrimReviewElementDeliverableBinding          func(ctx context.Context, tx *sql.Tx, tenantID, projectID, deliverableID string, attempt int) (event.ReviewFacts, error)
+	PrepareAddReviewElementDeliverable           func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, source workitemmodel.Record, flowConfigRevision, workflowEpoch int64, node configmodel.ProjectWorkflowNode, elementKey string) (func(context.Context) (CreatedDeliverable, error), error)
 	ApplyCrossSpaceNodeSchedule                  func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, record workitemmodel.Record, nodeID string, expectedPlanRevision int64, schedule *workitemmodel.Schedule, audit CrossSpaceEventAudit) error
 }
 

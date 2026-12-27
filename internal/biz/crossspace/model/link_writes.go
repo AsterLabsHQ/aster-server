@@ -53,6 +53,7 @@ func (field CrossSpaceFieldLinkGuard) Validate() error {
 type LinkEvent struct {
 	// The locked relation belongs only to the producing transaction.
 	Relation        CrossSpaceRelation `json:"-"`
+	Source, Target  LinkRecord         `json:"-"`
 	RelationID      string             `json:"relationId"`
 	SourceProjectID string             `json:"sourceProjectId"`
 	SourceRecordID  string             `json:"sourceRecordId"`
@@ -93,6 +94,7 @@ type RelatedViewFieldAdjustment struct {
 // LinkRecord is the cross-space projection of a work item after its access has been checked.
 type LinkRecord struct {
 	CrossSpaceRecordEndpoint
+	EventValues    map[string]json.RawMessage `json:"-"`
 	FlowKey        string
 	BusinessLineID string
 	DraftValues    []byte

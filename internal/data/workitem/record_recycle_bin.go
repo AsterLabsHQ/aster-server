@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
@@ -312,26 +313,29 @@ func (s *Service) checkRecordRecycleChange(ctx context.Context, access recordAcc
 	return access.recycleDependencyError(err, "record_restore_blocked", "此工作项的依赖或配置需要处理，暂时无法恢复")
 }
 
-func (s *Service) writeRecordDeleted(ctx context.Context, access recordAccess, record workitembiz.Record) (int64, error) {
+func (s *Service) writeRecordDeleted(ctx context.Context, access recordAccess, record workitembiz.Record) (event.RecordFacts, error) {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	var deletedAt time.Time
 	var err error
 	record.Revision, deletedAt, err = (recordLifecycleWriter{effects: s.recordWrites}).MarkRecordDeletedTx(ctx, tx, actor.TenantID(), projectID, record.ID, record.Revision, actor.MemberID())
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, staleRecordRecycleRevision()
+		return event.RecordFacts{}, staleRecordRecycleRevision()
 	}
 	if err != nil {
-		return 0, err
+		return event.RecordFacts{}, err
 	}
 	if s.planningHooks.CleanupDeletedRecordPlanData != nil {
 		if err := s.planningHooks.CleanupDeletedRecordPlanData(ctx, tx, actor.TenantID(), projectID, record.ID); err != nil {
-			return 0, err
+			return event.RecordFacts{}, err
 		}
 	}
 	if err := s.removeRecordSearchDocuments(ctx, tx, actor.TenantID(), projectID, []string{record.ID}); err != nil {
-		return 0, err
+		return event.RecordFacts{}, err
 	}
-	return record.Revision, s.appendProjectEvent(ctx, tx, actor, projectID, recordDeletedEvent, recordResource(record), map[string]time.Time{"deletedAt": deletedAt.UTC()})
+	rows := writtenRecord(projectID, record)
+	rows.Record.DeletedAt = &deletedAt
+	return rows.Record, s.writeEvent(ctx, tx, actor, projectID, recordDeletedEvent, recordResource(record),
+		map[string]time.Time{"deletedAt": deletedAt.UTC()}, nil, nil, rows)
 }
 
 func (s *Service) writeRecordRecovered(ctx context.Context, access recordAccess, record workitembiz.Record) (workitembiz.RecordRecycleBinEntry, error) {
@@ -355,7 +359,9 @@ func (s *Service) writeRecordRecovered(ctx context.Context, access recordAccess,
 	if err := s.syncRecordSearchDocumentsBatch(ctx, tx, actor.TenantID(), projectID, []string{record.ID}); err != nil {
 		return workitembiz.RecordRecycleBinEntry{}, err
 	}
-	if err := s.appendProjectEvent(ctx, tx, actor, projectID, recordRecoveredEvent, recordResource(record), map[string]time.Time{"previousDeletedAt": entry.DeletedAt}); err != nil {
+	rows := writtenRecord(projectID, record)
+	rows.Record.RecoveredRevision = record.Revision
+	if err := s.writeEvent(ctx, tx, actor, projectID, recordRecoveredEvent, recordResource(record), map[string]time.Time{"previousDeletedAt": entry.DeletedAt}, nil, nil, rows); err != nil {
 		return workitembiz.RecordRecycleBinEntry{}, err
 	}
 	if s.planningHooks.PlanDeliverableAndSchedule.RecoverTrimmedReviewElement != nil {

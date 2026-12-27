@@ -297,25 +297,24 @@ func (s *Service) CancelRecordImport(ctx context.Context, actor importexportbiz.
 		if err != nil {
 			return importexportbiz.RecordImportSession{}, err
 		}
-		var canceledAt, finishedAt, updatedAt time.Time
-		if err := tx.QueryRowContext(ctx, `UPDATE record_import_sessions
+		completed, err := scanTerminalImport(tx.QueryRowContext(ctx, `UPDATE record_import_sessions
 			SET status = $4,
 				skipped_rows = skipped_rows + $5,
 				canceled_at = clock_timestamp(),
 				finished_at = clock_timestamp(),
 				updated_at = GREATEST(updated_at, clock_timestamp())
-			WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid
-			RETURNING canceled_at, finished_at, updated_at`,
-			actor.TenantID(), projectID, importID, RecordImportStatusCanceled, newlySkipped).Scan(&canceledAt, &finishedAt, &updatedAt); err != nil {
+			WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid`+returningImport,
+			actor.TenantID(), projectID, importID, RecordImportStatusCanceled, newlySkipped))
+		if err != nil {
 			return importexportbiz.RecordImportSession{}, err
 		}
-		result.Status = RecordImportStatusCanceled
-		result.SkippedRows += int(newlySkipped)
-		result.CanceledAt = &canceledAt
-		result.FinishedAt = &finishedAt
-		result.UpdatedAt = updatedAt
+		result.Status = completed.Status
+		result.SkippedRows = completed.SkippedRows
+		result.CanceledAt = completed.canceledAt
+		result.FinishedAt = completed.finishedAt
+		result.UpdatedAt = completed.updatedAt
 		if row.session.QueuedAt != nil {
-			if err := s.appendRecordImportCompletedEvent(ctx, tx, actor, projectID, result); err != nil {
+			if err := s.collaborators.Execution.AppendCompleted(ctx, tx, actor, projectID, completed.ImportFacts); err != nil {
 				return importexportbiz.RecordImportSession{}, err
 			}
 		}

@@ -10,6 +10,7 @@ import (
 	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	reviewmodel "github.com/AsterLabsHQ/aster-server/internal/biz/review/model"
+	webhookbiz "github.com/AsterLabsHQ/aster-server/internal/biz/webhook"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
@@ -48,6 +49,9 @@ func TestReviewIssueEventAndHistoryPrivacyOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 
+	webhook := privacyWebhook(t, repo, subscriber, openplatformbiz.CreateEventSubscriptionInput{
+		InstallationID: credential.Installation.ID, ProjectID: project.ID, EventTypes: []string{eventType},
+	})
 	raise := func(title string, attach bool) (string, string) {
 		t.Helper()
 		source, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
@@ -115,5 +119,22 @@ func TestReviewIssueEventAndHistoryPrivacyOnPostgres(t *testing.T) {
 	publishPrivacy("project", false)
 	if items := feed(); len(items) != 1 || items[0].Resource.ID != publicSource {
 		t.Fatalf("an initially private issue or restricted node escaped its emit snapshot: %+v", items)
+	}
+
+	job, err := repo.OpenPlatform.LeaseWebhookDelivery(ctx)
+	must(t, err)
+	if job == nil || job.Event.Resource.ID != publicSource {
+		t.Fatal("expected the public issue delivery")
+	}
+	must(t, repo.OpenPlatform.FinishWebhookDelivery(ctx, *job, webhookbiz.DeliveryResult{StatusCode: 400}))
+	retypeReviewSource(t, db, admin.TenantID, project.ID, publicSource)
+	_, err = repo.OpenPlatform.ReplayWebhookDelivery(ctx, testSubscriptionActor(t, subscriber), webhook.ID, job.ID)
+	requireDomainError(t, err, 404, "webhook_delivery_not_found")
+	fresh, _ := raise("New public source", false)
+	page, err := repo.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, subscriber), subscription.ID,
+		openplatformbiz.EventFeedQuery{Cursor: subscription.StartCursor, Limit: 1})
+	must(t, err)
+	if page.HasMore || len(page.Items) != 1 || page.Items[0].Resource.ID != fresh {
+		t.Fatalf("origin-ineligible issue affected pagination: %+v", page)
 	}
 }

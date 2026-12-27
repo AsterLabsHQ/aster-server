@@ -15,7 +15,7 @@
 | `openplatform` | 应用、安装、项目授权、订阅、Webhook 投递与管理审计 | 项目业务授权仍走域的权限点。订阅和投递按授权代际与当前可披露事实裁剪。 [安装授权](../../internal/data/openplatform/application_grants.go) · [订阅](../../internal/data/openplatform/event_subscriptions.go) |
 | `importexport` | 导入配置与会话、行映射/错误、运行态批次与回执、后台导出 | 调用共享工作项创建用例，支持逐行保存点与成员或安装的范围证明。 [导入执行](../../internal/data/importexport/worker.go) · [导出](../../internal/data/importexport/exports.go) |
 | `search` / `views` | 搜索文档和最近访问；视图配置（含快捷筛选）、度量/全景等投影定义、工作项状态时段 | 搜索和分析按只读查询层组织，行/字段权限、受众与排序在查询前收拢。视图/索引的业务维护由本域写路径承担。 [搜索](../../internal/data/query/search/service.go) · [全景](../../internal/data/query/panorama/service.go) |
-| `event` / `outbox` / 技术设施 | 审计、业务事件日志、消息发件与收件、迁移及平台基础能力 | `authz` 与事件协议为共享内核。各域在写事务中提供事实，`event` 按目录计算[客户快照](../../internal/biz/event/snapshot.go)。项目事件用例协调写入与生产回调。 [事件日志](../../internal/data/outbox/outbox.go#L48) · [消息中继](../../internal/data/outbox/message_relay.go) |
+| `event` / `outbox` / 技术设施 | 审计、业务事件日志、消息发件与收件、迁移及平台基础能力 | `authz` 与事件协议为共享内核。各域在写事务中提供事实，`event` 按目录计算[客户快照](../../internal/biz/event/snapshot.go)。项目事件用例协调写入与生产回调。 [事件日志](../../internal/data/outbox/outbox.go) · [消息中继](../../internal/data/outbox/message_relay.go) |
 
 ## 三条交互通道
 
@@ -23,7 +23,7 @@
 |---|---|---|
 | 同步命令编排 | `service` → `biz` 用例 → 各域仓储接口。按[命令一致性表](command-consistency.md)和[写归属](table-ownership.yaml)核对租户、应用或成员权限、锁序、保存点与回滚范围。各域只写自己的表。需原子提交的跨域操作在同一 PG 事务中调用所属域命令，一并提交业务、审计与发件箱。 | 导入 → 工作项创建 → 生成计划交付物。节点完成 → 评审/计划门禁 → 工作项节点台账。跨空间同步 → 双端验证 → 目标命令。 [导入](../../internal/data/importexport/worker.go#L816) · [节点](../../internal/data/workitem/record_node_runtime.go#L858) · [写回](../../internal/data/crossspace/worker.go#L275) |
 | 只读查询投影 | `service` → `biz/query` 读取接口 → `data/query` 实现。先按主体、租户和授权范围裁剪，再排序、分页或聚合，保留稳定游标/投影修订。查询之间共享谓词，域的写事务保留当前数据验证。 | 项目列表、树形、全景、搜索、工作项预设、迭代列表与报告、多工作项历史及跨项目查询。 [项目读取接口](../../internal/biz/query/workitem/project.go) · [工作项预设](../../internal/data/query/workitem/presets.go) · [迭代](../../internal/data/query/workitem/sprints.go) · [多工作项历史](../../internal/data/query/workitem/history.go) · [列表](../../internal/data/query/workitem/query_sql.go) · [树形](../../internal/data/query/views/tree_sql.go) · [搜索](../../internal/data/query/search/records_sql.go) |
-| 异步领域事件 | 业务命令 → 审计/事务发件协议 → 通知、自动化、开放平台等各自消费者。按[事件契约](../../api/events.md)和[任务租约](background-jobs.md#租约和失败)核对顺序、幂等键、租约和失败恢复位置。事件可见范围与排序的调整单独验收。 | 项目事件用例[收集事实](../../internal/data/projectevents/facts.go)，将审计、内部事件和可公开的快照一并写入，再调用原生业务生产器。项目和空间事件在提交前按作用域分配日志序号。订阅补拉、Webhook 和自动化按项目内提交顺序读取。 [事务内事件编排](../../internal/data/projectevents/service.go#L66) · [发件与取号](../../internal/data/outbox/outbox.go#L145) · [消费水位](lock-and-cursor-map.md#水位排序锚点及恢复语义) |
+| 异步领域事件 | 业务命令 → 审计/事务发件协议 → 通知、自动化、开放平台等各自消费者。按[事件契约](../../api/events.md)和[任务租约](background-jobs.md#租约和失败)核对顺序、幂等键、租约和失败恢复位置。事件可见范围与排序的调整单独验收。 | 项目事件用例[收集事实](../../internal/data/projectevents/facts.go)，将审计、内部事件和可公开的快照一并写入，再调用原生业务生产器。项目和空间事件在提交前按作用域分配日志序号。订阅补拉、Webhook 和自动化按项目内提交顺序读取。 [事务内事件编排](../../internal/data/projectevents/service.go) · [发件与取号](../../internal/data/outbox/outbox.go) · [消费水位](lock-and-cursor-map.md#水位排序锚点及恢复语义) |
 
 [迭代燃尽](../../internal/data/query/workitem/burndown.go)是 `workitem → insights` 的只读查询。工作项服务先按当前成员的历史行权限筛选 `sprint_scope_entries`，再在同一快照内读取这些工作项的 `metric_work_item_status_spans` 和项目的 `metric_status_span_progress`。[状态时段任务](../../internal/data/views/status_spans.go)仍由 `insights` 的 `views` 域维护，沿用创建、状态变化、流程迁移、类型变化、终止和恢复事件。授权范围见[服务数据库授权](architecture-guard.md#服务数据库授权)。
 

@@ -87,11 +87,11 @@ type RecordPipeline interface {
 	ProjectRecordNodeAssigneesTx(ctx context.Context, tx *sql.Tx, access workitemmodel.AccessContext, record workitemmodel.Record, flow workitemmodel.RecordFlowSnapshot, result *workitemmodel.RecordNodeFlow) error
 	ReconcileDeliverableAutomaticNodesTx(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, recordIDs ...string) (map[string]bool, error)
 	ReconcileDeliverableNodesWithCauseEvidenceTx(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, evidence workitemmodel.DeliverableCauseEvidence, recordIDs ...string) (map[string]bool, error)
-	InsertInitialRecordLinksTx(ctx context.Context, tx *sql.Tx, access workitemmodel.AccessContext, links []workitemmodel.Link, newRecords map[string]struct{}, newParentID string, publicationRevision int64) ([]workitemmodel.Link, error)
-	InsertRecordLinkWithEventTx(ctx context.Context, tx *sql.Tx, access workitemmodel.AccessContext, link workitemmodel.Link, definition configmodel.Relation) error
+	InsertInitialRecordLinksTx(ctx context.Context, tx *sql.Tx, access workitemmodel.AccessContext, links []workitemmodel.Link, newRecords map[string]struct{}, newParentID string, publicationRevision int64) ([]workitemmodel.LinkEvent, error)
+	InsertRecordLinkWithEventTx(ctx context.Context, tx *sql.Tx, access workitemmodel.AccessContext, link workitemmodel.LinkEvent) error
 	DeleteAuthorizedLinkTx(ctx context.Context, tx *sql.Tx, access workitemmodel.AccessContext, link workitemmodel.Link, revision int64) error
 	ValidateLinkTx(ctx context.Context, tx *sql.Tx, access workitemmodel.AccessContext, link workitemmodel.Link, creating bool) (configmodel.Relation, error)
-	ValidateLinkDefinitionTx(ctx context.Context, tx *sql.Tx, access workitemmodel.AccessContext, link workitemmodel.Link, creating bool) (configmodel.Relation, error)
+	ValidateLinkDefinitionTx(ctx context.Context, tx *sql.Tx, access workitemmodel.AccessContext, link workitemmodel.Link, creating bool) (workitemmodel.LinkEvent, error)
 	WriteRecordNodeAssigneesTx(ctx context.Context, tx *sql.Tx, access workitemmodel.AccessContext, record *workitemmodel.Record, nodeID string, before, members []string, state *workitemmodel.RecordNodeState, current int, phase string) error
 	LoadWorkItemRevisionsTx(ctx context.Context, tx *sql.Tx, access workitemmodel.AccessContext, recordIDs []string, activeOnly bool) (map[string]workitemmodel.WorkItemRevision, error)
 	RequireWorkItemRevisionTx(ctx context.Context, tx *sql.Tx, access workitemmodel.AccessContext, recordID string, expected workitemmodel.WorkItemRevision) error

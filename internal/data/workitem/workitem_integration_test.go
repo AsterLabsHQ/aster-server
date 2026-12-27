@@ -193,12 +193,12 @@ func TestWorkItemDomainCollabLifecycleOnPostgres(t *testing.T) {
 		platformdb.NewTxManager(db), workitemfixture.RecordWrites(),
 		workitem.WithSearchWriter(searchSpy),
 		workitem.WithFileStore(store),
-		workitem.WithProjectEvents(workitemtx.ProjectEventWriterFunc(func(
-			_ context.Context, _ *sql.Tx, _ workitemmodel.Actor, _ string, eventType string, _ workitemmodel.ProjectEventResource, _ any,
+		workitem.WithProjectEvents(func(
+			_ context.Context, _ *sql.Tx, _ workitemmodel.Actor, _ string, eventType string, _ workitemmodel.ProjectEventResource, _ any, _ workitemtx.EventDetails,
 		) error {
 			events = append(events, eventType)
 			return nil
-		})),
+		}),
 	)
 
 	// 1. Comments + @-mentions + idempotency + direct search indexing
@@ -392,12 +392,12 @@ func TestWorkItemDomainLinksLifecycleOnPostgres(t *testing.T) {
 	var events []string
 	svc := workitem.NewService(
 		platformdb.NewTxManager(db), workitemfixture.RecordWrites(),
-		workitem.WithProjectEvents(workitemtx.ProjectEventWriterFunc(func(
-			_ context.Context, _ *sql.Tx, _ workitemmodel.Actor, _ string, eventType string, _ workitemmodel.ProjectEventResource, _ any,
+		workitem.WithProjectEvents(func(
+			_ context.Context, _ *sql.Tx, _ workitemmodel.Actor, _ string, eventType string, _ workitemmodel.ProjectEventResource, _ any, _ workitemtx.EventDetails,
 		) error {
 			events = append(events, eventType)
 			return nil
-		})),
+		}),
 	)
 
 	// 1. CreateLink + ListRecordLinks + ReplaceLink with idempotency replay and mismatch rejection

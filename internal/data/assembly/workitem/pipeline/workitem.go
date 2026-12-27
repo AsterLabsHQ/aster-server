@@ -65,7 +65,7 @@ func NewWorkItemService(tx *platformdb.TxManager, crossSpace crossspacetx.Hooks,
 		workitemdata.WithRecordCreation(creation),
 		workitemdata.WithRecordFlowWriter(definition.RecordFlowWriter()),
 		workitemdata.WithReviewWriter(reviews),
-		workitemdata.WithProjectEvents(newProjectEvents(crossSpace)),
+		workitemdata.WithProjectEvents(newProjectEvents(crossSpace).AppendRecordEvent),
 		workitemdata.WithLinkCollaborators(workitemtx.LinkCollaborators{
 			QueryDetailTree:                   queryviews.QueryDetailTreeTx,
 			RequireDeliverableLinkPublication: planningSvc.RequireDeliverableLinkPublication,
