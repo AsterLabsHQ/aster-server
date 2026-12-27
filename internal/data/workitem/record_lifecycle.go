@@ -153,7 +153,7 @@ func (s *Service) writeLifecycleChange(ctx context.Context, access recordAccess,
 	if err != nil {
 		return workitembiz.Record{}, err
 	}
-	if err := s.appendProjectEvent(ctx, access.tx, access.actor, access.projectID, eventType, recordResource(result), map[string]time.Time{dateField: eventDate}); err != nil {
+	if err := s.writeEvent(ctx, access.tx, access.actor, access.projectID, eventType, recordResource(result), map[string]time.Time{dateField: eventDate}, nil, nil, writtenRecord(access.projectID, result)); err != nil {
 		return workitembiz.Record{}, err
 	}
 	return result, nil
@@ -379,7 +379,7 @@ func (s *Service) executeRecordTermination(ctx context.Context, access recordAcc
 	if note != "" {
 		eventData["note"] = note
 	}
-	if err := s.appendProjectEvent(ctx, tx, actor, projectID, eventmodel.RecordTerminatedEvent, recordResource(result), eventData); err != nil {
+	if err := s.writeEvent(ctx, tx, actor, projectID, eventmodel.RecordTerminatedEvent, recordResource(result), eventData, nil, nil, writtenRecord(projectID, result)); err != nil {
 		return workitembiz.Record{}, err
 	}
 	if err := s.reconcileClosedReviewIssues(ctx, access, record.ID); err != nil {
@@ -464,7 +464,7 @@ func (s *Service) ResumeRecord(ctx context.Context, actor workitembiz.Actor, pro
 		if note != "" {
 			eventData["note"] = note
 		}
-		if err := s.appendProjectEvent(ctx, tx, actor, projectID, eventmodel.RecordResumedEvent, recordResource(result), eventData); err != nil {
+		if err := s.writeEvent(ctx, tx, actor, projectID, eventmodel.RecordResumedEvent, recordResource(result), eventData, nil, nil, writtenRecord(projectID, result)); err != nil {
 			return err
 		}
 		if result.Freeze == nil {
@@ -573,7 +573,7 @@ func (s *Service) setRecordFrozen(ctx context.Context, actor workitembiz.Actor, 
 		if err != nil {
 			return err
 		}
-		if err := s.appendProjectEvent(ctx, tx, actor, projectID, eventType, recordResource(result), eventData); err != nil {
+		if err := s.writeEvent(ctx, tx, actor, projectID, eventType, recordResource(result), eventData, nil, nil, writtenRecord(projectID, result)); err != nil {
 			return err
 		}
 		if !frozen && result.Termination == nil {

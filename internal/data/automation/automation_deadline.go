@@ -7,6 +7,7 @@ import (
 	"time"
 
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	"github.com/AsterLabsHQ/aster-server/internal/data/jobs"
 )
 
@@ -21,9 +22,7 @@ const automationDeadlinePublicTypeSQL = `project_public_record_type_allows(kind.
 const automationDeadlinePublicDateFieldSQL = `field.kind = 'date' AND project_public_field_allows(field.read_role_ids, field.read_group_ids)`
 
 // The candidate must be visible to the public execution audience of its joined type.
-const automationScheduledAudienceSQL = `project_public_record_allows(
-    item.tenant_id, item.project_id, item.id, item.created_by_member_id,
-    item.attributes, kind.visibility, kind.read_group_ids, kind.visibility_rules)`
+const automationScheduledAudienceSQL = authzsql.PublicItemAudience
 
 var automationExecutorScopes = automationmodel.ExecutorScopes()
 

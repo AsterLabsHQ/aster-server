@@ -140,7 +140,7 @@ type StagedRecordCreation struct {
 	Record            Record
 	IsTask            bool
 	ConfigRevision    int64
-	InitialLinks      []Link
+	InitialLinks      []LinkEvent
 	DeliverableBudget *int
 	Handle            any
 }

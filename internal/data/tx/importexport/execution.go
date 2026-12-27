@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 
+	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	importexportmodel "github.com/AsterLabsHQ/aster-server/internal/biz/importexport/model"
 )
 
@@ -25,7 +26,7 @@ type ExecutionCollaborators struct {
 	LockApplicationInstallation        func(context.Context, *sql.Tx, importexportmodel.Actor) (LockedInstallation, error)
 	RequireApplicationExecutionSession func(context.Context, string) error
 	LockBatchErrorProjectScope         func(context.Context, *sql.Tx, string, string) (bool, error)
-	AppendCompleted                    func(context.Context, *sql.Tx, importexportmodel.Actor, string, importexportmodel.Completion) error
+	AppendCompleted                    func(context.Context, *sql.Tx, importexportmodel.Actor, string, eventmodel.ImportFacts) error
 }
 
 // QueuedAuthorization is the durable actor and project grant snapshot from an

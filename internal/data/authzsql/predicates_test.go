@@ -56,7 +56,8 @@ func TestRowVisibilityKeepsLifecycleAndAudienceDistinct(t *testing.T) {
 		})
 	}
 	public := PublicRowVisible(record, NotDeleted)
-	if !strings.HasPrefix(public, "(r.deleted_at IS NULL AND EXISTS (") || !strings.Contains(public, "project_public_record_allows(") ||
+	if !strings.HasPrefix(public, "(r.deleted_at IS NULL AND EXISTS (") || !strings.Contains(public, "project_public_record_type_allows(") ||
+		!strings.Contains(public, "project_record_visibility_rule_matches(r.attributes, public_rule.rule)") ||
 		strings.Contains(public, "r.archived_at") {
 		t.Fatalf("public snapshot lost archived readable records: %s", public)
 	}

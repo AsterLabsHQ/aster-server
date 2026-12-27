@@ -66,9 +66,11 @@ func TypeAudience(record, entityType Alias, member Value) string {
 // PublicAudience tests a joined current type's public audience. The caller
 // must join the record's type in the same tenant and project.
 func PublicAudience(record, entityType Alias) string {
-	return fmt.Sprintf(`project_public_record_allows(
-		%[1]s.tenant_id, %[1]s.project_id, %[1]s.id, %[1]s.created_by_member_id,
-		%[1]s.attributes, %[2]s.visibility, %[2]s.read_group_ids, %[2]s.visibility_rules)`, record.sql(), entityType.sql())
+	preventShadow(record, "public_rule")
+	preventShadow(entityType, "public_rule")
+	return fmt.Sprintf(`(project_public_record_type_allows(%[2]s.visibility, %[2]s.read_group_ids)
+        AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(%[2]s.visibility_rules) AS public_rule(rule)
+            WHERE project_record_visibility_rule_matches(%[1]s.attributes, public_rule.rule)))`, record.sql(), entityType.sql())
 }
 
 // PublicRowVisible is used for shared projections with a public read audience.

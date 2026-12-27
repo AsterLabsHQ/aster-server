@@ -643,6 +643,17 @@ func checkServiceStartup(t *testing.T, db *sql.DB, provision string) {
 		pools[service] = openRole(t, "aster_"+service+"_runtime")
 	}
 	relay := openRole(t, "aster_relay_runtime")
+	t.Run("insert-only project audit", func(t *testing.T) {
+		for _, service := range []string{"identity", "insights"} {
+			var ok bool
+			must(t, pools[service].QueryRowContext(t.Context(), `SELECT has_table_privilege('audit_events','INSERT')
+                AND NOT has_any_column_privilege('audit_events','SELECT, UPDATE')
+                AND NOT has_table_privilege('audit_events','DELETE, TRUNCATE')`).Scan(&ok))
+			if !ok {
+				t.Errorf("%s must have insert-only audit access", service)
+			}
+		}
+	})
 	t.Run("message inbox privileges", func(t *testing.T) {
 		check := func(pool *sql.DB, collector bool) {
 			t.Helper()

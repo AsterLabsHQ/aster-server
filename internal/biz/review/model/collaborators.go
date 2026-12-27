@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
+	"github.com/AsterLabsHQ/aster-server/internal/biz/event"
 )
 
 // ErrReviewIssueNeedsExclusiveProject requests a new transaction for graph-affecting issue creation.
@@ -41,7 +43,7 @@ type PreparedReviewElementTrim struct {
 // inside the caller's transaction around inserting the record_review_issues receipt.
 type PreparedReviewIssueRecord struct {
 	StageRecordAndLinks func(ctx context.Context) (issueRecordID string, err error)
-	FinishAndEmitEvent  func(ctx context.Context) error
+	FinishAndEmitEvent  func(ctx context.Context, binding event.ReviewFacts) error
 }
 
 // ReviewNodeWriteScope holds the locked project, source record, and active node context

@@ -198,12 +198,13 @@ func TestRecordWorkflowMigrationBatchOnPostgres(t *testing.T) {
 		t.Fatalf("creation schema pin was overwritten or workflow pin not advanced: %d %d", initialPin, currentPin)
 	}
 	var publicBody []byte
-	must(t, db.QueryRowContext(ctx, `SELECT customer_payload FROM event_outbox
+	var eventRevision int64
+	must(t, db.QueryRowContext(ctx, `SELECT customer_payload,(payload #>> '{resource,revision}')::bigint FROM event_outbox
 		WHERE tenant_id=$1 AND project_id=$2 AND event_type='work_item.workflow_migrated'
-		AND payload #>> '{resource,id}'=$3`, owner.TenantID, project.ID, nodeRecord.ID).Scan(&publicBody))
+		AND payload #>> '{resource,id}'=$3`, owner.TenantID, project.ID, nodeRecord.ID).Scan(&publicBody, &eventRevision))
 	var publicEvent eventmodel.SubscriptionEvent
 	must(t, json.Unmarshal(publicBody, &publicEvent))
-	if publicEvent.Resource.ID != nodeRecord.ID || publicEvent.Resource.Revision != oldFlow.Revision+1 ||
+	if publicEvent.Resource.ID != nodeRecord.ID || publicEvent.Resource.Revision != 0 || eventRevision != oldFlow.Revision+1 ||
 		len(publicEvent.Data) != 4 || string(publicEvent.Data["workflowId"]) != `"delivery-flow"` ||
 		len(publicEvent.Data["nodeChanges"]) != 0 || len(publicEvent.Data["roleChanges"]) != 0 {
 		t.Fatalf("customer event failed to project safe migration metadata: %s", publicBody)

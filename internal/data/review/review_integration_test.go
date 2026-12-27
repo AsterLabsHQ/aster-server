@@ -18,6 +18,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	reviewbiz "github.com/AsterLabsHQ/aster-server/internal/biz/review"
 	reviewmodel "github.com/AsterLabsHQ/aster-server/internal/biz/review/model"
@@ -223,7 +224,10 @@ func TestReviewDomainLifecycleGatesAndNonInterferenceOnPostgres(t *testing.T) {
 							}
 							return issueID, nil
 						},
-						FinishAndEmitEvent: func(_ context.Context) error {
+						FinishAndEmitEvent: func(_ context.Context, binding event.ReviewFacts) error {
+							if binding.SourceID != recID || binding.ChildID != issueID || binding.NodeID != nodeID || binding.OriginRevision <= 0 {
+								t.Fatal("issue callback lost the persisted binding")
+							}
 							if issueFailure != nil {
 								return issueFailure
 							}

@@ -219,6 +219,16 @@ func (access recordAccess) requireReviewNodeAuthority(ctx context.Context, recor
 
 func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow recordFlowSnapshot, projectRevision int64) reviewmodel.ReviewNodeWriteScope {
 	tx, actor, tenantID, projectID := scope.tx, scope.actor, scope.actor.TenantID(), scope.projectID
+	var deliverable eventmodel.RecordFacts
+	var elementBinding eventmodel.ReviewFacts
+	reviewRows := func(source workitemmodel.Record, child eventmodel.RecordFacts, binding eventmodel.ReviewFacts) workitemtx.EventRecords {
+		rows := writtenRecord(projectID, source)
+		rows.Record.FlowRevision = scope.flowConfigRevision
+		rows.Related = child
+		rows.Binding = binding
+		rows.ReviewNode = eventmodel.NodeFact{ID: scope.node.ID, Restricted: scope.node.Restricted}
+		return rows
+	}
 	var issueConfig *reviewmodel.ReviewIssueConfig
 	if scope.node.Issues != nil {
 		issueConfig = &reviewmodel.ReviewIssueConfig{
@@ -261,16 +271,20 @@ func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow rec
 			}
 			return reviewmodel.PreparedReviewElementTrim{
 				TrimBinding: func(ctx context.Context) error {
-					if trim := s.planningHooks.PlanDeliverableAndSchedule.TrimReviewElementDeliverableBinding; trim != nil {
-						return trim(ctx, tx, tenantID, projectID, deliverableID, scope.attempt)
+					trim := s.planningHooks.PlanDeliverableAndSchedule.TrimReviewElementDeliverableBinding
+					if trim == nil {
+						return errors.New("review element binding writer is required")
 					}
-					return nil
+					var err error
+					elementBinding, err = trim(ctx, tx, tenantID, projectID, deliverableID, scope.attempt)
+					return err
 				},
 				DeleteDeliverable: func(ctx context.Context) error {
 					if err := s.checkRecordRecycleChange(ctx, scope.recordAccess, child, recordDeleteAction, nil, nil); err != nil {
 						return err
 					}
-					_, err := s.writeRecordDeleted(ctx, scope.recordAccess, child)
+					var err error
+					deliverable, err = s.writeRecordDeleted(ctx, scope.recordAccess, child)
 					return err
 				},
 			}, nil
@@ -284,7 +298,15 @@ func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow rec
 			if err != nil {
 				return reviewmodel.PreparedReviewElementAdd{}, err
 			}
-			return reviewmodel.PreparedReviewElementAdd{CreateDeliverable: create}, nil
+			return reviewmodel.PreparedReviewElementAdd{CreateDeliverable: func(ctx context.Context) (string, error) {
+				child, err := create(ctx)
+				if err != nil {
+					return "", err
+				}
+				elementBinding = child.Binding
+				deliverable = eventRecord(projectID, child.Record)
+				return child.Record.ID, nil
+			}}, nil
 		},
 		FinalizeReviewElementWrite: func(ctx context.Context, eventType, deliverableID string) (json.RawMessage, error) {
 			source := scope.source
@@ -293,9 +315,9 @@ func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow rec
 			if err != nil {
 				return nil, err
 			}
-			if err := s.appendProjectEvent(ctx, tx, actor, projectID, eventType, recordResource(source), map[string]string{
+			if err := s.writeEvent(ctx, tx, actor, projectID, eventType, recordResource(source), map[string]string{
 				"workflowId": source.WorkflowID, "nodeId": scope.node.ID, "deliverableId": deliverableID,
-			}); err != nil {
+			}, nil, nil, reviewRows(source, deliverable, elementBinding)); err != nil {
 				return nil, err
 			}
 			if _, err := s.reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, source.ID, deliverableID); err != nil {
@@ -340,7 +362,7 @@ func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow rec
 				}
 			}
 			var staged recordCreation
-			var initialLinks []workitembiz.Link
+			var initialLinks []workitemmodel.LinkEvent
 			return reviewmodel.PreparedReviewIssueRecord{
 				StageRecordAndLinks: func(ctx context.Context) (string, error) {
 					var err error
@@ -354,7 +376,7 @@ func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow rec
 					}
 					return staged.Record.ID, nil
 				},
-				FinishAndEmitEvent: func(ctx context.Context) error {
+				FinishAndEmitEvent: func(ctx context.Context, binding eventmodel.ReviewFacts) error {
 					if err := s.finishRecordWithInitialLinks(ctx, scope.recordAccess, staged, initialLinks); err != nil {
 						return err
 					}
@@ -364,9 +386,9 @@ func (s *Service) bindReviewNodeWriteScope(scope recordReviewNodeScope, flow rec
 					if err != nil {
 						return err
 					}
-					if err := s.appendProjectEvent(ctx, tx, actor, projectID, eventmodel.RecordReviewIssueRaisedEvent, recordResource(source), recordReviewIssueEventData{
+					if err := s.writeEvent(ctx, tx, actor, projectID, eventmodel.RecordReviewIssueRaisedEvent, recordResource(source), recordReviewIssueEventData{
 						WorkflowID: source.WorkflowID, NodeID: scope.node.ID, IssueRecordID: staged.Record.ID,
-					}); err != nil {
+					}, nil, nil, reviewRows(source, eventRecord(projectID, staged.Record), binding)); err != nil {
 						return err
 					}
 					_, err = s.reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, staged.Record.ID)

@@ -677,7 +677,7 @@ func (scope recordWorkflowMigrationScope) persistEntry(ctx context.Context, entr
 	if err := scope.moveReviewIssueGates(ctx, entry); err != nil {
 		return err
 	}
-	if err := scope.service.appendProjectEvent(ctx, tx, actor, projectID, "work_item.workflow_migrated", recordResource(entry.after), data); err != nil {
+	if err := scope.service.writeEvent(ctx, tx, actor, projectID, "work_item.workflow_migrated", recordResource(entry.after), data, nil, nil, writtenRecord(projectID, entry.after)); err != nil {
 		return err
 	}
 	revoked, err := revokePendingCosignIntentsTx(ctx, tx, actor.TenantID(), projectID, entry.after.ID, "", 0, "workflow_migrated")

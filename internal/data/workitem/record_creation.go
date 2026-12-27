@@ -25,7 +25,7 @@ type RecordCreation struct {
 	dateRuleProjectsLocked bool
 
 	creation     recordCreation
-	initialLinks []workitembiz.Link
+	initialLinks []workitemmodel.LinkEvent
 }
 
 func WithRecordCreation(command *workitembiz.CreationUsecase) Option {

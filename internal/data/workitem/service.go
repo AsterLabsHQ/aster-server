@@ -35,8 +35,6 @@ type (
 	Member                         = workitemmodel.Member
 	RecordCommentMentionEventData  = workitemmodel.RecordCommentMentionEventData
 	ProjectEventResource           = workitemmodel.ProjectEventResource
-	ProjectEventWriter             = workitemtx.ProjectEventWriter
-	ProjectEventWriterFunc         = workitemtx.ProjectEventWriterFunc
 	CreateRecordInitialLink        = workitemmodel.CreateRecordInitialLink
 	RecordFormWorkflow             = workitemmodel.RecordFormWorkflow
 	RecordLinkViewColumn           = workitemmodel.RecordLinkViewColumn
@@ -87,7 +85,7 @@ func WithSearchWriter(writer searchtx.Writer) Option {
 
 // WithProjectEvents connects project-scoped audit, outbox, and follower/mention
 // notification side effects inside the caller's write transaction.
-func WithProjectEvents(writer workitemtx.ProjectEventWriter) Option {
+func WithProjectEvents(writer workitemtx.RecordEventWriter) Option {
 	return func(s *Service) { s.projectEvents = writer }
 }
 
@@ -162,7 +160,7 @@ type Service struct {
 	recordFlowWriter   definitiontx.ProjectRecordFlowWriter
 	reviewWriter       reviewtx.Writer
 	crossSpaceHooks    crossspacetx.Hooks
-	projectEvents      workitemtx.ProjectEventWriter
+	projectEvents      workitemtx.RecordEventWriter
 	linkCollaborators  workitemtx.LinkCollaborators
 	planningHooks      workitemtx.PlanningHooks
 	notificationIntent workitemtx.NotificationIntentReader
@@ -222,19 +220,18 @@ func ProjectRoleDefaultCollaborator() configmodeltx.ProjectRoleDefaultCollaborat
 }
 
 func (s *Service) appendProjectEvent(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, eventType string, resource ProjectEventResource, data any) error {
-	return s.appendProjectEventWithChanges(ctx, tx, actor, projectID, eventType, resource, data, nil, nil)
+	return s.writeEvent(ctx, tx, actor, projectID, eventType, resource, data, nil, nil, workitemtx.EventRecords{})
 }
 
-func (s *Service) appendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, eventType string,
-	resource ProjectEventResource, data any, changes []RecordHistoryChange, syncAudit workitemtx.CrossSpaceEventAudit,
+func (s *Service) writeEvent(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, eventType string,
+	resource ProjectEventResource, data any, changes []RecordHistoryChange, syncAudit workitemtx.CrossSpaceEventAudit, records workitemtx.EventRecords,
 ) error {
 	if s.projectEvents == nil {
 		return nil
 	}
-	if extended, ok := s.projectEvents.(workitemtx.ProjectEventWriterWithChanges); ok {
-		return extended.AppendProjectEventWithChanges(ctx, tx, actor, projectID, eventType, resource, data, changes, syncAudit)
-	}
-	return s.projectEvents.AppendProjectEvent(ctx, tx, actor, projectID, eventType, resource, data)
+	return s.projectEvents(ctx, tx, actor, projectID, eventType, resource, data, workitemtx.EventDetails{
+		Changes: changes, Audit: syncAudit, Records: records,
+	})
 }
 
 func recordResource(record workitembiz.Record) ProjectEventResource {
@@ -300,7 +297,7 @@ func (s *Service) reviewWriterFor(ctx context.Context) reviewtx.Writer {
 	return s.reviewWriter
 }
 
-func (s *Service) appendLinkEvent(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, eventType string, link workitembiz.Link) error {
+func (s *Service) appendLinkEvent(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, eventType string, link workitemmodel.LinkEvent) error {
 	resource := ProjectEventResource{
 		Type: "record_link",
 		ID:   eventmodel.RecordLinkResourceID(actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID),

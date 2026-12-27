@@ -42,9 +42,6 @@ type (
 	ProjectRoleDefaultBindings             = workitembiz.ProjectRoleDefaultBindings
 	ReplaceProjectRoleDefaultBindingsInput = workitembiz.ReplaceProjectRoleDefaultBindingsInput
 	ProjectEventResource                   = workitemdata.ProjectEventResource
-	ProjectEventWriter                     = workitemdata.ProjectEventWriter
-	ProjectEventWriterFunc                 = workitemdata.ProjectEventWriterFunc
-	ProjectEventWriterWithChanges          = workitemtx.ProjectEventWriterWithChanges
 	PlanningHooks                          = workitemdata.PlanningHooks
 	WorkItemRevision                       = workitembiz.WorkItemRevision
 	Link                                   = workitembiz.Link

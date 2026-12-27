@@ -15,6 +15,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
@@ -46,13 +47,13 @@ func (s *Service) BatchCreateRecordLinksFromView(ctx context.Context, actor work
 		}
 		// All targets use the selected relation. Check permissions before any new
 		// link can change record visibility for another target in the selection.
-		var definition configmodel.Relation
+		checked := make([]workitemmodel.LinkEvent, len(links))
 		for i, recordID := range recordIDs {
 			if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
 				return err
 			}
 			link := view.link(anchorID, recordID)
-			definition, err = validateLinkDefinition(ctx, access, link, true)
+			checked[i], err = validateLinkDefinition(ctx, access, link, true)
 			if err != nil {
 				return err
 			}
@@ -64,8 +65,8 @@ func (s *Service) BatchCreateRecordLinksFromView(ctx context.Context, actor work
 			}
 			links[i] = link
 		}
-		for _, link := range links {
-			if err := s.insertRecordLinkWithEvent(ctx, access, link, definition); err != nil {
+		for _, link := range checked {
+			if err := s.insertRecordLinkWithEvent(ctx, access, link); err != nil {
 				return err
 			}
 		}
@@ -195,9 +196,9 @@ func (s *Service) runLocalRelatedViewAttach(ctx context.Context, actor workitemb
 				return err
 			}
 		}
-		var definition configmodel.Relation // Every link uses the selected source's relation.
+		checked := make([]workitemmodel.LinkEvent, len(links))
 		for i, recordID := range recordIDs {
-			definition, err = s.authorizeLocalRelatedViewAttach(ctx, access, revision, recordID, links[i])
+			checked[i], err = s.authorizeLocalRelatedViewAttach(ctx, access, revision, recordID, links[i])
 			if err != nil {
 				return err
 			}
@@ -205,8 +206,8 @@ func (s *Service) runLocalRelatedViewAttach(ctx context.Context, actor workitemb
 				return err
 			}
 		}
-		for _, link := range links {
-			if err := s.insertRecordLinkWithEvent(ctx, access, link, definition); err != nil {
+		for _, link := range checked {
+			if err := s.insertRecordLinkWithEvent(ctx, access, link); err != nil {
 				return err
 			}
 		}
@@ -227,18 +228,18 @@ func (s *Service) runLocalRelatedViewAttach(ctx context.Context, actor workitemb
 	return preview, links, nil
 }
 
-func (s *Service) authorizeLocalRelatedViewAttach(ctx context.Context, access recordAccess, revision int64, recordID string, link workitembiz.Link) (configmodel.Relation, error) {
+func (s *Service) authorizeLocalRelatedViewAttach(ctx context.Context, access recordAccess, revision int64, recordID string, link workitembiz.Link) (workitemmodel.LinkEvent, error) {
 	if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
-		return configmodel.Relation{}, err
+		return workitemmodel.LinkEvent{}, err
 	}
-	definition, err := validateLinkDefinition(ctx, access, link, true)
+	checked, err := validateLinkDefinition(ctx, access, link, true)
 	if err != nil {
-		return configmodel.Relation{}, err
+		return workitemmodel.LinkEvent{}, err
 	}
 	if err := s.requireDeliverableLinkPublication(ctx, access, revision, link); err != nil {
-		return configmodel.Relation{}, err
+		return workitemmodel.LinkEvent{}, err
 	}
-	return definition, nil
+	return checked, nil
 }
 
 func validateRecordLinkViewAttachRequest(anchorID string, guard workitembiz.RecordLinkViewAttachGuard, recordIDs []string) error {

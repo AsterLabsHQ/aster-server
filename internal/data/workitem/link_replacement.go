@@ -120,16 +120,16 @@ func (s *Service) ReplaceLink(ctx context.Context, actor workitembiz.Actor, proj
 		}
 		// Both endpoints were authorized before the old edge was removed. The
 		// gap between edges can temporarily remove an inherited permission.
-		replacementDefinition, err = validateLinkDefinition(ctx, access, replacement, true)
+		checked, err := validateLinkDefinition(ctx, access, replacement, true)
 		if err != nil {
 			return err
 		}
-		created, err := insertRecordLink(ctx, access, replacement, replacementDefinition, capacity, nil)
+		created, err := insertRecordLink(ctx, access, replacement, checked.Definition, capacity, nil)
 		if err != nil {
 			return err
 		}
 		if created {
-			if err := s.appendLinkEvent(ctx, tx, actor, projectID, "work_item.linked", replacement); err != nil {
+			if err := s.appendLinkEvent(ctx, tx, actor, projectID, "work_item.linked", checked); err != nil {
 				return err
 			}
 		}
@@ -149,33 +149,12 @@ func (s *Service) removeExpectedLink(ctx context.Context, access recordAccess, p
 	// The project write lock and published singleton invariant make the exact
 	// edge sufficient for an ordinary relation. Hierarchy keeps its own guard.
 	tenantID, projectID := access.actor.TenantID(), access.projectID
-	var sourceArchived, targetArchived, sourceDeleted, targetDeleted bool
-	var sourceTerminated, targetTerminated, sourceFrozen, targetFrozen bool
-	checkErr := access.tx.QueryRowContext(ctx, `SELECT source.archived_at IS NOT NULL, target.archived_at IS NOT NULL,
-			source.deleted_at IS NOT NULL, target.deleted_at IS NOT NULL,
-			source.terminated_at IS NOT NULL, target.terminated_at IS NOT NULL,
-			source.frozen_at IS NOT NULL, target.frozen_at IS NOT NULL
-			FROM record_links link
-			JOIN records source ON (source.tenant_id, source.project_id, source.id) = (link.tenant_id, link.project_id, link.source_id)
-			JOIN records target ON (target.tenant_id, target.project_id, target.id) = (link.tenant_id, link.project_id, link.target_id)
-			WHERE (link.tenant_id, link.project_id, link.relation_id, link.source_id, link.target_id) = ($1, $2, $3, $4, $5)`,
-		tenantID, projectID, previous.RelationID, previous.SourceID, previous.TargetID).
-		Scan(&sourceArchived, &targetArchived, &sourceDeleted, &targetDeleted,
-			&sourceTerminated, &targetTerminated, &sourceFrozen, &targetFrozen)
+	checked, checkErr := linkForRemoval(ctx, access, previous, true)
 	if errors.Is(checkErr, sql.ErrNoRows) {
 		return conflict("stale_link", "当前关联已变化，请刷新后重试")
 	}
 	if checkErr != nil {
 		return checkErr
-	}
-	if (sourceArchived && !sourceDeleted) || (targetArchived && !targetDeleted) {
-		return conflict("record_link_archived", "关联包含已归档工作项，请先恢复再取消关联")
-	}
-	if err := workitemmodel.RequireRecordMutable(
-		(sourceTerminated && !sourceDeleted) || (targetTerminated && !targetDeleted),
-		(sourceFrozen && !sourceDeleted) || (targetFrozen && !targetDeleted),
-	); err != nil {
-		return err
 	}
 	var (
 		deleted sql.Result
@@ -214,7 +193,7 @@ func (s *Service) removeExpectedLink(ctx context.Context, access recordAccess, p
 	if err := syncSprintScopeOnLinkChangeTx(ctx, access.tx, tenantID, projectID, previous, false); err != nil {
 		return err
 	}
-	return s.appendLinkEvent(ctx, access.tx, access.actor, projectID, "work_item.unlinked", previous)
+	return s.appendLinkEvent(ctx, access.tx, access.actor, projectID, "work_item.unlinked", checked)
 }
 
 func validateLinkForAdminReplacement(ctx context.Context, access recordAccess, link workitembiz.Link, outbound bool) (configmodel.Relation, error) {

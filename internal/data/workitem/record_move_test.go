@@ -20,6 +20,7 @@ import (
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/attachmentfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
@@ -424,12 +425,12 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 	// Fail after the target, its copied data and the source termination have been written.
 	eventFailure := errors.New("termination event rejected")
 	failing := projectfixture.New(db, workitemdata.WithFileStore(store), workitemdata.WithProjectEvents(
-		workitemdata.ProjectEventWriterFunc(func(_ context.Context, _ *sql.Tx, _ workitemmodel.Actor, projectID, eventType string, _ workitemmodel.ProjectEventResource, _ any) error {
+		func(_ context.Context, _ *sql.Tx, _ workitemmodel.Actor, projectID, eventType string, _ workitemmodel.ProjectEventResource, _ any, _ workitemtx.EventDetails) error {
 			if projectID == sourceProject.ID && eventType == "work_item.terminated" {
 				return eventFailure
 			}
 			return nil
-		})))
+		}))
 	_, err = failing.WorkItems.MoveRecord(ctx, moveWIActor(owner), sourceProject.ID, orig.ID, moveInput, origLoaded.WorkItemRevision, preview.PreviewHash, "move-idem-1")
 	if !errors.Is(err, eventFailure) {
 		t.Fatalf("move did not reach the failing termination event: %v", err)

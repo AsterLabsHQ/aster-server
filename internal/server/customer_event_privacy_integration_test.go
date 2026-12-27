@@ -2,13 +2,16 @@ package server_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
 	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	deliveries "github.com/AsterLabsHQ/aster-server/internal/biz/webhook"
@@ -21,11 +24,9 @@ import (
 	"github.com/AsterLabsHQ/aster-server/test/testworld/projectfixture"
 )
 
-func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
+func privacyProject(t *testing.T, world *projectfixture.World, admin testworld.Actor) (configmodel.ProjectDefinition, definitionmodel.Project, testworld.Actor, openplatformbiz.CreateEventSubscriptionInput) {
+	t.Helper()
 	ctx := t.Context()
-	db := pgfixture.Open(t, ctx)
-	world := projectfixture.New(db)
-	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "integration"}
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "外发事件可见性验证")
 	must(t, err)
 	config := projectfixture.NodeFlowDefinition()
@@ -57,8 +58,12 @@ func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
 	application := issueEventTestPrincipal(t, world, installed, nil)
 	input := openplatformbiz.CreateEventSubscriptionInput{InstallationID: installed.Installation.ID, ProjectID: project.ID,
 		EventTypes: []string{"work_item.created", "work_item.updated"}}
-	pull, err := world.OpenPlatform.CreateEventSubscription(ctx, testSubscriptionActor(t, application), input)
-	must(t, err)
+	return config, project, application, input
+}
+
+func privacyWebhook(t *testing.T, world *projectfixture.World, application testworld.Actor, input openplatformbiz.CreateEventSubscriptionInput) openplatformbiz.EventSubscription {
+	t.Helper()
+	ctx := t.Context()
 	input.EndpointURL = "https://events.example.test/privacy"
 	input.SigningSeed = bytes.Repeat([]byte{0x42}, 32)
 	webhook, err := world.OpenPlatform.CreateEventSubscription(ctx, testSubscriptionActor(t, application), input)
@@ -67,6 +72,18 @@ func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.OpenPlatform.ActivateVerifiedWebhook(ctx, testSubscriptionActor(t, application), prepared)
 	must(t, err)
+	return webhook
+}
+
+func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "integration"}
+	config, project, application, input := privacyProject(t, world, admin)
+	pull, err := world.OpenPlatform.CreateEventSubscription(ctx, testSubscriptionActor(t, application), input)
+	must(t, err)
+	webhook := privacyWebhook(t, world, application, input)
 	create := func(typeID, ownerID string) workitemmodel.Record {
 		t.Helper()
 		item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: typeID, OwnerID: ownerID}, "")
@@ -195,7 +212,7 @@ func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	v2 := publishAPITestTemplate(t, world, admin, space.ID, config)
+	v2 := publishAPITestTemplate(t, world, admin, project.SpaceID, config)
 	_, err = publishViewFixtureTemplateToProject(t, ctx, world, admin, project.ID, v2)
 	must(t, err)
 	processedTail, err := world.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, application), pull.ID, openplatformbiz.EventFeedQuery{Cursor: beforeTail})
@@ -267,7 +284,7 @@ func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
 			config.Types[i].Visibility = "project"
 		}
 	}
-	v3 := publishAPITestTemplate(t, world, admin, space.ID, config)
+	v3 := publishAPITestTemplate(t, world, admin, project.SpaceID, config)
 	_, err = publishViewFixtureTemplateToProject(t, ctx, world, admin, project.ID, v3)
 	must(t, err)
 	afterTail, err := world.OpenPlatform.EventSubscriptionEvents(ctx, testSubscriptionActor(t, application), pull.ID, openplatformbiz.EventFeedQuery{Cursor: processedTail.NextCursor})
@@ -328,4 +345,94 @@ func TestCustomerEventPrivacyOnPostgres(t *testing.T) {
 			t.Fatalf("public updates exposed different record chronology: %s / %s", beforeBody, afterBody)
 		}
 	})
+}
+
+type privacySender func(id string, body []byte) int
+
+func (send privacySender) Send(_ context.Context, _ string, id string, _ []byte, body []byte) (int, time.Duration, error) {
+	return send(id, body), 0, nil
+}
+
+func TestWebhookAttemptPrivacyOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	_, project, application, input := privacyProject(t, world, admin)
+	input.EventTypes = []string{"work_item.updated"}
+	webhook := privacyWebhook(t, world, application, input)
+	item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "Before"}, "")
+	must(t, err)
+	title := "After"
+	_, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, item.ID, workitemtx.UpdateRecordTxInput{
+		Revision: item.Revision, Title: &title, Values: map[string]json.RawMessage{
+			"public-note": json.RawMessage(`"visible"`), "secret-note": json.RawMessage(`"private"`),
+		},
+	})
+	must(t, err)
+
+	// The second field becomes public, but was never part of the sealed event.
+	restrict := func(hidden bool) {
+		t.Helper()
+		_, err := db.ExecContext(ctx, `UPDATE field_defs SET read_role_ids=CASE WHEN id='public-note' AND $3
+            THEN ARRAY['qa']::text[] ELSE '{}'::text[] END
+            WHERE (tenant_id,project_id,type_id)=($1,$2,'delivery') AND id IN ('public-note','secret-note')`,
+			admin.TenantID, project.ID, hidden)
+		must(t, err)
+	}
+	restrict(true)
+	must(t, world.OpenPlatform.EnqueueWebhookDeliveries(ctx))
+	var deliveryID, eventID string
+	must(t, db.QueryRowContext(ctx, `SELECT d.id,d.event_id FROM event_webhook_deliveries d
+        JOIN event_outbox o ON (o.tenant_id,o.event_id)=(d.tenant_id,d.event_id)
+        WHERE (d.tenant_id,d.subscription_id)=($1,$2) AND d.payload=o.customer_payload
+        AND d.payload #> '{data,fieldIds}'='["public-note"]'::jsonb`, admin.TenantID, webhook.ID).Scan(&deliveryID, &eventID))
+	attempt := func(want string, status int) {
+		t.Helper()
+		job, err := world.OpenPlatform.LeaseWebhookDelivery(ctx)
+		must(t, err)
+		if job == nil || job.ID != deliveryID {
+			t.Fatal("expected the same delivery")
+		}
+		sent := false
+		sender := privacySender(func(id string, body []byte) int {
+			var event eventmodel.SubscriptionEvent
+			must(t, json.Unmarshal(body, &event))
+			if id != deliveryID || event.ID != eventID || event.Resource.ID != item.ID || len(event.Data) != 2 ||
+				string(event.Data["titleChanged"]) != "true" || string(event.Data["fieldIds"]) != want {
+				t.Fatalf("unexpected identity or public fields for delivery %s", id)
+			}
+			sent = true
+			return status
+		})
+		must(t, world.OpenPlatform.SendWebhookDelivery(ctx, sender, bytes.Repeat([]byte{1}, 32), *job))
+		if !sent {
+			t.Fatal("missing webhook attempt")
+		}
+	}
+	retry := func(hidden bool, status int) {
+		t.Helper()
+		restrict(hidden)
+		_, err := db.ExecContext(ctx, `UPDATE event_webhook_deliveries SET next_attempt_at=clock_timestamp()
+            WHERE (tenant_id,subscription_id,id)=($1,$2,$3) AND status='retrying'`, admin.TenantID, webhook.ID, deliveryID)
+		must(t, err)
+		if hidden {
+			attempt(`[]`, status)
+		} else {
+			attempt(`["public-note"]`, status)
+		}
+	}
+	replay := func(hidden bool) {
+		t.Helper()
+		restrict(hidden)
+		_, err := world.OpenPlatform.ReplayWebhookDelivery(ctx, testSubscriptionActor(t, application), webhook.ID, deliveryID)
+		must(t, err)
+	}
+	attempt(`[]`, http.StatusServiceUnavailable)
+	retry(false, http.StatusServiceUnavailable)
+	retry(true, http.StatusBadRequest)
+	replay(false)
+	attempt(`["public-note"]`, http.StatusBadRequest)
+	replay(true)
+	attempt(`[]`, http.StatusNoContent)
 }

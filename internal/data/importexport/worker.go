@@ -12,6 +12,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
 	importexportmodel "github.com/AsterLabsHQ/aster-server/internal/biz/importexport/model"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -626,7 +627,7 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, store *jobs.Stor
 			} else if newFailed > 0 || newSkipped > 0 {
 				finalStatus = RecordImportStatusPartiallySucceeded
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE record_import_sessions
+			completed, err := scanTerminalImport(tx.QueryRowContext(ctx, `UPDATE record_import_sessions
 				SET status = $4,
 					created_rows = $5,
 					updated_rows = $6,
@@ -635,18 +636,12 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, store *jobs.Stor
 					skipped_rows = $9,
 					finished_at = clock_timestamp(),
 					updated_at = GREATEST(updated_at, clock_timestamp())
-				WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid`,
-				tenantID, projectID, importID, finalStatus, newCreated, newUpdated, newUnchanged, newFailed, newSkipped); err != nil {
+				WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid`+returningImport,
+				tenantID, projectID, importID, finalStatus, newCreated, newUpdated, newUnchanged, newFailed, newSkipped))
+			if err != nil {
 				return err
 			}
-			completed := lockedRow.session
-			completed.Status = finalStatus
-			completed.CreatedRows = newCreated
-			completed.UpdatedRows = newUpdated
-			completed.UnchangedRows = newUnchanged
-			completed.FailedRows = newFailed
-			completed.SkippedRows = newSkipped
-			if err := s.appendRecordImportCompletedEvent(ctx, tx, actor, projectID, completed); err != nil {
+			if err := s.collaborators.Execution.AppendCompleted(ctx, tx, actor, projectID, completed.ImportFacts); err != nil {
 				return err
 			}
 		} else {
@@ -865,13 +860,24 @@ func firstPreviewRowError(errs []importexportbiz.RecordImportRowError) (code, co
 	return errs[0].Code, errs[0].Column, errs[0].Message
 }
 
-func (s *Service) appendRecordImportCompletedEvent(ctx context.Context, tx *sql.Tx, actor importexportbiz.Actor, projectID string, session importexportbiz.RecordImportSession) error {
-	completion := importexportmodel.Completion{
-		ImportID: session.ID, Mode: session.Mode, TypeID: session.TypeID, Status: session.Status,
-		TotalRows: session.TotalRows, CreatedRows: session.CreatedRows, UpdatedRows: session.UpdatedRows,
-		UnchangedRows: session.UnchangedRows, FailedRows: session.FailedRows, SkippedRows: session.SkippedRows,
-	}
-	return s.collaborators.Execution.AppendCompleted(ctx, tx, actor, projectID, completion)
+// All terminal transitions publish the row actually written, including zero
+// counts. Cancellation also returns its timestamps to the command caller.
+const returningImport = ` RETURNING id::text, mode, type_id, status, total_rows,
+    created_rows, updated_rows, unchanged_rows, failed_rows, skipped_rows,
+    canceled_at, finished_at, updated_at`
+
+type terminalImport struct {
+	eventmodel.ImportFacts
+	canceledAt, finishedAt *time.Time
+	updatedAt              time.Time
+}
+
+func scanTerminalImport(row *sql.Row) (terminalImport, error) {
+	var r terminalImport
+	err := row.Scan(&r.ImportID, &r.Mode, &r.TypeID, &r.Status, &r.TotalRows, &r.CreatedRows,
+		&r.UpdatedRows, &r.UnchangedRows, &r.FailedRows, &r.SkippedRows,
+		&r.canceledAt, &r.finishedAt, &r.updatedAt)
+	return r, err
 }
 
 func (s *Service) handleRecordImportBatchError(ctx context.Context, store *jobs.Store, lease *jobs.Lease,
@@ -976,17 +982,13 @@ func (s *Service) finishRecordImportFailedTx(ctx context.Context, tx *sql.Tx, te
 	if err != nil {
 		return err
 	}
-	completed := row.session
-	completed.Status = RecordImportStatusFailed
-	if completed.CreatedRows > 0 || completed.UpdatedRows > 0 || completed.UnchangedRows > 0 {
-		completed.Status = RecordImportStatusPartiallySucceeded
-	}
-	completed.SkippedRows += int(skipped)
-	if _, err := tx.ExecContext(ctx, `UPDATE record_import_sessions
-		SET status=$4,skipped_rows=$5,error_code=$6,finished_at=clock_timestamp(),updated_at=GREATEST(updated_at,clock_timestamp()),
-			expires_at=CASE WHEN $7::boolean THEN GREATEST(expires_at, clock_timestamp()+make_interval(secs=>$8::integer)) ELSE expires_at END
-		WHERE (tenant_id,project_id,id)=($1,$2,$3::uuid)`, tenantID, projectID, importID, completed.Status,
-		completed.SkippedRows, errCode, keepHistory, int(recordImportSessionTTL/time.Second)); err != nil {
+	completed, err := scanTerminalImport(tx.QueryRowContext(ctx, `UPDATE record_import_sessions
+        SET status=CASE WHEN created_rows+updated_rows+unchanged_rows>0 THEN $4::text ELSE $5::text END,
+            skipped_rows=skipped_rows+$6,error_code=$7,finished_at=clock_timestamp(),updated_at=GREATEST(updated_at,clock_timestamp()),
+            expires_at=CASE WHEN $8::boolean THEN GREATEST(expires_at, clock_timestamp()+make_interval(secs=>$9::integer)) ELSE expires_at END
+        WHERE (tenant_id,project_id,id)=($1,$2,$3::uuid)`+returningImport, tenantID, projectID, importID,
+		RecordImportStatusPartiallySucceeded, RecordImportStatusFailed, skipped, errCode, keepHistory, int(recordImportSessionTTL/time.Second)))
+	if err != nil {
 		return err
 	}
 	if !scopeActive {
@@ -996,7 +998,7 @@ func (s *Service) finishRecordImportFailedTx(ctx context.Context, tx *sql.Tx, te
 	if err != nil {
 		return err
 	}
-	return s.appendRecordImportCompletedEvent(ctx, tx, actor, projectID, completed)
+	return s.collaborators.Execution.AppendCompleted(ctx, tx, actor, projectID, completed.ImportFacts)
 }
 
 // Keep this below the settlement budget to leave time for store.Fail after

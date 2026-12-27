@@ -475,8 +475,8 @@ func (s *Service) applyCrossSpaceFieldWrite(ctx context.Context, write crossSpac
 		tx: tx, tenantID: actor.TenantID(), projectID: projectID, jobID: write.job.ID,
 		record: recordResource(result), changed: changed, changes: recordContentChanges(before, result, changed),
 	}
-	if err := s.appendProjectEventWithChanges(ctx, tx, workitembiz.Actor{SystemTenantID: audit.tenantID}, audit.projectID,
-		"work_item.updated", audit.record, map[string]any{"titleChanged": false, "fieldIds": changed}, audit.changes, audit); err != nil {
+	if err := s.writeEvent(ctx, tx, workitembiz.Actor{SystemTenantID: audit.tenantID}, audit.projectID,
+		"work_item.updated", audit.record, map[string]any{"titleChanged": false, "fieldIds": changed}, audit.changes, audit, writtenRecord(projectID, result)); err != nil {
 		return err
 	}
 	if len(plannedRefills) != 0 {
@@ -487,8 +487,8 @@ func (s *Service) applyCrossSpaceFieldWrite(ctx context.Context, write crossSpac
 		for _, nodeID := range slices.Sorted(maps.Keys(refills)) {
 			members := refills[nodeID]
 			audit.refill = &crossSpaceAssigneeRefill{nodeID: nodeID, workflowID: result.WorkflowID, revision: result.Revision, memberIDs: members}
-			if err := s.appendProjectEventWithChanges(ctx, tx, workitembiz.Actor{SystemTenantID: audit.tenantID}, audit.projectID,
-				recordNodeAssigneesEvent, audit.record, workitemmodel.RecordNodeAssigneesChangedData(result.WorkflowID, nodeID, nil, members), nil, audit); err != nil {
+			if err := s.writeEvent(ctx, tx, workitembiz.Actor{SystemTenantID: audit.tenantID}, audit.projectID,
+				recordNodeAssigneesEvent, audit.record, workitemmodel.RecordNodeAssigneesChangedData(result.WorkflowID, nodeID, nil, members), nil, audit, writtenRecord(projectID, result)); err != nil {
 				return err
 			}
 		}
@@ -823,12 +823,12 @@ func (audit crossSpaceNodeCompletionAudit) Matches(tx *sql.Tx, actor workitembiz
 	}
 }
 
-func (s *Service) appendCrossSpaceNodeCompletionEvents(ctx context.Context, actor workitembiz.Actor, audit crossSpaceNodeCompletionAudit,
+func (s *Service) appendCrossSpaceNodeCompletionEvents(ctx context.Context, actor workitembiz.Actor, audit crossSpaceNodeCompletionAudit, rows workitemtx.EventRecords,
 	attempts []configmodel.RecordNodeAttempt, completion map[string]any,
 ) error {
 	appendEvent := func(ctx context.Context, eventType string, data map[string]any) error {
-		return s.appendProjectEventWithChanges(ctx, audit.command.tx, actor, audit.command.job.TargetProjectID, eventType,
-			audit.record, data, nil, audit)
+		return s.writeEvent(ctx, audit.command.tx, actor, audit.command.job.TargetProjectID, eventType,
+			audit.record, data, nil, audit, rows)
 	}
 	if err := appendEvent(ctx, "work_item.node_completed", completion); err != nil {
 		return err
@@ -1584,13 +1584,13 @@ func (s *Service) applyCrossSpaceNodeAssignmentRole(ctx context.Context, command
 	}
 	receipt := command.audit()
 	resource := recordResource(*record)
-	if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, recordRolesChangedEvent, resource, map[string][]string{"roleIds": {roleID}}, nil, &receipt); err != nil {
+	if err := s.writeEvent(ctx, tx, actor, projectID, recordRolesChangedEvent, resource, map[string][]string{"roleIds": {roleID}}, nil, &receipt, writtenRecord(projectID, *record)); err != nil {
 		return err
 	}
 	if len(revoked) != 0 {
 		receipt.revoked = revoked
-		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.node_confirmations_revoked", resource,
-			map[string][]recordNodeAttemptRef{"attempts": revoked}, nil, &receipt); err != nil {
+		if err := s.writeEvent(ctx, tx, actor, projectID, "work_item.node_confirmations_revoked", resource,
+			map[string][]recordNodeAttemptRef{"attempts": revoked}, nil, &receipt, writtenRecord(projectID, *record)); err != nil {
 			return err
 		}
 	}
@@ -1601,8 +1601,8 @@ func (s *Service) applyCrossSpaceNodeAssignmentRole(ctx context.Context, command
 	for _, nodeID := range slices.Sorted(maps.Keys(refills)) {
 		members := refills[nodeID]
 		receipt.refill = &crossSpaceAssigneeRefill{nodeID: nodeID, workflowID: record.WorkflowID, revision: record.Revision, memberIDs: members}
-		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, recordNodeAssigneesEvent, resource,
-			workitemmodel.RecordNodeAssigneesChangedData(record.WorkflowID, nodeID, nil, members), nil, &receipt); err != nil {
+		if err := s.writeEvent(ctx, tx, actor, projectID, recordNodeAssigneesEvent, resource,
+			workitemmodel.RecordNodeAssigneesChangedData(record.WorkflowID, nodeID, nil, members), nil, &receipt, writtenRecord(projectID, *record)); err != nil {
 			return err
 		}
 	}
@@ -1621,7 +1621,7 @@ func (s *Service) applyCrossSpaceNodeAssignmentSchedule(ctx context.Context, com
 	if err := apply(ctx, access.tx, access.actor, access.projectID, record, command.nodeID, command.planRevision, command.schedule, &receipt); err != nil {
 		return err
 	}
-	return s.appendProjectEventWithChanges(ctx, access.tx, access.actor, access.projectID, "work_item.plan_updated",
+	return s.writeEvent(ctx, access.tx, access.actor, access.projectID, "work_item.plan_updated",
 		workitemmodel.ProjectEventResource{Type: "work_item_plan", ID: record.ID, Revision: command.planRevision},
-		map[string]any{"planRevision": command.planRevision, "recordRevision": record.Revision}, nil, &receipt)
+		map[string]any{"planRevision": command.planRevision, "recordRevision": record.Revision}, nil, &receipt, workitemtx.EventRecords{})
 }

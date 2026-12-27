@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -55,6 +56,9 @@ func TestReviewElementEventsAndHistoryVisibilityOnPostgres(t *testing.T) {
 		InstallationID: credential.Installation.ID, ProjectID: project.ID, EventTypes: []string{added, trimmed},
 	})
 	must(t, err)
+	webhook := privacyWebhook(t, repo, subscriber, openplatformbiz.CreateEventSubscriptionInput{
+		InstallationID: credential.Installation.ID, ProjectID: project.ID, EventTypes: []string{added, trimmed},
+	})
 	create := func(title string) workitemmodel.Record {
 		t.Helper()
 		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
@@ -147,4 +151,50 @@ func TestReviewElementEventsAndHistoryVisibilityOnPostgres(t *testing.T) {
 	if results := feed(); len(results) != 2 || results[0].Resource.ID != source.ID || results[1].Resource.ID != source.ID {
 		t.Fatalf("a private or restricted event escaped its emission-time snapshot: %+v", results)
 	}
+
+	must(t, repo.OpenPlatform.EnqueueWebhookDeliveries(ctx))
+	var pending int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_webhook_deliveries
+        WHERE (tenant_id,subscription_id,status)=($1,$2,'pending')`, admin.TenantID, webhook.ID).Scan(&pending))
+	if pending != 2 {
+		t.Fatalf("queued %d review events, want 2", pending)
+	}
+	retypeReviewSource(t, db, admin.TenantID, project.ID, source.ID)
+	job, err := repo.OpenPlatform.LeaseWebhookDelivery(ctx)
+	must(t, err)
+	if job != nil {
+		t.Fatal("leased an element whose binding origin is no longer public")
+	}
+	if results := feed(); len(results) != 0 {
+		t.Fatalf("reused workflow exposed a historical review element: %+v", results)
+	}
+}
+
+// Model the persisted state after the type changes. The new type has the
+// same public workflow and node, but has no flow at the binding revision.
+func retypeReviewSource(t *testing.T, db *sql.DB, tenant, project, id string) {
+	t.Helper()
+	ctx := t.Context()
+	tx, err := db.BeginTx(ctx, nil)
+	must(t, err)
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `INSERT INTO entity_types(tenant_id,project_id,id,key,name)
+        VALUES ($1,$2,'retyped','retyped','Retyped')`, tenant, project)
+	must(t, err)
+	var revision int64
+	must(t, tx.QueryRowContext(ctx, `INSERT INTO project_record_flows(tenant_id,project_id,config_revision,type_id,flow_key,snapshot)
+        SELECT r.tenant_id,r.project_id,p.current_config_revision,'retyped',r.flow_key,f.snapshot
+        FROM records r JOIN projects p ON (p.tenant_id,p.id)=(r.tenant_id,r.project_id)
+        JOIN project_record_flows f ON (f.tenant_id,f.project_id,f.config_revision,f.type_id,f.flow_key)=
+            (r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
+        WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND p.current_config_revision>f.config_revision
+        AND EXISTS (SELECT 1 FROM jsonb_array_elements(f.snapshot #> '{nodeFlow,nodes}') node
+            WHERE node->>'id'='review' AND node->'restricted' IS DISTINCT FROM 'true'::jsonb)
+        RETURNING config_revision`, tenant, project, id).Scan(&revision))
+	_, err = tx.ExecContext(ctx, `DELETE FROM record_links WHERE tenant_id=$1 AND project_id=$2 AND (source_id=$3 OR target_id=$3)`, tenant, project, id)
+	must(t, err)
+	_, err = tx.ExecContext(ctx, `UPDATE records SET type_id='retyped',flow_revision_override=NULL,config_revision=$4
+        WHERE (tenant_id,project_id,id)=($1,$2,$3)`, tenant, project, id, revision)
+	must(t, err)
+	must(t, tx.Commit())
 }

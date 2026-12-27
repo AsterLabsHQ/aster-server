@@ -110,6 +110,9 @@ type definitionPublication struct {
 // persist writes configuration revision next, which runs on definition. A revision published from
 // a definition draft carries its publication; one that only changes project content does not.
 func (scope configScope) persist(ctx context.Context, previous, next definitionbiz.ProjectConfig, definition definitionbiz.ProjectDefinition, publication definitionPublication) error {
+	eventPolicies.Invalidate(scope.tx, func(k policyKey) bool {
+		return k.tenant == scope.tenant && k.project == scope.project
+	})
 	for position, kind := range next.Types {
 		if err := scope.saveType(ctx, kind, position); err != nil {
 			return err

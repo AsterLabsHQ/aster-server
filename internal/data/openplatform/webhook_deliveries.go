@@ -11,7 +11,6 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
-	"github.com/AsterLabsHQ/aster-server/internal/data/outbox"
 )
 
 const webhookDeliveryColumns = `d.id, d.event_id, d.event_type, d.status, d.attempt_count, d.created_at, d.occurred_at,
@@ -25,16 +24,6 @@ const crossSpaceDeliveryMemberAccessSQL = `(d.event_type NOT IN ('work_item.cros
 	WHERE (source_member.tenant_id, source_member.member_id, source_member.project_id) =
 		(d.tenant_id, $6, d.payload #>> '{data,sourceProjectId}')
 	AND target_member.project_id = d.payload #>> '{data,targetProjectId}'))`
-
-// The send-time access check starts from the sealed source envelope. The queued
-// projection must still identify the same source event and data.
-const webhookDeliveryCustomerPayloadSQL = `(SELECT subscription_customer_event(
-		o.tenant_id, o.project_id, o.event_type, ` + outbox.CustomerOutboxSnapshotSQL + `, s.installation_id)
-	FROM event_outbox o
-	WHERE (o.tenant_id, o.project_id, o.event_id, o.position, o.event_type)
-	= (d.tenant_id, s.project_id, d.event_id, d.outbox_position, d.event_type) AND o.customer_visible
-	AND d.payload->'event_id' = to_jsonb(d.event_id)
-	AND d.payload->'resource' = o.customer_payload->'resource' AND d.payload->'data' = o.customer_payload->'data')`
 
 type webhookDeliveryRow struct {
 	openplatformbiz.WebhookDelivery

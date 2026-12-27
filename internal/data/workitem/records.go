@@ -266,6 +266,7 @@ type recordCreation struct {
 	businessLineSpaceID      string
 	nodeAssignees            map[string][]string
 	ownerNodeID              string
+	owner                    workitemmodel.Record
 	importID                 string
 	origin                   string
 }
@@ -321,6 +322,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 		if err != nil {
 			return recordCreation{}, err
 		}
+		creation.owner = parent
 		if err := requireRecordMutable(parent); err != nil {
 			return recordCreation{}, err
 		}
@@ -447,7 +449,7 @@ func (s *Service) createRecordInTransaction(ctx context.Context, tx *sql.Tx, acc
 
 func (s *Service) stageRecordWithInitialLinks(ctx context.Context, tx *sql.Tx, access recordAccess, actor workitembiz.Actor, projectID string, configRevision int64,
 	input workitembiz.CreateWorkItemInput, opts recordCreationOptions,
-) (recordCreation, []workitembiz.Link, error) {
+) (recordCreation, []workitemmodel.LinkEvent, error) {
 	creation, err := s.stageRecordCreation(ctx, tx, access, actor, projectID, configRevision, input, opts)
 	if err != nil {
 		return recordCreation{}, nil, err
@@ -459,7 +461,7 @@ func (s *Service) stageRecordWithInitialLinks(ctx context.Context, tx *sql.Tx, a
 	return creation, initialLinks, nil
 }
 
-func (s *Service) stageInitialRecordLinks(ctx context.Context, access recordAccess, configRevision int64, creation recordCreation, links []CreateRecordInitialLink) ([]workitembiz.Link, error) {
+func (s *Service) stageInitialRecordLinks(ctx context.Context, access recordAccess, configRevision int64, creation recordCreation, links []CreateRecordInitialLink) ([]workitemmodel.LinkEvent, error) {
 	initialLinks, err := s.createInitialRecordLinks(ctx, access, configRevision, creation.ID, links)
 	if err != nil {
 		return nil, err
@@ -470,7 +472,7 @@ func (s *Service) stageInitialRecordLinks(ctx context.Context, access recordAcce
 	return initialLinks, nil
 }
 
-func (s *Service) finishRecordWithInitialLinks(ctx context.Context, access recordAccess, creation recordCreation, initialLinks []workitembiz.Link) error {
+func (s *Service) finishRecordWithInitialLinks(ctx context.Context, access recordAccess, creation recordCreation, initialLinks []workitemmodel.LinkEvent) error {
 	if attachment := creation.crossSpaceViewAttachment; attachment != nil {
 		if err := requireCrossSpaceRelatedViewFilterMatch(ctx, access, attachment.filter, creation.ID); err != nil {
 			return err
@@ -573,7 +575,7 @@ func (s *Service) stagePreparedRecordCreation(ctx context.Context, tx *sql.Tx, a
 	return creation, nil
 }
 
-func (s *Service) finishRecordCreation(ctx context.Context, access recordAccess, creation recordCreation, initialLinks []workitembiz.Link) error {
+func (s *Service) finishRecordCreation(ctx context.Context, access recordAccess, creation recordCreation, initialLinks []workitemmodel.LinkEvent) error {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	result := creation.Record
 	owners, err := initializeRecordNodeAssignees(ctx, tx, actor.TenantID(), projectID, result.ID, creation.nodeAssignees)
@@ -619,7 +621,11 @@ func (s *Service) finishRecordCreation(ctx context.Context, access recordAccess,
 		data["origin"] = creation.origin
 	}
 	changes := recordContentChanges(workitembiz.Record{}, result, slices.Sorted(maps.Keys(result.Values)))
-	if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.created", recordResource(result), data, changes, nil); err != nil {
+	rows := writtenRecord(projectID, result)
+	if creation.owner.ID != "" {
+		rows.Related = eventRecord(projectID, creation.owner)
+	}
+	if err := s.writeEvent(ctx, tx, actor, projectID, "work_item.created", recordResource(result), data, changes, nil, rows); err != nil {
 		return err
 	}
 	if creation.ownerNodeID != "" && s.planningHooks.InsertTaskOnCreate.AppendTaskNodeChanged != nil {
@@ -1249,6 +1255,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		}
 	}
 	ctx = automationtx.WithCause(ctx, tx, actor.TenantID(), eventCause)
+	rows := writtenRecord(projectID, result)
 	if scheduleChanged {
 		scheduleData := map[string]any{"previousSchedule": before.Schedule, "schedule": result.Schedule}
 		if input.ImportID != "" {
@@ -1268,7 +1275,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		if result.BusinessLineID != "" {
 			data["businessLineId"] = result.BusinessLineID
 		}
-		if err := s.appendProjectEvent(ctx, tx, actor, projectID, recordBusinessLineEvent, recordResource(result), data); err != nil {
+		if err := s.writeEvent(ctx, tx, actor, projectID, recordBusinessLineEvent, recordResource(result), data, nil, nil, rows); err != nil {
 			return workitembiz.Record{}, err
 		}
 	}
@@ -1278,8 +1285,8 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			updatedData["origin"] = "import"
 			updatedData["importId"] = input.ImportID
 		}
-		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.updated", recordResource(result),
-			updatedData, recordContentChanges(before, result, changedIDs), nil); err != nil {
+		if err := s.writeEvent(ctx, tx, actor, projectID, "work_item.updated", recordResource(result),
+			updatedData, recordContentChanges(before, result, changedIDs), nil, rows); err != nil {
 			return workitembiz.Record{}, err
 		}
 	}
@@ -1289,8 +1296,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			assigneesData["origin"] = "import"
 			assigneesData["importId"] = input.ImportID
 		}
-		if err := s.appendProjectEvent(ctx, tx, actor, projectID, recordAssigneesChangedEvent, recordResource(result),
-			assigneesData); err != nil {
+		if err := s.writeEvent(ctx, tx, actor, projectID, recordAssigneesChangedEvent, recordResource(result), assigneesData, nil, nil, rows); err != nil {
 			return workitembiz.Record{}, err
 		}
 	}
@@ -1317,13 +1323,13 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		if toCategory != "" {
 			statusData["statusCategory"] = toCategory
 		}
-		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.status_changed", recordResource(result),
-			statusData, historicalSubmission, audit); err != nil {
+		if err := s.writeEvent(ctx, tx, actor, projectID, "work_item.status_changed", recordResource(result),
+			statusData, historicalSubmission, audit, rows); err != nil {
 			return workitembiz.Record{}, err
 		}
 		if archiveOnEnter {
-			if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.archived", recordResource(result),
-				map[string]time.Time{"archivedAt": *result.ArchivedAt}, nil, audit); err != nil {
+			if err := s.writeEvent(ctx, tx, actor, projectID, "work_item.archived", recordResource(result),
+				map[string]time.Time{"archivedAt": *result.ArchivedAt}, nil, audit, rows); err != nil {
 				return workitembiz.Record{}, err
 			}
 		}
@@ -1453,7 +1459,7 @@ func (a recordPipelineAdapter) StagePreparedRecordCreationTx(ctx context.Context
 	if err != nil {
 		return workitemmodel.StagedRecordCreation{}, err
 	}
-	var links []workitembiz.Link
+	var links []workitemmodel.LinkEvent
 	if stageInitialLinks {
 		links, err = a.service.stageInitialRecordLinks(ctx, access, req.ConfigRevision, staged, req.Input.InitialLinks)
 		if err != nil {
@@ -1472,7 +1478,7 @@ func (a recordPipelineAdapter) StagePreparedRecordCreationTx(ctx context.Context
 func (a recordPipelineAdapter) StageRecordCreationTx(ctx context.Context, tx *sql.Tx, req workitemmodel.CreateRecordTxRequest, stageInitialLinks bool) (workitemmodel.StagedRecordCreation, error) {
 	access := recordAccessFromContext(tx, req.Access)
 	var staged recordCreation
-	var links []workitembiz.Link
+	var links []workitemmodel.LinkEvent
 	var err error
 	if stageInitialLinks {
 		staged, links, err = a.service.stageRecordWithInitialLinks(ctx, tx, access, req.Access.Actor, req.Access.ProjectID, req.ConfigRevision, req.Input, creationOptionsFromRequest(req))
@@ -1598,14 +1604,14 @@ func (a recordPipelineAdapter) ReconcileDeliverableNodesWithCauseEvidenceTx(ctx 
 	}, recordIDs...)
 }
 
-func (a recordPipelineAdapter) InsertInitialRecordLinksTx(ctx context.Context, tx *sql.Tx, accessCtx workitemmodel.AccessContext, links []workitembiz.Link, newRecords map[string]struct{}, newParentID string, publicationRevision int64) ([]workitembiz.Link, error) {
+func (a recordPipelineAdapter) InsertInitialRecordLinksTx(ctx context.Context, tx *sql.Tx, accessCtx workitemmodel.AccessContext, links []workitembiz.Link, newRecords map[string]struct{}, newParentID string, publicationRevision int64) ([]workitemmodel.LinkEvent, error) {
 	access := recordAccessFromContext(tx, accessCtx)
 	return a.service.insertInitialRecordLinks(ctx, access, links, newRecords, newParentID, publicationRevision)
 }
 
-func (a recordPipelineAdapter) InsertRecordLinkWithEventTx(ctx context.Context, tx *sql.Tx, accessCtx workitemmodel.AccessContext, link workitembiz.Link, definition configmodel.Relation) error {
+func (a recordPipelineAdapter) InsertRecordLinkWithEventTx(ctx context.Context, tx *sql.Tx, accessCtx workitemmodel.AccessContext, link workitemmodel.LinkEvent) error {
 	access := recordAccessFromContext(tx, accessCtx)
-	return a.service.insertRecordLinkWithEvent(ctx, access, link, definition)
+	return a.service.insertRecordLinkWithEvent(ctx, access, link)
 }
 
 func (a recordPipelineAdapter) DeleteAuthorizedLinkTx(ctx context.Context, tx *sql.Tx, accessCtx workitemmodel.AccessContext, link workitembiz.Link, revision int64) error {
@@ -1618,7 +1624,7 @@ func (a recordPipelineAdapter) ValidateLinkTx(ctx context.Context, tx *sql.Tx, a
 	return validateLink(ctx, access, link, creating)
 }
 
-func (a recordPipelineAdapter) ValidateLinkDefinitionTx(ctx context.Context, tx *sql.Tx, accessCtx workitemmodel.AccessContext, link workitembiz.Link, creating bool) (configmodel.Relation, error) {
+func (a recordPipelineAdapter) ValidateLinkDefinitionTx(ctx context.Context, tx *sql.Tx, accessCtx workitemmodel.AccessContext, link workitembiz.Link, creating bool) (workitemmodel.LinkEvent, error) {
 	access := recordAccessFromContext(tx, accessCtx)
 	return validateLinkDefinition(ctx, access, link, creating)
 }
@@ -1724,11 +1730,11 @@ func (s *Service) SeedProjectTemplateSamplesTx(ctx context.Context, tx *sql.Tx, 
 		if err := access.requireRecordVisibility(ctx, edge.TargetID, true); err != nil {
 			return err
 		}
-		definition, err := validateLinkDefinition(ctx, access, edge, true)
+		checked, err := validateLinkDefinition(ctx, access, edge, true)
 		if err != nil {
 			return err
 		}
-		if err := s.insertRecordLinkWithEvent(ctx, access, edge, definition); err != nil {
+		if err := s.insertRecordLinkWithEvent(ctx, access, checked); err != nil {
 			return err
 		}
 	}

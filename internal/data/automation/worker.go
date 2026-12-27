@@ -50,10 +50,18 @@ const automationQueue = `FROM automation_rules rule
 	CROSS JOIN LATERAL (SELECT '` + automationEventJobs + `' AS queue_kind,
 		jsonb_build_object('ruleId',rule.id,'revision',r.revision,'sequence',next.stream_sequence)::text AS id) job`
 
-const automationCandidateEligibilitySQL = `o.customer_visible AND ` + automationEventOriginSQL + `
+// Only the record ID is needed to take the source lock. Preview and the
+// locked worker load the same snapshot and live access via loadAutomationEvent.
+const automationSnapshotSQL = `o.customer_visible AND ` + outbox.SnapshotMatchesSQL + `
+	AND o.customer_payload #>> '{resource,type}'='work_item'
+	AND (audit.tenant_id,audit.project_id,audit.event_type,audit.resource_type,audit.resource_id)=
+		(o.tenant_id,o.project_id,o.event_type,'work_item',o.customer_payload #>> '{resource,id}')
+	AND audit.resource_revision>0 AND ` + automationEventOriginSQL
+
+const automationCandidateEligibilitySQL = automationSnapshotSQL + `
 	AND (o.event_type <> 'work_item.created'
 		OR COALESCE((r.trigger->>'includeImported')::boolean, false)
-		OR COALESCE(audit.details->>'origin', '') <> 'import')`
+		OR COALESCE(o.customer_payload #>> '{data,origin}', '') <> 'import')`
 
 const automationCandidateEventCompleteSQL = `o.event_id IS NOT NULL AND audit.id IS NOT NULL AND o.event_type = r.trigger_event_type`
 
@@ -74,8 +82,7 @@ type automationCandidate struct {
 	outboxPosition int64
 	streamSequence int64
 	eventID        string
-	eventType      string
-	payload        []byte
+	sourceID       string
 	eligible       bool
 	eventComplete  bool
 }
@@ -84,6 +91,7 @@ type automationRunTrigger struct {
 	// Event node provenance comes from this scoped projection. The node fields
 	// below belong to scheduled occurrences and are stored only for those runs.
 	event             eventmodel.SubscriptionEvent
+	eventRevision     int64
 	position          int64
 	scheduledFor      *time.Time
 	nodeID            string
@@ -187,8 +195,8 @@ func (s *Service) runAutomationEventProject(ctx context.Context, key jobs.Key, l
 		return false, err
 	}
 	var candidate automationCandidate
-	err = tx.QueryRowContext(ctx, `SELECT rule.id, COALESCE(o.position,0), next.stream_sequence, next.event_id, r.trigger_event_type,
-		CASE WHEN event_state.complete AND event_state.allowed THEN (`+outbox.CustomerOutboxSnapshotSQL+`) END,
+	err = tx.QueryRowContext(ctx, `SELECT rule.id, COALESCE(o.position,0), next.stream_sequence, next.event_id,
+		COALESCE(parse_work_item_uuid(o.customer_payload #>> '{resource,id}')::text,''),
 		COALESCE(event_state.allowed,false), event_state.complete `+automationQueue+`
 		LEFT JOIN event_outbox o ON (o.tenant_id, o.project_id, o.event_id) = (r.tenant_id, r.project_id, next.event_id)
 		LEFT JOIN audit_events audit ON audit.id = o.event_id
@@ -196,8 +204,8 @@ func (s *Service) runAutomationEventProject(ctx context.Context, key jobs.Key, l
 			(`+automationCandidateEligibilitySQL+`) AS allowed) event_state
 		WHERE rule.tenant_id = $1 AND rule.project_id = $2 AND job.id = $3 AND r.enabled
 		LIMIT 1`, tenantID, projectID, key.ID).Scan(
-		&candidate.ruleID, &candidate.outboxPosition, &candidate.streamSequence, &candidate.eventID, &candidate.eventType,
-		&candidate.payload, &candidate.eligible, &candidate.eventComplete)
+		&candidate.ruleID, &candidate.outboxPosition, &candidate.streamSequence, &candidate.eventID, &candidate.sourceID,
+		&candidate.eligible, &candidate.eventComplete)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -290,11 +298,7 @@ func excludedAutomationPrefix(ctx context.Context, tx *sql.Tx, rule automationRu
 }
 
 func (s *Service) processAutomationCandidate(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, candidate automationCandidate, configRevision int64, sharedProject bool) error {
-	if len(candidate.payload) == 0 {
-		return nil
-	}
-	recordEvent, err := eventmodel.ProjectScopedSubscriptionEvent(candidate.payload, rule.TenantID, rule.ProjectID, candidate.eventID, candidate.eventType)
-	if err != nil {
+	if candidate.sourceID == "" {
 		return nil
 	}
 	ctx, actor, err := s.loadAutomationRuleExecution(ctx, tx, rule, true)
@@ -307,27 +311,26 @@ func (s *Service) processAutomationCandidate(ctx context.Context, tx *sql.Tx, ru
 	if execution := automationtx.InstallationExecutionForActor(ctx, actor); execution != nil {
 		execution.SharedProject = sharedProject
 	}
-	source, err := s.collaborators.Worker.LoadSource(ctx, tx, actor, rule, recordEvent.Resource.ID, sharedProject)
+	source, err := s.collaborators.Worker.LoadSource(ctx, tx, actor, rule, candidate.sourceID, sharedProject)
 	if automationDomainCode(err) == "record_not_found" {
 		return nil
 	}
 	if err != nil || source.TypeID != rule.Trigger.TypeID {
 		return err
 	}
-	// Customer projection also checks the live audience. Rebuild it only after
-	// fencing and refreshing the work item, using the emit-time customer facts.
-	var payload []byte
-	if err := tx.QueryRowContext(ctx, `SELECT (`+outbox.CustomerOutboxPayloadSQL+`) FROM event_outbox o
-		WHERE (o.tenant_id,o.project_id,o.event_id)=($1,$2,$3)`, rule.TenantID, rule.ProjectID, candidate.eventID).
-		Scan(&payload); err != nil {
+	// Check the live audience only after locking and refreshing the source.
+	event, revision, err := loadAutomationEvent(ctx, tx, rule, candidate.eventID)
+	if automationDomainCode(err) == "automation_event_not_found" {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	event, err := eventmodel.ProjectScopedSubscriptionEvent(payload, rule.TenantID, rule.ProjectID, candidate.eventID, candidate.eventType)
-	if err != nil || !automationmodel.TriggerMatchesEvent(rule.Trigger, event) {
+	if event.Resource.ID != source.ID || !automationmodel.TriggerMatchesEvent(rule.Trigger, event) {
 		return nil
 	}
 	return s.processAutomationRun(ctx, tx, actor, rule, configRevision, source,
-		automationRunTrigger{event: event, position: candidate.outboxPosition})
+		automationRunTrigger{event: event, eventRevision: revision, position: candidate.outboxPosition})
 }
 
 func (s *Service) processAutomationRun(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
@@ -339,7 +342,7 @@ func (s *Service) processAutomationRun(ctx context.Context, tx *sql.Tx, actor ac
 func (s *Service) processAutomationRunWithStatus(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
 	source automationWorkItem, trigger automationRunTrigger) (string, error) {
 	status, reason := "succeeded", ""
-	skipReason, err := s.evaluateAutomationRule(ctx, tx, rule, configRevision, source, trigger.event.Resource.Revision)
+	skipReason, err := s.evaluateAutomationRule(ctx, tx, rule, configRevision, source, trigger.eventRevision)
 	if err != nil {
 		reason = automationDomainCode(err)
 		if reason == "" {

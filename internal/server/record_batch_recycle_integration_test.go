@@ -96,7 +96,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 		var projected int
 		must(t, db.QueryRowContext(ctx, `SELECT COALESCE(string_agg(a.resource_id, ',' ORDER BY o.position), ''),
 			count(*) FILTER (WHERE a.actor_member_id=$4 AND o.customer_visible
-				AND o.customer_payload #>> '{resource,revision}'=a.resource_revision::text
+				AND o.payload #>> '{resource,revision}'=a.resource_revision::text AND NOT (o.customer_payload->'resource' ? 'revision')
 				AND o.customer_payload->'data'=a.details AND (o.customer_payload->'data') ? $5)
 			FROM audit_events a JOIN event_outbox o ON (o.tenant_id,o.project_id,o.event_id)=(a.tenant_id,a.project_id,a.id)
 			WHERE (a.tenant_id,a.project_id,o.event_type)=($1,$2,$3)`, admin.TenantID, project.ID, eventType, admin.MemberID, dateField).

@@ -72,9 +72,7 @@ type PlanCoreWriter interface {
 	RequireDeliverableLinkPublicationTx(ctx context.Context, tx *sql.Tx, access planningmodel.PlanAccessContext, configRevision int64, relationID, sourceID, targetID string) error
 	GenerateRecordPlanDeliverablesAtEpochTx(ctx context.Context, tx *sql.Tx, access planningmodel.PlanAccessContext, source planningmodel.DeliverableSourcePayload, epoch int64) error
 	ValidatePlanDeliverableGenerationTx(ctx context.Context, tx *sql.Tx, access planningmodel.PlanAccessContext, source planningmodel.DeliverableSourcePayload, remaining *int, automation bool) error
-	PrepareAddReviewElementDeliverableTx(ctx context.Context, tx *sql.Tx, access planningmodel.PlanAccessContext, sourceJSON []byte, flowConfigRevision, workflowEpoch int64, nodeJSON []byte, elementKey string) (func(context.Context) (string, error), error)
 	RecoverTrimmedRecordReviewElementTx(ctx context.Context, tx *sql.Tx, access planningmodel.PlanAccessContext, deliverableID string) error
-	TrimReviewElementDeliverableBindingTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, deliverableID string, attempt int) error
 	CheckPlanDeliverablesCompletedTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordID, nodeID string, taskDeliverablesJSON []byte, plannedCategories map[string]string, collectCause bool) (planningmodel.AutomationCause, error)
 	CheckTaskPlanDeliverablesCompletedTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordID, typeID string, plannedCategories map[string]string, collectCause bool) (planningmodel.AutomationCause, error)
 	RequireCrossProjectPlanEndpointTx(ctx context.Context, tx *sql.Tx, access planningmodel.PlanAccessContext, rootID string, endpoint planningmodel.PlanActivityEndpoint) error

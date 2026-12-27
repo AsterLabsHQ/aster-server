@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
@@ -333,11 +334,11 @@ func (s *Service) WorkItemPlanningHooks() workitemtx.PlanningHooks {
 				access.projectEditor = projectEditor
 				return requireRecordPlanLivePublication(ctx, access, record, flow)
 			},
-			TrimReviewElementDeliverableBinding: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, deliverableID string, attempt int) error {
+			TrimReviewElementDeliverableBinding: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, deliverableID string, attempt int) (event.ReviewFacts, error) {
 				ctx = bindCtx(ctx)
 				return trimReviewElementDeliverableBindingTx(ctx, tx, tenantID, projectID, deliverableID, attempt)
 			},
-			PrepareAddReviewElementDeliverable: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, source workitemmodel.Record, flowConfigRevision, workflowEpoch int64, node configmodel.ProjectWorkflowNode, elementKey string) (func(context.Context) (string, error), error) {
+			PrepareAddReviewElementDeliverable: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, source workitemmodel.Record, flowConfigRevision, workflowEpoch int64, node configmodel.ProjectWorkflowNode, elementKey string) (func(context.Context) (workitemtx.CreatedDeliverable, error), error) {
 				ctx = bindCtx(ctx)
 				return prepareAddReviewElementDeliverable(ctx, s.hookAccess(ctx, tx, actor, projectID, admin, writing), source, flowConfigRevision, workflowEpoch, node, elementKey)
 			},

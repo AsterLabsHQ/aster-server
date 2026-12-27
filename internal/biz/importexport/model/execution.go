@@ -17,16 +17,3 @@ type ApplicationAuthorization struct {
 	Scopes  []string
 	GrantID int64
 }
-
-type Completion struct {
-	ImportID      string `json:"importId"`
-	Mode          string `json:"mode"`
-	TypeID        string `json:"typeId"`
-	Status        string `json:"status"`
-	TotalRows     int    `json:"totalRows"`
-	CreatedRows   int    `json:"createdRows"`
-	UpdatedRows   int    `json:"updatedRows"`
-	UnchangedRows int    `json:"unchangedRows"`
-	FailedRows    int    `json:"failedRows"`
-	SkippedRows   int    `json:"skippedRows"`
-}

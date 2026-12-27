@@ -5,7 +5,6 @@ import (
 	"context"
 	"slices"
 
-	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
@@ -41,7 +40,7 @@ func normalizeCreateRecordInitialLinks(links []CreateRecordInitialLink) ([]Creat
 	return links, nil
 }
 
-func (s *Service) createInitialRecordLinks(ctx context.Context, access recordAccess, revision int64, recordID string, requested []CreateRecordInitialLink) ([]workitembiz.Link, error) {
+func (s *Service) createInitialRecordLinks(ctx context.Context, access recordAccess, revision int64, recordID string, requested []CreateRecordInitialLink) ([]workitemmodel.LinkEvent, error) {
 	if len(requested) == 0 {
 		return nil, nil
 	}
@@ -100,12 +99,8 @@ func (s *Service) createInitialRecordLinks(ctx context.Context, access recordAcc
 	return inserted, nil
 }
 
-func (s *Service) insertInitialRecordLinks(ctx context.Context, access recordAccess, links []workitembiz.Link, newRecords map[string]struct{}, newParentID string, publicationRevision int64) ([]workitembiz.Link, error) {
-	type validatedLink struct {
-		link       workitembiz.Link
-		definition configmodel.Relation
-	}
-	pending := make([]validatedLink, 0, len(links))
+func (s *Service) insertInitialRecordLinks(ctx context.Context, access recordAccess, links []workitembiz.Link, newRecords map[string]struct{}, newParentID string, publicationRevision int64) ([]workitemmodel.LinkEvent, error) {
+	pending := make([]workitemmodel.LinkEvent, 0, len(links))
 	checkedRecords := make(map[string]bool)
 	hasHierarchy, allHierarchyEndpointsNew := false, true
 	// Check all existing endpoints before creating an edge that could change access.
@@ -119,7 +114,7 @@ func (s *Service) insertInitialRecordLinks(ctx context.Context, access recordAcc
 			}
 			checkedRecords[id] = true
 		}
-		definition, err := validateLinkDefinition(ctx, access, link, true)
+		checked, err := validateLinkDefinition(ctx, access, link, true)
 		if err != nil {
 			return nil, err
 		}
@@ -128,8 +123,8 @@ func (s *Service) insertInitialRecordLinks(ctx context.Context, access recordAcc
 				return nil, err
 			}
 		}
-		pending = append(pending, validatedLink{link: link, definition: definition})
-		if definition.Hierarchy {
+		pending = append(pending, checked)
+		if checked.Definition.Hierarchy {
 			hasHierarchy = true
 			_, sourceNew := newRecords[link.SourceID]
 			_, targetNew := newRecords[link.TargetID]
@@ -141,23 +136,23 @@ func (s *Service) insertInitialRecordLinks(ctx context.Context, access recordAcc
 			return nil, err
 		}
 	}
-	inserted := make([]workitembiz.Link, 0, len(pending))
+	inserted := make([]workitemmodel.LinkEvent, 0, len(pending))
 	for _, item := range pending {
-		_, sourceNew := newRecords[item.link.SourceID]
-		_, targetNew := newRecords[item.link.TargetID]
+		_, sourceNew := newRecords[item.SourceID]
+		_, targetNew := newRecords[item.TargetID]
 		capacity := workitemmodel.LinkCapacity{
-			SourceKnown:    sourceNew || item.link.SourceID == newParentID,
-			TargetKnown:    targetNew || item.link.TargetID == newParentID,
+			SourceKnown:    sourceNew || item.SourceID == newParentID,
+			TargetKnown:    targetNew || item.TargetID == newParentID,
 			HierarchyKnown: allHierarchyEndpointsNew,
 		}
-		created, err := insertRecordLink(ctx, access, item.link, item.definition, capacity, func(ctx context.Context) error {
+		created, err := insertRecordLink(ctx, access, item.Link, item.Definition, capacity, func(ctx context.Context) error {
 			return requireLinkReplayRead(ctx, access)
 		})
 		if err != nil {
 			return nil, err
 		}
 		if created {
-			inserted = append(inserted, item.link)
+			inserted = append(inserted, item)
 		}
 	}
 	return inserted, nil

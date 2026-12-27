@@ -103,20 +103,25 @@ func resolveCrossSpaceRelatedView(ctx context.Context, anchor crossSpaceLinkRead
 }
 
 func requireCrossSpaceLinkRecordUpdate(ctx context.Context, access recordAccess, recordID string) error {
+	_, err := crossSpaceUpdateRecord(ctx, access, recordID)
+	return err
+}
+
+func crossSpaceUpdateRecord(ctx context.Context, access recordAccess, recordID string) (workitembiz.Record, error) {
 	record, err := findFullRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
 	if err != nil {
-		return err
+		return workitembiz.Record{}, err
 	}
 	policy, err := access.loadRecordActionAccess(ctx, recordID)
 	if err != nil {
-		return err
+		return workitembiz.Record{}, err
 	}
 	if policy.policy.Update != nil {
 		if err := policy.require(ctx, access, record, policy.policy.Update, access.writing); err != nil {
-			return err
+			return workitembiz.Record{}, err
 		}
 	}
-	return requireRecordMutable(record)
+	return record, requireRecordMutable(record)
 }
 
 func writableCrossSpaceLinkRecord(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, recordID string, fresh bool) (crossSpaceLinkRecord, error) {
@@ -127,12 +132,18 @@ func writableCrossSpaceLinkRecord(ctx context.Context, tx *sql.Tx, actor workite
 	if err := access.requireRecordVisibility(ctx, recordID, true); err != nil {
 		return crossSpaceLinkRecord{}, err
 	}
-	if !fresh {
-		if err := requireCrossSpaceLinkRecordUpdate(ctx, access, recordID); err != nil {
-			return crossSpaceLinkRecord{}, err
-		}
+	if fresh {
+		// New anchors have no update check. Include their stored values in
+		// the existing endpoint read.
+		return queryCrossSpaceLinkRecord(ctx, tx, actor.TenantID(), projectID, recordID, true)
 	}
-	return loadCrossSpaceLinkRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+	record, err := crossSpaceUpdateRecord(ctx, access, recordID)
+	if err != nil {
+		return crossSpaceLinkRecord{}, err
+	}
+	endpoint, err := loadCrossSpaceLinkRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+	endpoint.values = record.Values
+	return endpoint, err
 }
 
 func resolveCrossSpaceViewAttachment(ctx context.Context, access recordAccess, _ int64, typeID string,

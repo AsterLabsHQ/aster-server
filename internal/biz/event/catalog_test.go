@@ -95,13 +95,15 @@ func TestMoveCreationOriginIsInternal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		scoped, err := ProjectScopedSubscriptionEvent(payload, event.TenantID, event.ProjectID, event.ID, event.Type)
+		scoped, err := ProjectSubscriptionEvent(payload)
 		if err != nil || string(scoped.Data["origin"]) != origin {
 			t.Fatalf("internal creation origin %s: %v, %v", origin, scoped.Data, err)
 		}
-		public, err := ProjectCustomerSubscriptionEvent(payload, event.TenantID, event.ProjectID, event.ID, event.Type)
-		if err != nil || string(public.Data["typeId"]) != `"story"` {
-			t.Fatalf("public creation event %s: %v, %v", origin, public.Data, err)
+		_, facts := snapshotExample(t, event.Type)
+		facts.Record.ID = event.Resource.ID
+		public, err := CustomerSnapshot(payload, facts)
+		if err != nil || public == nil || string(public.Data["typeId"]) != `"story"` {
+			t.Fatalf("public creation event %s: %v, %v", origin, public, err)
 		}
 		got, present := public.Data["origin"]
 		if present != (origin == `"import"`) || (present && string(got) != origin) {

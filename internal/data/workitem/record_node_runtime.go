@@ -661,8 +661,8 @@ func (s *Service) writeRecordNodeAssigneesWithAudit(ctx context.Context, access 
 				receipt.revoked = revoked
 				audit = receipt
 			}
-			if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.node_confirmations_revoked",
-				recordResource(*record), map[string][]recordNodeAttemptRef{"attempts": revoked}, nil, audit); err != nil {
+			if err := s.writeEvent(ctx, tx, actor, projectID, "work_item.node_confirmations_revoked",
+				recordResource(*record), map[string][]recordNodeAttemptRef{"attempts": revoked}, nil, audit, writtenRecord(projectID, *record)); err != nil {
 				return err
 			}
 		}
@@ -671,8 +671,8 @@ func (s *Service) writeRecordNodeAssigneesWithAudit(ctx context.Context, access 
 		return err
 	}
 	if receipt != nil {
-		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, recordNodeAssigneesEvent, recordResource(*record),
-			workitemmodel.RecordNodeAssigneesChangedData(record.WorkflowID, nodeID, before, members), nil, receipt); err != nil {
+		if err := s.writeEvent(ctx, tx, actor, projectID, recordNodeAssigneesEvent, recordResource(*record),
+			workitemmodel.RecordNodeAssigneesChangedData(record.WorkflowID, nodeID, before, members), nil, receipt, writtenRecord(projectID, *record)); err != nil {
 			return err
 		}
 	} else {
@@ -1203,6 +1203,7 @@ func (s *Service) persistRecordNodeLedgerAndEvents(ctx context.Context, access r
 		eventCause = automationmodel.MergeCause(eventCause, automationmodel.Cause{ProjectID: c.ProjectID, RunID: c.RunID})
 	}
 	mutation.automationCause = eventCause
+	rows := writtenRecord(projectID, *record)
 	if command := mutation.crossSpaceCompletion; command != nil {
 		if mutation.event != "" || len(fieldIDs) != 0 || len(mutation.completionChanges) != 0 {
 			return crossSpaceSyncWriteDenied()
@@ -1211,7 +1212,7 @@ func (s *Service) persistRecordNodeLedgerAndEvents(ctx context.Context, access r
 		if err != nil {
 			return err
 		}
-		return s.appendCrossSpaceNodeCompletionEvents(automationtx.WithCause(ctx, tx, actor.TenantID(), eventCause), actor, receipt, state.Attempts[mutation.openedFrom:], mutation.completionData)
+		return s.appendCrossSpaceNodeCompletionEvents(automationtx.WithCause(ctx, tx, actor.TenantID(), eventCause), actor, receipt, rows, state.Attempts[mutation.openedFrom:], mutation.completionData)
 	}
 	resource := recordResource(*record)
 	if len(mutation.admittedConsents) != 0 {
@@ -1220,14 +1221,14 @@ func (s *Service) persistRecordNodeLedgerAndEvents(ctx context.Context, access r
 		}
 		consentContext := automationtx.WithCause(ctx, tx, actor.TenantID(), automationmodel.Cause{})
 		for _, consent := range mutation.admittedConsents {
-			if err := s.appendProjectEventWithChanges(consentContext, tx, consent.actor, projectID, recordNodeConfirmedEvent, resource, consent.data, consent.changes, nil); err != nil {
+			if err := s.writeEvent(consentContext, tx, consent.actor, projectID, recordNodeConfirmedEvent, resource, consent.data, consent.changes, nil, rows); err != nil {
 				return err
 			}
 		}
 	}
 	ctx = automationtx.WithCause(ctx, tx, actor.TenantID(), eventCause)
 	if mutation.event != "" {
-		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, mutation.event, resource, mutation.data, mutation.eventChanges, nil); err != nil {
+		if err := s.writeEvent(ctx, tx, actor, projectID, mutation.event, resource, mutation.data, mutation.eventChanges, nil, rows); err != nil {
 			return err
 		}
 		if mutation.event == "work_item.node_returned" {
@@ -1241,8 +1242,8 @@ func (s *Service) persistRecordNodeLedgerAndEvents(ctx context.Context, access r
 		}
 	}
 	if mutation.completionData != nil {
-		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.node_completed", resource,
-			mutation.completionData, mutation.completionChanges, nil); err != nil {
+		if err := s.writeEvent(ctx, tx, actor, projectID, "work_item.node_completed", resource,
+			mutation.completionData, mutation.completionChanges, nil, rows); err != nil {
 			return err
 		}
 	}
@@ -1250,8 +1251,8 @@ func (s *Service) persistRecordNodeLedgerAndEvents(ctx context.Context, access r
 		return err
 	}
 	if len(fieldIDs) > 0 {
-		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.updated", resource,
-			map[string]any{"titleChanged": false, "fieldIds": fieldIDs}, workitemmodel.RecordContentChanges(before, *record, fieldIDs), nil); err != nil {
+		if err := s.writeEvent(ctx, tx, actor, projectID, "work_item.updated", resource,
+			map[string]any{"titleChanged": false, "fieldIds": fieldIDs}, workitemmodel.RecordContentChanges(before, *record, fieldIDs), nil, rows); err != nil {
 			return err
 		}
 	}
@@ -1260,8 +1261,8 @@ func (s *Service) persistRecordNodeLedgerAndEvents(ctx context.Context, access r
 		if category := statusCategory(record.Workflow, record.Status); category != "" {
 			statusData["statusCategory"] = category
 		}
-		if err := s.appendProjectEvent(ctx, tx, actor, projectID, "work_item.status_changed", resource,
-			statusData); err != nil {
+		if err := s.writeEvent(ctx, tx, actor, projectID, "work_item.status_changed", resource,
+			statusData, nil, nil, rows); err != nil {
 			return err
 		}
 	}

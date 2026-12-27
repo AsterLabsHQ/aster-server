@@ -182,6 +182,7 @@ func TestRecordImportTimeoutSettlesAfterRollbackAndStopsAtLimitOnPostgres(t *tes
 	must(t, err)
 	runTimeout()
 	assertOutcome(10, true, importexport.RecordImportStatusFailed)
+	assertTerminalImport(t, db, actor.TenantID(), projectID, session.ID)
 	terminal, err := world.ImportExport.RecordImport(ctx, actor, projectID, session.ID)
 	must(t, err)
 	if terminal.ErrorCode != "import_retry_exhausted" || terminal.SkippedRows != 1 || terminal.FinishedAt == nil {

@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
@@ -55,7 +56,10 @@ func (s *Service) CreateLink(ctx context.Context, actor workitembiz.Actor, proje
 		if err != nil {
 			return err
 		}
-		definition, err := validateLink(ctx, access, input, true)
+		if err := requireLinkEndpoints(ctx, access, input); err != nil {
+			return err
+		}
+		checked, err := validateLinkDefinition(ctx, access, input, true)
 		if err != nil {
 			return err
 		}
@@ -64,7 +68,7 @@ func (s *Service) CreateLink(ctx context.Context, actor workitembiz.Actor, proje
 				return err
 			}
 		}
-		return s.insertRecordLinkWithEvent(ctx, access, input, definition)
+		return s.insertRecordLinkWithEvent(ctx, access, checked)
 	})
 	return input, err
 }
@@ -88,39 +92,58 @@ func (s *Service) DeleteLink(ctx context.Context, actor workitembiz.Actor, proje
 	})
 }
 
+// Read the endpoints and selector together with the lifecycle guards before
+// removing the edge. The delete does not change the records themselves.
+func linkForRemoval(ctx context.Context, access recordAccess, link workitembiz.Link, replacing bool) (workitemmodel.LinkEvent, error) {
+	edge := workitemmodel.LinkEvent{Link: link}
+	a, b, d := &edge.Source, &edge.Target, &edge.Definition
+	a.ProjectID, b.ProjectID = access.projectID, access.projectID
+	a.ID, b.ID, d.ID = link.SourceID, link.TargetID, link.RelationID
+	var sourceValues, targetValues []byte
+	var sourceTerminated, targetTerminated, sourceFrozen, targetFrozen bool
+	err := access.tx.QueryRowContext(ctx, `SELECT source.archived_at IS NOT NULL, target.archived_at IS NOT NULL,
+        source.deleted_at, target.deleted_at, source.terminated_at IS NOT NULL, target.terminated_at IS NOT NULL,
+        source.frozen_at IS NOT NULL, target.frozen_at IS NOT NULL,
+        source.type_id,target.type_id,source.attributes,target.attributes,
+        rel.source_type_id,rel.target_type_id,COALESCE(rel.target_field_id,'')
+        FROM record_links link
+        JOIN records source ON (source.tenant_id,source.project_id,source.id)=(link.tenant_id,link.project_id,link.source_id)
+        JOIN records target ON (target.tenant_id,target.project_id,target.id)=(link.tenant_id,link.project_id,link.target_id)
+        JOIN relation_defs rel ON (rel.tenant_id,rel.project_id,rel.id)=(link.tenant_id,link.project_id,link.relation_id)
+        WHERE (link.tenant_id,link.project_id,link.relation_id,link.source_id,link.target_id)=($1,$2,$3,$4,$5)`,
+		access.actor.TenantID(), access.projectID, link.RelationID, link.SourceID, link.TargetID).
+		Scan(&a.Archived, &b.Archived, &a.DeletedAt, &b.DeletedAt, &sourceTerminated, &targetTerminated, &sourceFrozen, &targetFrozen, &a.TypeID, &b.TypeID, &sourceValues, &targetValues,
+			&d.SourceTypeID, &d.TargetTypeID, &d.TargetFieldID)
+	if err != nil {
+		return edge, err
+	}
+	// Replacement authorizes the previous edge before taking this step.
+	if !replacing && ((a.DeletedAt != nil && b.DeletedAt != nil) || (!access.admin && (a.DeletedAt != nil || b.DeletedAt != nil))) {
+		return edge, invisibleRecord()
+	}
+	if (a.Archived && a.DeletedAt == nil) || (b.Archived && b.DeletedAt == nil) {
+		return edge, conflict("record_link_archived", "关联包含已归档工作项，请先恢复再取消关联")
+	}
+	if err := workitemmodel.RequireRecordMutable((sourceTerminated && a.DeletedAt == nil) || (targetTerminated && b.DeletedAt == nil),
+		(sourceFrozen && a.DeletedAt == nil) || (targetFrozen && b.DeletedAt == nil)); err != nil {
+		return edge, err
+	}
+	if err := json.Unmarshal(sourceValues, &a.Values); err != nil {
+		return edge, err
+	}
+	if err := json.Unmarshal(targetValues, &b.Values); err != nil {
+		return edge, err
+	}
+	return edge, nil
+}
+
 func (s *Service) deleteAuthorizedLinkInTransaction(ctx context.Context, access recordAccess, link workitembiz.Link, revision int64) error {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
-	var sourceArchived, targetArchived, sourceDeleted, targetDeleted bool
-	var sourceTerminated, targetTerminated, sourceFrozen, targetFrozen bool
-	err := tx.QueryRowContext(ctx, `SELECT source.archived_at IS NOT NULL, target.archived_at IS NOT NULL,
-			source.deleted_at IS NOT NULL, target.deleted_at IS NOT NULL,
-			source.terminated_at IS NOT NULL, target.terminated_at IS NOT NULL,
-			source.frozen_at IS NOT NULL, target.frozen_at IS NOT NULL
-			FROM record_links link
-			JOIN records source ON (source.tenant_id, source.project_id, source.id) = (link.tenant_id, link.project_id, link.source_id)
-			JOIN records target ON (target.tenant_id, target.project_id, target.id) = (link.tenant_id, link.project_id, link.target_id)
-			WHERE link.tenant_id = $1 AND link.project_id = $2 AND link.relation_id = $3 AND link.source_id = $4 AND link.target_id = $5`,
-		actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID).
-		Scan(&sourceArchived, &targetArchived, &sourceDeleted, &targetDeleted,
-			&sourceTerminated, &targetTerminated, &sourceFrozen, &targetFrozen)
+	checked, err := linkForRemoval(ctx, access, link, false)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
-		return err
-	}
-	// Non-admins cannot unlink soft-deleted records; admins may release a link whose
-	// counterpart is in the recycle bin while the other endpoint remains active.
-	if (sourceDeleted && targetDeleted) || (!access.admin && (sourceDeleted || targetDeleted)) {
-		return invisibleRecord()
-	}
-	if (sourceArchived && !sourceDeleted) || (targetArchived && !targetDeleted) {
-		return conflict("record_link_archived", "关联包含已归档工作项，请先恢复再取消关联")
-	}
-	if err := workitemmodel.RequireRecordMutable(
-		(sourceTerminated && !sourceDeleted) || (targetTerminated && !targetDeleted),
-		(sourceFrozen && !sourceDeleted) || (targetFrozen && !targetDeleted),
-	); err != nil {
 		return err
 	}
 	if err := s.requireDeliverableLinkPublication(ctx, access, revision, link); err != nil {
@@ -134,11 +157,11 @@ func (s *Service) deleteAuthorizedLinkInTransaction(ctx context.Context, access 
 	if err := syncSprintScopeOnLinkChangeTx(ctx, tx, actor.TenantID(), projectID, link, false); err != nil {
 		return err
 	}
-	return s.appendLinkEvent(ctx, tx, actor, projectID, "work_item.unlinked", link)
+	return s.appendLinkEvent(ctx, tx, actor, projectID, "work_item.unlinked", checked)
 }
 
-func (s *Service) insertRecordLinkWithEvent(ctx context.Context, access recordAccess, input workitembiz.Link, definition configmodel.Relation) error {
-	created, err := insertRecordLink(ctx, access, input, definition, workitemmodel.LinkCapacity{ExactReplay: true}, nil)
+func (s *Service) insertRecordLinkWithEvent(ctx context.Context, access recordAccess, input workitemmodel.LinkEvent) error {
+	created, err := insertRecordLink(ctx, access, input.Link, input.Definition, workitemmodel.LinkCapacity{ExactReplay: true}, nil)
 	if err != nil || !created {
 		return err
 	}
@@ -334,19 +357,20 @@ func validateLink(ctx context.Context, access recordAccess, link workitembiz.Lin
 	if err := requireLinkEndpoints(ctx, access, link); err != nil {
 		return configmodel.Relation{}, err
 	}
-	return validateLinkDefinition(ctx, access, link, creating)
+	checked, err := validateLinkDefinition(ctx, access, link, creating)
+	return checked.Definition, err
 }
 
-func validateLinkDefinition(ctx context.Context, access recordAccess, link workitembiz.Link, creating bool) (configmodel.Relation, error) {
+func validateLinkDefinition(ctx context.Context, access recordAccess, link workitembiz.Link, creating bool) (workitemmodel.LinkEvent, error) {
 	tx, tenantID, projectID := access.tx, access.actor.TenantID(), access.projectID
 	definition, err := scanRelation(tx.QueryRowContext(ctx, `SELECT `+relationColumns+
 		` FROM relation_defs WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
 		tenantID, projectID, link.RelationID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return configmodel.Relation{}, invalid("unknown_relation", "请选择项目中可用的关系")
+		return workitemmodel.LinkEvent{}, invalid("unknown_relation", "请选择项目中可用的关系")
 	}
 	if err != nil {
-		return configmodel.Relation{}, err
+		return workitemmodel.LinkEvent{}, err
 	}
 	findEndpoint := findRecord
 	if !creating {
@@ -356,44 +380,47 @@ func validateLinkDefinition(ctx context.Context, access recordAccess, link worki
 	}
 	source, err := findEndpoint(ctx, tx, tenantID, projectID, link.SourceID)
 	if err != nil {
-		return configmodel.Relation{}, err
+		return workitemmodel.LinkEvent{}, err
 	}
 	target, err := findEndpoint(ctx, tx, tenantID, projectID, link.TargetID)
 	if err != nil {
-		return configmodel.Relation{}, err
+		return workitemmodel.LinkEvent{}, err
 	}
 	if creating {
 		if err := workitemmodel.RequireRecordMutable(
 			source.TerminatedAt != nil || target.TerminatedAt != nil,
 			source.FrozenAt != nil || target.FrozenAt != nil,
 		); err != nil {
-			return configmodel.Relation{}, err
+			return workitemmodel.LinkEvent{}, err
 		}
 	}
 	if source.TypeID != definition.SourceTypeID || target.TypeID != definition.TargetTypeID {
-		return configmodel.Relation{}, invalid("invalid_link_type", "工作项类型与关系定义不匹配")
+		return workitemmodel.LinkEvent{}, invalid("invalid_link_type", "工作项类型与关系定义不匹配")
 	}
 	if definition.TargetFieldID != "" {
 		fields, err := access.fieldPolicies(ctx, target.TypeID)
 		if err != nil {
-			return configmodel.Relation{}, err
+			return workitemmodel.LinkEvent{}, err
 		}
 		field, exists := fields[definition.TargetFieldID]
 		allowed, err := access.allowsField(ctx, target, field.read, access.writing)
 		if err != nil {
-			return configmodel.Relation{}, err
+			return workitemmodel.LinkEvent{}, err
 		}
 		if !access.admin && (!exists || !allowed) {
-			return configmodel.Relation{}, forbidden("record_field_read_forbidden", "无权读取此关联的目标筛选字段")
+			return workitemmodel.LinkEvent{}, forbidden("record_field_read_forbidden", "无权读取此关联的目标筛选字段")
 		}
 		if creating {
 			var option string
 			if err := json.Unmarshal(target.Values[definition.TargetFieldID], &option); err != nil || option != definition.TargetOptionID {
-				return configmodel.Relation{}, invalid("invalid_link_category", "目标工作项的分类与关系定义不匹配")
+				return workitemmodel.LinkEvent{}, invalid("invalid_link_category", "目标工作项的分类与关系定义不匹配")
 			}
 		}
 	}
-	return definition, nil
+	endpoint := func(r linkRecord) event.RecordFacts {
+		return event.RecordFacts{ProjectID: projectID, ID: r.ID, TypeID: r.TypeID, Revision: r.Revision, Archived: r.ArchivedAt != nil, Values: r.Values}
+	}
+	return workitemmodel.LinkEvent{Link: link, Definition: definition, Source: endpoint(source), Target: endpoint(target)}, nil
 }
 
 func requireLinkEndpoints(ctx context.Context, access recordAccess, link workitembiz.Link) error {

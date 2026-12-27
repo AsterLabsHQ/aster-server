@@ -16,6 +16,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/importexport"
 	"github.com/AsterLabsHQ/aster-server/internal/data/outbox"
 	crossspacetx "github.com/AsterLabsHQ/aster-server/internal/data/tx/crossspace"
+	definitiontx "github.com/AsterLabsHQ/aster-server/internal/data/tx/definition"
 	notificationtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/notification"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/workitem"
@@ -32,9 +33,11 @@ func New(notifications notificationtx.Writer) *Service {
 
 // AuditWriter records events with no synchronous consumers. Keep this list
 // explicit so a new command cannot silently bypass transaction-bound hooks.
-type AuditWriter struct{}
+type AuditWriter struct {
+	Policies definitiontx.EventPolicies
+}
 
-func (AuditWriter) AppendProjectEvent(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID, eventType string,
+func (w AuditWriter) AppendProjectEvent(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID, eventType string,
 	resource workitemmodel.ProjectEventResource, data any,
 ) error {
 	switch eventType {
@@ -51,23 +54,24 @@ func (AuditWriter) AppendProjectEvent(ctx context.Context, tx *sql.Tx, actor wor
 	if err != nil {
 		return err
 	}
-	_, _, err = outbox.WriteProjectEventTx(ctx, tx, input)
+	var facts eventmodel.CustomerFacts
+	// Revocation is the only public event in the audit-only command set.
+	if eventType == "work_item.node_confirmations_revoked" {
+		facts, err = revocationFacts(ctx, tx, input, w.Policies)
+		if err != nil {
+			return err
+		}
+	}
+	_, _, err = outbox.WriteProjectEventTx(ctx, tx, input, facts)
 	return err
 }
 
-// AppendProjectEvent records an event with the authority already verified by the command.
-func (s *Service) AppendProjectEvent(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID, eventType string,
-	resource workitemmodel.ProjectEventResource, data any,
+// Publish seals the customer snapshot before running same-transaction consumers.
+func (s *Service) Publish(ctx context.Context, tx *sql.Tx, readers FactReaders, actor workitemmodel.Actor, projectID, eventType string,
+	resource workitemmodel.ProjectEventResource, data any, details workitemtx.EventDetails,
 ) error {
-	return s.AppendProjectEventWithChanges(ctx, tx, actor, projectID, eventType, resource, data, nil, nil)
-}
-
-// AppendProjectEventWithChanges records the private audit and sealed customer
-// event before handing it to domain consumers in the same transaction.
-func (s *Service) AppendProjectEventWithChanges(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID, eventType string,
-	resource workitemmodel.ProjectEventResource, data any, changes []workitemmodel.RecordHistoryChange, syncAudit workitemtx.CrossSpaceEventAudit,
-) error {
-	input, err := authorizeAttribution(ctx, tx, actor, projectID, eventType, resource, data, changes, syncAudit)
+	changes := details.Changes
+	input, err := authorizeAttribution(ctx, tx, actor, projectID, eventType, resource, data, changes, details.Audit)
 	if err != nil {
 		return err
 	}
@@ -77,7 +81,7 @@ func (s *Service) AppendProjectEventWithChanges(ctx context.Context, tx *sql.Tx,
 			return err
 		}
 	}
-	event, snapshot, err := outbox.WriteProjectEventTx(ctx, tx, input)
+	event, snapshot, err := readers.writeEvent(ctx, tx, input, details.Records)
 	if err != nil {
 		return err
 	}

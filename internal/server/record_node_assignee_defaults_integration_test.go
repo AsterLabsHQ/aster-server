@@ -134,7 +134,7 @@ func TestRecordNodeAssigneeDefaultsOnPostgres(t *testing.T) {
 		max(position) FILTER (WHERE event_type='work_item.node_assignees_changed'),
 		min(position) FILTER (WHERE event_type='work_item.node_activated'),
 		count(*) FILTER (WHERE event_type='work_item.node_assignees_changed'),
-		count(*) FILTER (WHERE event_type='work_item.node_assignees_changed' AND customer_payload->'resource'->>'revision'='1'
+		count(*) FILTER (WHERE event_type='work_item.node_assignees_changed' AND payload->'resource'->>'revision'='1' AND NOT (customer_payload->'resource' ? 'revision')
 			AND customer_payload->'data' ? 'nodeId' AND NOT (customer_payload->'data' ? 'memberIds'))
 		FROM event_outbox WHERE (tenant_id,project_id)=($1,$2) AND payload->'resource'->>'id'=$3`, owner.TenantID, project.ID, item.ID).
 		Scan(&created, &firstDefault, &lastDefault, &activated, &defaults, &redacted))

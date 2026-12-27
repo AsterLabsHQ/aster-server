@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	reviewbiz "github.com/AsterLabsHQ/aster-server/internal/biz/review"
 	reviewmodel "github.com/AsterLabsHQ/aster-server/internal/biz/review/model"
@@ -24,7 +25,8 @@ const insertReviewIssueSQL = `INSERT INTO record_review_issues (
 	tenant_id,project_id,issue_record_id,source_record_id,source_node_id,source_node_attempt,
 	source_flow_config_revision,source_workflow_id,source_workflow_epoch,gate_node_id,gate_workflow_epoch,gate_from_attempt,
 	relation_id,element_record_id,raised_by_member_id)
-	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$5,$9,$6,$10,$11,$12)`
+	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$5,$9,$6,$10,$11,$12)
+	RETURNING source_record_id::text,issue_record_id::text,source_workflow_id,source_node_id,source_flow_config_revision`
 
 const selectAttachedReviewIssueElementSQL = `SELECT EXISTS(SELECT 1 FROM record_plan_generated_deliverables
 	WHERE (tenant_id,project_id,source_id,source_node_id,source_config_revision,source_workflow_id,source_workflow_epoch,deliverable_id)
@@ -101,6 +103,7 @@ func (s *Service) PrepareRaiseReviewIssue(actor reviewbiz.Actor, projectID, reco
 
 // ReviewIssueWrite holds the validated issue creation and gate binding.
 type ReviewIssueWrite struct {
+	binding event.ReviewFacts
 	Record  reviewmodel.PreparedReviewIssueRecord
 	tx      *sql.Tx
 	command ReviewIssueCommand
@@ -139,16 +142,17 @@ func (c ReviewIssueCommand) Begin(ctx context.Context, tx *sql.Tx, shared bool) 
 	return ReviewIssueWrite{Record: prepared, tx: tx, command: c, scope: scope}, nil
 }
 
-func (w ReviewIssueWrite) BindGate(ctx context.Context, issueID string) error {
+func (w *ReviewIssueWrite) BindGate(ctx context.Context, issueID string) error {
 	c, scope := w.command, w.scope
-	_, err := w.tx.ExecContext(ctx, insertReviewIssueSQL,
+	b := &w.binding
+	return w.tx.QueryRowContext(ctx, insertReviewIssueSQL,
 		c.actor.TenantID(), c.projectID, issueID, scope.SourceID, c.nodeID, c.input.Attempt,
 		scope.FlowConfigRevision, scope.SourceWorkflowID, scope.WorkflowEpoch, scope.IssueConfig.RelationID,
-		sql.NullString{String: c.input.ElementRecordID, Valid: c.input.ElementRecordID != ""}, scope.MemberID)
-	return err
+		sql.NullString{String: c.input.ElementRecordID, Valid: c.input.ElementRecordID != ""}, scope.MemberID).
+		Scan(&b.SourceID, &b.ChildID, &b.WorkflowID, &b.NodeID, &b.OriginRevision)
 }
 
-func (w ReviewIssueWrite) Result(ctx context.Context, issueID string) (reviewbiz.RaisedRecordReviewIssue, error) {
+func (w *ReviewIssueWrite) Result(ctx context.Context, issueID string) (reviewbiz.RaisedRecordReviewIssue, error) {
 	revision, err := w.scope.CurrentReviewRevision(ctx)
 	if err != nil {
 		return reviewbiz.RaisedRecordReviewIssue{}, err

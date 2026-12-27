@@ -11,12 +11,14 @@ import (
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
 	identitymodel "github.com/AsterLabsHQ/aster-server/internal/biz/identity/model"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/definitionfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/projectfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/workitemfixture"
@@ -392,10 +394,12 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 		if operation == "apply" {
 			// Each row changes its title and one indexed field.
 			for fragment, want := range map[string]int{
-				"DELETE FROM automation_record_date_values": 1,
-				"INSERT INTO automation_record_date_values": 1,
-				"SELECT type_id,id,kind FROM field_defs":    1,
-				"INSERT INTO search_documents":              (2*rowCount + 255) / 256,
+				"DELETE FROM automation_record_date_values":                                 1,
+				"INSERT INTO automation_record_date_values":                                 1,
+				"SELECT type_id,id,kind FROM field_defs":                                    1,
+				"SELECT wanted.ord,p.space_id,k.id":                                         1,
+				"SELECT project_id,id::text,type_id,revision,deleted_at,recovered_revision": 0,
+				"INSERT INTO search_documents":                                              (2*rowCount + 255) / 256,
 			} {
 				got := 0
 				for statement, count := range perRow {
@@ -440,18 +444,61 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 	}
 	var published int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id)=($1,$2) AND event_type='work_item.updated'
-		AND customer_payload#>'{data,fieldIds}'=payload#>'{data,fieldIds}'`, owner.TenantID, project.ID).Scan(&published))
+		AND customer_payload#>'{data,fieldIds}'=payload#>'{data,fieldIds}'
+        AND customer_payload->>'event_id'=event_id AND NOT (customer_payload->'resource' ? 'revision')`, owner.TenantID, project.ID).Scan(&published))
 	if published != rowCount {
 		t.Fatalf("%d customer events name the changed fields, want %d", published, rowCount)
 	}
-	// The outbox skips the general projection for these types, so both must agree.
-	var agreeing int
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE project_customer_event($1,$2,kind,body)=project_customer_work_item_event($1,$2,kind,body))
-		FROM (SELECT payload FROM event_outbox WHERE (tenant_id,project_id)=($1,$2) AND event_type='work_item.updated' LIMIT 1) source
-		CROSS JOIN unnest(ARRAY['work_item.created','work_item.updated','work_item.status_changed','work_item.assignees_changed',
-			'work_item.roles_changed','work_item.business_line_changed']) AS types(kind)
-		CROSS JOIN LATERAL (SELECT jsonb_set(payload,'{type}',to_jsonb(kind)) AS body) event`, owner.TenantID, project.ID).Scan(&agreeing))
-	if agreeing != 6 {
-		t.Fatalf("%d of 6 event types match the general projection", agreeing)
+}
+
+func TestRecordProducerSnapshotsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	actor := definitionActorForAPITest(t, admin)
+	space, err := world.Definition.CreateSpace(ctx, actor, "Record event producers")
+	must(t, err)
+	line := "shipping"
+	_, err = world.Definition.ReplaceSpaceBusinessLines(ctx, actor, space.ID, definitionfixture.ReplaceBusinessLineDirectoryInput{
+		Items: []definitionmodel.BusinessLineDefinition{{ID: line, RoutingKey: line, Name: "Shipping", Active: true}},
+	})
+	must(t, err)
+	config := projectfixture.SampleDefinition()
+	config.Types[0].BusinessLineForm = &configmodel.ProjectBusinessLineForm{CreateMode: "optional"}
+	release := publishAPITestTemplate(t, world, admin, space.ID, config)
+	project, err := createAPITestProjectFromTemplate(t, ctx, world, admin, configmodel.CreateProjectInput{Name: "Record events", SpaceID: space.ID}, release)
+	must(t, err)
+	item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "New issue"}, "")
+	must(t, err)
+	title, status := "Updated issue", "closed"
+	for _, patch := range []workitemtx.UpdateRecordTxInput{
+		{Title: &title, Values: map[string]json.RawMessage{"priority": json.RawMessage(`"normal"`)}},
+		{AssigneeIDs: []string{admin.MemberID}},
+		{RoleAssignments: map[string][]string{"qa": {admin.MemberID}}},
+		{BusinessLineID: &line},
+		{Status: &status},
+	} {
+		patch.Revision = item.Revision
+		item, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, item.ID, patch)
+		must(t, err)
+	}
+	for name, want := range map[string]string{
+		"work_item.created":               `{"typeId":"bug","workflowId":"regular"}`,
+		"work_item.updated":               `{"titleChanged":true,"fieldIds":["priority"]}`,
+		"work_item.assignees_changed":     `{}`,
+		"work_item.roles_changed":         `{"roleIds":["qa"]}`,
+		"work_item.business_line_changed": `{"previousBusinessLineId":null,"businessLineId":"shipping"}`,
+		"work_item.status_changed":        `{"previousStatus":"open","status":"closed"}`,
+	} {
+		var total, matching int
+		must(t, db.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE customer_visible
+            AND customer_payload->>'type'=$4 AND customer_payload->'data'=$5::jsonb
+            AND customer_payload->'resource'=jsonb_build_object('type','work_item','id',$3::text))
+            FROM event_outbox WHERE (tenant_id,project_id,event_type)=($1,$2,$4) AND payload #>> '{resource,id}'=$3`,
+			admin.TenantID, project.ID, item.ID, name, want).Scan(&total, &matching))
+		if total != 1 || matching != 1 {
+			t.Errorf("%s produced %d events, %d with exact public data %s", name, total, matching, want)
+		}
 	}
 }

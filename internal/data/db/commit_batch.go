@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 )
@@ -17,6 +18,7 @@ type commitBatches struct {
 	mu      sync.Mutex
 	sealed  bool
 	values  map[any]stagedBatch
+	cache   map[any]any
 	flushes []func(context.Context, *sql.Tx) error
 }
 
@@ -57,6 +59,7 @@ func checkpointBatches(tx *sql.Tx) func() {
 		if b.sealed {
 			return
 		}
+		b.cache = nil
 		for key, values := range b.values {
 			if n, ok := lengths[key]; ok {
 				values.truncate(n)
@@ -103,6 +106,7 @@ func (tx *ManagedTx) Commit() error {
 	}
 	batches.sealed = true
 	flushes := batches.flushes
+	batches.cache = nil
 	batches.values = nil
 	batches.flushes = nil
 	batches.mu.Unlock()
@@ -120,6 +124,7 @@ func (tx *ManagedTx) Rollback() error {
 	if batches := tx.batches; batches != nil {
 		batches.mu.Lock()
 		batches.sealed = true
+		batches.cache = nil
 		batches.values = nil
 		batches.flushes = nil
 		batches.mu.Unlock()
@@ -162,4 +167,58 @@ func (b *CommitBatch[T]) Add(tx *sql.Tx, value T) error {
 	}
 	*values = append(*values, value)
 	return nil
+}
+
+// TxCache stores immutable query results in a managed write transaction.
+// Entries are discarded on savepoint rollback, commit or rollback. The owner
+// invalidates them when writing the tables behind the query.
+type TxCache[K comparable, V any] struct {
+	// Each cache has a distinct address even when K and V are identical.
+	_ byte
+}
+
+func (c *TxCache[K, V]) Get(tx *sql.Tx, key K) (V, bool) {
+	var zero V
+	active, ok := commitBatchesByTx.Load(tx)
+	if !ok {
+		return zero, false
+	}
+	b := active.(*commitBatches)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	values, _ := b.cache[c].(map[K]V)
+	value, found := values[key]
+	return value, found
+}
+
+func (c *TxCache[K, V]) Put(tx *sql.Tx, key K, value V) {
+	active, ok := commitBatchesByTx.Load(tx)
+	if !ok {
+		return
+	}
+	b := active.(*commitBatches)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.sealed {
+		return
+	}
+	if b.cache == nil {
+		b.cache = make(map[any]any)
+	}
+	values, ok := b.cache[c].(map[K]V)
+	if !ok {
+		values = make(map[K]V)
+		b.cache[c] = values
+	}
+	values[key] = value
+}
+
+func (c *TxCache[K, V]) Invalidate(tx *sql.Tx, match func(K) bool) {
+	if active, ok := commitBatchesByTx.Load(tx); ok {
+		b := active.(*commitBatches)
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		values, _ := b.cache[c].(map[K]V)
+		maps.DeleteFunc(values, func(k K, _ V) bool { return match(k) })
+	}
 }

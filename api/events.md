@@ -2,7 +2,7 @@
 
 业务写入、审计记录和 `event_outbox` 在同一个 PostgreSQL 事务提交。空间事件写入 `space_event_outbox`。提交前按租户和作用域锁定 `event_log_streams`，为每个事件在 `event_log_positions` 登记流内提交序号。事务回滚同时撤销事件和序号。创建工作项的幂等重试、重复建立同一关系以及没有实际变化的更新复用已有结果。
 
-Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和变更流都按[业务事件日志](../docs/arch/lock-and-cursor-map.md#水位排序锚点及恢复语义)的提交序号读取。事件是否可见仍以发生时的快照和读取时的授权为准。
+Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和变更流都按[业务事件日志](../docs/arch/lock-and-cursor-map.md#水位排序锚点及恢复语义)的提交序号读取。项目事件的[客户快照](../internal/biz/event/snapshot.go)在写入时计算，与内部事件同存于 `event_outbox`。缺少公开依据时 `customer_payload` 为空，补拉、Webhook 和自动化跳过该事件。
 
 内部事件信封包含 `event_id`、`type`、`schema_version`、`occurred_at`、`tenant_id`、`project_id`、`resource` 和 `data`。内部资源信息包含 `type`、`id` 和可用时的 `revision`。事件通过 `actor` 标识操作者。成员操作者使用 `{kind: member, memberId}`，应用操作者使用 `{kind: application, applicationId, installationId}`。
 
@@ -38,6 +38,7 @@ Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和
 | `work_item.node_completed` | 人工确认规则、跨空间联动或交付物自动完成条件满足时 | `nodeId`、`attempt`、`workflowId`、`selectedSuccessorIds`。业务线授权完成时包含 `confirmationOverridden: true`。必需交付物触发时包含 `completionTrigger: "deliverables"`，系统身份在内部审计中可查。配置了完成结论的节点附带整体结论 `conclusionId`、`conclusionOutcome`（`passed`、`failed`、`neutral`）和 `conclusionSource`（`single`、`rule`、`independent`、`override`） |
 | `work_item.node_confirmation_overridden` | 业务线授权完成节点的内部审计 | 节点、轮次、流程、业务线和授权角色。原因进入内部历史。客户订阅使用 `work_item.node_completed` |
 | `work_item.type_changed` | 工作项变更类型 | `previousTypeId`、`typeId`、`previousStatus`、`status`、`statusCategory`、`fieldIds`、`droppedFieldIds`。原类型绑定命名工作流时包含 `previousWorkflowId`，目标类型绑定命名工作流时包含 `workflowId` |
+| `work_item.review_element_added`、`work_item.review_element_trimmed`、`work_item.review_issue_raised` | 补充或裁剪评审要素、提出评审问题 | `workflowId`、`nodeId` 和对应的 `deliverableId` 或 `issueRecordId` |
 | `work_item.workflow_migrated` | 工作项显式升级流程 | `previousStatus`、`status`，目标类型绑定命名工作流时包含 `workflowId`，可解析流程状态分类时包含 `statusCategory` |
 | `work_item.node_returned` | 活动节点退回至允许的上游节点 | `nodeId`、`attempt`、`workflowId`、`targetNodeId`、`targetAttempt`。业务线授权退回时包含 `delegated: true`。实际启动以 `work_item.node_activated` 为准 |
 | `work_item.node_assignees_changed` | 更新独立分配的节点负责人。默认规则可在创建时初始化名单，或在依赖项变化时补填仍为空的名单 | 客户订阅包含 `nodeId` 和 `workflowId`。成员明细进入内部审计。跨空间字段联动触发的补填在内部沿用该次联动的系统身份，客户投影省略操作者 |
@@ -112,7 +113,7 @@ Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和
 
 模块排序、隐藏和默认视图绑定随项目配置修订一并提交。共享视图设置、授权或固定清单发生变化时，`project.view_updated` 记录该视图的修订，内部消费者可据此重新读取视图。客户订阅通过 `project.config_published` 获取公开的项目配置发布信号。
 
-同一次更新可能形成多个事件。它们可共享一条业务记录的内部修订号，各有独立的 `event_id`。同项目写入通过项目行锁串行化。Outbox 的 `position` 是内部工作索引，跨项目事务可按不同次序提交。订阅按项目内顺序补拉，补拉消费按 `event_id` 去重。Webhook 可能重复或乱序到达，接收端必须按投递 ID（`webhook-id`）去重。收到工作项变更信号后，按当前授权读取所需的工作项状态。
+同一次更新可能形成多个事件。它们可共享一条业务记录的内部修订号，各有独立的 `event_id`。普通更新可以共享项目行锁。事务提交前锁定对应的项目事件流，按写入顺序分配 `stream_sequence`，以此确定项目内的提交顺序。Outbox 的 `position` 用于定位原始行，不能用于推断提交顺序。订阅按项目内顺序补拉，补拉消费按 `event_id` 去重。Webhook 可能重复或乱序到达，接收端必须按投递 ID（`webhook-id`）去重。收到工作项变更信号后，按当前授权读取所需的工作项状态。
 
 应用从信封读取并校验事件版本。对外事件先经订阅及最新权限校验，再投影到公开契约。授权与补拉见[客户订阅的公开事件](#客户订阅的公开事件)，签名见[Webhook 投递与去重](#webhook-投递与去重)。
 
@@ -146,9 +147,9 @@ Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和
 
 ## 客户订阅的公开事件
 
-`GET /open/v1/event-types` 列出可订阅的类型和公开数据字段。补拉与投递共用该投影，提供稳定 ID、修订号、状态及轮次等元数据。成员操作者只返回种类，应用操作者返回应用和安装 ID。原始自定义字段值、标题、排期、成员指派和退回原因通过对应的受控业务接口或审计查阅。
+`GET /open/v1/event-types` 列出可订阅的类型和公开数据字段。客户快照保留原事件 ID、租户、项目、事件类型、发生时间、资源和允许公开的数据。成员操作者只返回种类，应用操作者返回应用和安装 ID。工作项资源只含类型和 ID。自动化核对动作是否过期时单独读取审计修订。原始自定义字段值、标题、排期、成员指派和退回原因通过对应的受控业务接口或审计查阅。
 
-`project.config_published` 的公开数据为 `revision`。资源类型是 `project_config`，资源 ID 为项目 ID。应用使用项目授权和 `events:read` 获取信号，再用项目授权和 `work_items:read` 调用 `GET /open/v1/projects/{projectId}/record-schema` 刷新定义。客户端可用已读取的配置修订比较到达的信号。
+`project.config_published` 的公开数据为 `revision`。资源类型是 `project_config`，资源 ID 为项目 ID。应用使用项目授权和 `events:read` 获取信号，再用项目授权和 `work_items:read` 调用 `GET /open/v1/projects/{projectId}/record-schema` 刷新定义。客户端可用已读取的配置修订比较到达的信号。 配置发布修订由写入事务核对，读取信号只需满足当前范围和授权。
 
 工作项类型启停沿用项目配置发布信号。应用刷新记录定义后，使用可读类型上的 `disabled` 控制新建入口。停用类型的现有工作项和关系仍按项目授权返回。
 
@@ -172,15 +173,21 @@ Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和
 
 客户可订阅 `work_item.cross_space_linked` 和 `work_item.cross_space_unlinked`。资源类型是 `cross_space_link`，数据仅含 `relationId`、`sourceProjectId`、`sourceRecordId`、`targetProjectId` 和 `targetRecordId`。同一次关联操作在两端项目各产生一个独立的 `event_id`，共享同一关联资源 ID。每端订阅按各自项目的顺序补拉。重复提交同一条已有边沿用原记录。空间授权撤销记录项目内部事件。[OpenAPI](./openapi.yaml)
 
-补拉和 Webhook 同时复核关系两端的项目授权、工作项流程和关系状态。 [项目端点授权](../internal/data/openplatform/webhook_delivery_worker.go)
+补拉和 Webhook 同时复核关系两端的项目授权、工作项流程和关系状态。 [项目端点授权](../internal/data/openplatform/access.go)
 
 事件发生时，安装须具备 `events:read` 和两端项目授权。出队、补拉、发送前核验及重投均检查两端授权代次、关系状态、工作项可见性与实际采用的流程。以成员身份直接补拉还要求该成员本身属于两端项目。任一端项目权限移除后，重新授予会产生新代次，之前的事件继续不可见。新增权限不会扩大历史事件的受众。用关联事件回查工作项时，应用还须具备相应的 `work_items:read` 权限。已发送的副本由接收端处理。[OpenAPI](./openapi.yaml)
 
-客户投影在事件提交时生成。补拉、Webhook 入队、发送和重投会继续复核当前权限。仅参与者可见的工作项保留内部审计及 outbox。当公开工作项的 `ownerId` 指向受限工作项时，客户投影省略该引用。`fieldIds` 只包含应用可读的字段。若一次更新仅改动受限字段，整条更新只供内部使用。补拉和 Webhook 的 `work_item` 资源只包含 `type` 和 `id`。原始修订留在内部 outbox 和审计中。项目配置发布事件继续公开 `project_config` 资源的修订。
+写入时，工作项类型须对项目全员可见且没有读取组限制。记录属性命中任何受限受众规则时，事件仅供内部使用。补拉、Webhook 入队、领取、发送前核验、重投和自动化均按当前范围和记录权限再次筛选。记录被清除或受众收紧会阻止投递。权限放宽只能恢复快照中已有的内容。
 
-`work_item.roles_changed` 的订阅数据包含变更的 `roleIds`，可据此按当前授权重新读取工作项。角色指派仍按工作项可见权限投影。公开订阅从启用此事件后生成的客户快照开始。
+`work_item.created` 的 `ownerId` 仅在所引用的工作项可公开读取时提供。移动产生的创建信号省略 `origin`。`fieldIds` 只保留写入和读取时均允许公开的字段，顺序与事件一致。仅修改受限字段的更新会被跳过。类型变更时，原类型须仍对全员可见且没有受众规则，才提供原类型、流程、状态和仍可公开的 `droppedFieldIds`。
 
-`work_item.deleted` 与 `work_item.recovered` 的资源类型均为 `work_item`。公开数据分别包含 `deletedAt` 和 `previousDeletedAt`，均为必填的日期时间。信封提供原工作项 ID 和事件 ID。标题、字段值和操作者留在内部记录。客户补拉和 Webhook 只投递已在提交时生成公开快照且仍满足当前项目授权与工作项可见条件的事件。两类信号从启用后开始生成公开快照。
+评审事件要求来源工作项和关联工作项均可公开读取，写入时校验绑定和来源节点在原始及当前流程修订中的可见性。读取时按来源工作项的当前类型复核绑定、绑定原始配置修订和当前固定流程中的节点。任一修订缺少该节点或节点受限时，跳过整个事件。`work_item.review_element_added` 和 `work_item.review_element_trimmed` 提供 `workflowId`、`nodeId` 和 `deliverableId`，裁剪事件允许交付物处于回收站。`work_item.review_issue_raised` 提供 `workflowId`、`nodeId` 和 `issueRecordId`。
+
+`work_item.import_completed` 的摘要来自导入事务提交的终态计数。补拉和投递复核导入类型的当前公开权限。清理导入会话后，摘要仍可在事件回放期内补拉，也可在投递重放期内重投。游标之后若有仍可见但已超过七天的摘要，即使后面有新事件，补拉也会返回 `410 event_cursor_expired`。
+
+`work_item.roles_changed` 的订阅数据包含变更的 `roleIds`，可据此按当前授权重新读取工作项。角色指派仍按工作项可见权限投影。
+
+`work_item.deleted` 与 `work_item.recovered` 的资源类型均为 `work_item`。公开数据分别包含 `deletedAt` 和 `previousDeletedAt`，均为必填的日期时间。信封提供原工作项 ID 和事件 ID。标题、字段值和操作者留在内部记录。客户补拉和 Webhook 只投递已在提交时生成公开快照且仍满足当前项目授权与工作项可见条件的事件。
 
 被删除的工作项仍可发出对应的删除信号。若工作项恢复后保持可见，同一订阅可按提交顺序补拉删除和恢复。工作项再次处于删除状态时，补拉和投递会跳过此前的恢复信号。收到恢复信号后，按当前权限重新读取工作项。原本已归档的工作项恢复后仍处于归档状态。
 
@@ -195,6 +202,8 @@ Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和
 恢复后，若该游标最后实际交付的事件已不存在或其位置被另一事件占用，补拉返回 `410 event_cursor_history_changed`。通过新检查点重新对账后继续消费。检查点和订阅起点存储提交序号，清理隐藏事件不会改变起点。常规补拉只推进到该读者最后实际收到的事件。消费者可以在运维宣布恢复后主动获取新检查点并对账。清理历史应保留仍用于验证已交付事件的位置及事件 ID。
 
 ## Webhook 投递与去重
+
+入队时必须仍有可投递内容。投递行保存事件发生时封存的完整公开快照。首次发送、自动重试和手动重投都按该次尝试的权限裁剪，发送前再次核验。例如，同时修改标题和字段，若入队前该字段已受限且发送时仍受限，接收方只能看到标题变更信号。若重试时字段恢复公开，该次请求可以再次包含快照中的字段 ID。不同尝试的正文可能不同。
 
 同一事件可以投递给多个订阅。正文中的 `event_id` 标识事件，请求头 `webhook-id` 标识该订阅的一次投递，对应 [OpenAPI](./openapi.yaml) 的 `WebhookDelivery.id`。自动重试和手动重投沿用该投递 ID。每次请求都重新计算 `webhook-timestamp` 和签名，时间戳、签名和尝试次数都不能用作去重键。
 

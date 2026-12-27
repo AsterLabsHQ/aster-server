@@ -20,15 +20,15 @@ func (c ReviewIssueCommand) WithIssue(ctx context.Context, shared bool, run func
 		if err != nil {
 			return err
 		}
-		return run(ctx, write)
+		return run(ctx, &write)
 	})
 }
 
-func (w ReviewIssueWrite) StageRecordAndLinks(ctx context.Context) (string, error) {
+func (w *ReviewIssueWrite) StageRecordAndLinks(ctx context.Context) (string, error) {
 	return w.Record.StageRecordAndLinks(ctx)
 }
-func (w ReviewIssueWrite) FinishAndEmitEvent(ctx context.Context) error {
-	return w.Record.FinishAndEmitEvent(ctx)
+func (w *ReviewIssueWrite) FinishAndEmitEvent(ctx context.Context) error {
+	return w.Record.FinishAndEmitEvent(ctx, w.binding)
 }
 
 func (s *Service) PrepareTrim(actor reviewbiz.Actor, projectID, recordID, nodeID string, input reviewbiz.TrimRecordReviewElementInput) (reviewbiz.TrimCommand, error) {
