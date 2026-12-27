@@ -44,7 +44,7 @@ cmp api/openapi.yaml "$docenv/rebuilt.yaml"
 
 [导出器](../../tools/openapi/render.py)校验模块路径、版本、Go 校验和及缓存完整性，拒绝本地替换。[独立命令](../../cmd/openapi/main.go)通过服务使用的原生 Go 包读取描述符，以管道传给导出器。导出器在内存解析扩展，使用同一模块的 [tools/layout.json](https://github.com/AsterLabsHQ/aster-proto/blob/3a9aeeebd52cbeaa0fcc9ab0e52410617b323912/tools/layout.json) 恢复顺序，调用[投影器](https://github.com/AsterLabsHQ/aster-proto/blob/1910d56/tools/projection.py)读取 28 份[补注](https://github.com/AsterLabsHQ/aster-proto/tree/1910d56/annotations)。不读取邻接仓、不创建协议代码或中间描述符文件。`make check-openapi` 只比较字节，缺失或不一致即失败。省略 `OPENAPI_OUT` 的 `make openapi` 可从头写出 `api/openapi.yaml`，不会更新任何批准基线。
 
-原 `aster-server/api` 根包只嵌入 YAML。曾使用域子包的 Go 调用方须按上表切换到公开消息包。原业务 gRPC 桩从未在进程中提供业务 RPC，HTTP 调用地址与权限不变。只有内部身份服务注册 gRPC，仍使用 `/aster.identity.v1.Identity/Authenticate`。
+`api` 根包只嵌入 YAML。业务接口通过 HTTP 提供。只有内部身份服务注册 gRPC 方法 `/aster.identity.v1.Identity/Authenticate`。
 
 ## 路由与消息如何进入业务
 
@@ -67,7 +67,7 @@ cmp api/openapi.yaml "$docenv/rebuilt.yaml"
 - 度量查询使用有序的 `dimensions` 数组（1 至 4 项），省略时统计总计。`object` 默认是 `work_item`。结果桶的 `keys` 按维度排列，缺失值为 `null`，总计的数组为空。
 - 工作项评论标识采用小写 UUIDv7。已规范化的工作流节点带有 `assigneeMode` 和 `defaultScheduleMode`，默认值为 `role_linked` 和 `node_total`。组织的 `slug`、`createdAt` 和 `updatedAt` 以及组织成员的 `createdAt`、`updatedAt` 和 `joinedAt` 均为非空值。
 
-## 迁移覆盖与例外
+## 契约覆盖与例外
 
 [基线](../../tools/protogen/baseline.tsv)含 429 条路径、544 个操作和 1016 个 schema。其中 1006 个数据模型有具体生成消息，10 个命名的条件约束只参与校验。[结构测试](../../internal/service/protohttp/corpus_test.go)从发布的 schema 构造不同变体的负载，逐个核对消息字段和 JSON 往返结果。这些结构样本不替代需要有效授权与实际数据的业务测试。以下两个网关列都计入 108 个共享操作，包含健康检查。两个网关都不转发的 13 个专用操作中，身份服务负责 12 个智能体运行时、执行和提问操作，工作项服务负责运行中的智能体调用工具（`callAgentRunTools`）。成员调用工具（`callMemberTools`）只经业务网关，须用成员令牌。
 

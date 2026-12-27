@@ -2,9 +2,8 @@
 // savepoint management, retryable transaction execution, PostgreSQL error
 // classification, and helpers for scanning already-obtained SQL result sets.
 //
-// In accordance with the M5 SQL contract, this package intentionally does not
-// accept arbitrary SQL strings from callers; domain and query packages execute
-// statically inspectable SQL statements directly on *sql.Tx / *sql.DB.
+// Domain and query packages execute statically inspectable SQL directly on
+// *sql.Tx or *sql.DB. This package does not accept SQL strings from callers.
 package db
 
 import (

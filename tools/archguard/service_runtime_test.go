@@ -19,13 +19,13 @@ import (
 func TestBacklogServiceSQLReachability(t *testing.T) {
 	const root = "../.."
 	const module = "github.com/AsterLabsHQ/aster-server"
-	const legacy = module + "/internal/data/query/backlog"
-	const path = legacy + "/queues"
+	const onesBacklog = module + "/internal/data/query/backlog"
+	const path = onesBacklog + "/queues"
 	bounds, err := readServiceBoundaries(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	listed := backlogDependencies(t, root, module, legacy, path, bounds)
+	listed := backlogDependencies(t, root, module, onesBacklog, path, bounds)
 	managed, err := checkPackageDependencies(module, listed)
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +84,7 @@ func TestBacklogServiceSQLReachability(t *testing.T) {
 	}
 }
 
-func backlogDependencies(t *testing.T, root, module, legacy, path string, bounds serviceBoundaries) []listedPackage {
+func backlogDependencies(t *testing.T, root, module, onesBacklog, path string, bounds serviceBoundaries) []listedPackage {
 	t.Helper()
 	roots := []string{path}
 	for _, service := range bounds.Services {
@@ -113,11 +113,11 @@ func backlogDependencies(t *testing.T, root, module, legacy, path string, bounds
 			}
 			if entry.PkgPath == path {
 				listed = append(listed, listedPackage{ImportPath: p.PkgPath, Imports: slices.Sorted(maps.Keys(p.Imports))})
-			} else if p.PkgPath == legacy {
-				// Automation spans multiple services and is restricted to legacy ones.
-				t.Errorf("%s imports legacy backlog.Automation", entry.PkgPath)
+			} else if p.PkgPath == onesBacklog {
+				// Automation spans multiple services and is restricted to ones.
+				t.Errorf("%s imports backlog.Automation from ones", entry.PkgPath)
 			} else if p.PkgPath == path {
-				t.Errorf("%s binds backlog readers; check the real workload binding before handoff", entry.PkgPath)
+				t.Errorf("%s binds backlog readers; check the real workload binding before handover", entry.PkgPath)
 			}
 			return true
 		}, nil)

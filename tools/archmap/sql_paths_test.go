@@ -9,8 +9,7 @@ import (
 func TestWritePathsIncludeUnreferencedSchemaPackages(t *testing.T) {
 	root := t.TempDir()
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/demo.sql", "INSERT INTO users DEFAULT VALUES;")
-	writeMigrationFixture(t, root, ActiveSchemaPath+"/migrate/ledger.go", `package migrate
-const ledger = "CREATE TABLE IF NOT EXISTS schema_migrations (version bigint PRIMARY KEY)"`)
+	writeMigrationFixture(t, root, LedgerFile, "package migrate\nconst ledger = \""+LedgerDDL+"\"")
 	for _, name := range []string{"identity", "sample"} {
 		writeMigrationFixture(t, root, ActiveSchemaPath+"/"+name+"/assets.go", `package assets
 const change = "UPDATE schema_migrations SET checksum = 'changed'"
@@ -33,14 +32,25 @@ func hidden() { exec("DELETE FROM file_objects") }`)
 }
 
 func TestLedgerDefinitionBelongsToExecutor(t *testing.T) {
-	for _, path := range []string{"/migrate.go", "/identity/asset.go", "/sample/asset.go"} {
+	for _, path := range []string{"/migrate.go", "/migrate/other.go", "/identity/asset.go", "/sample/asset.go"} {
 		root := t.TempDir()
-		writeMigrationFixture(t, root, ActiveSchemaPath+path, "package schema\nfunc Migrate(){exec(\"CREATE TABLE IF NOT EXISTS schema_migrations (version bigint)\")}")
+		writeMigrationFixture(t, root, ActiveSchemaPath+path, "package schema\nfunc Migrate(){exec(\""+LedgerDDL+"\")}")
 		if _, _, err := inspectSQLGoFile(root, ActiveSchemaPath+path); err == nil {
 			t.Errorf("%s accepted ledger", path)
 		}
 	}
-	for _, sql := range []string{"CREATE TABLE schema_migrations (version bigint)", "SELECT 1; ALTER TABLE public.schema_migrations ADD COLUMN extra int", "DROP TABLE schema_migrations"} {
+	for _, sql := range []string{
+		strings.Replace(LedgerDDL, "checksum text NOT NULL", "checksum text", 1),
+		LedgerDDL + "; DROP TABLE users",
+		"ALTER TABLE schema_migrations ADD COLUMN extra int",
+	} {
+		root := t.TempDir()
+		writeMigrationFixture(t, root, LedgerFile, "package migrate\nconst ledger = \""+sql+"\"")
+		if _, _, err := inspectSQLGoFile(root, LedgerFile); err == nil {
+			t.Errorf("accepted altered ledger %q", sql)
+		}
+	}
+	for _, sql := range []string{LedgerDDL, "SELECT 1; ALTER TABLE public.schema_migrations ADD COLUMN extra int", "DROP TABLE schema_migrations"} {
 		root := t.TempDir()
 		writeMigrationFixture(t, root, ActiveBaselineSQL, sql)
 		writeMigrationFixture(t, root, InfraTemplateSQL, infraTemplateFixture(t))

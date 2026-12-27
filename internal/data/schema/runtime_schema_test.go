@@ -15,16 +15,16 @@ func TestRuntimeRoleAllowed(t *testing.T) {
 	}{
 		{"", "migrator", true, true},
 		{"", "migrator", false, false},
-		{"", "ones_rt_fixture", false, true},
+		{"", "ones_rt_fixture", false, false},
 		{"", "aster_identity_runtime", true, false},
 		{"", "aster_runtime", true, false},
 		{"identity", "aster_identity_runtime", true, false},
 		{"identity", "aster_identity_api_runtime", true, false},
 		{"relay", "aster_relay_runtime", true, false},
-		{"identity", "aster_runtime", false, true},
+		{"identity", "aster_runtime", false, false},
 		{"identity", "aster_identity_runtime", false, true},
-		{"identity", "aster_identity_api_runtime", false, true},
-		{"identity", "aster_identity_worker_runtime", false, true},
+		{"identity", "aster_identity_api_runtime", false, false},
+		{"identity", "aster_identity_worker_runtime", false, false},
 		{"identity", "aster_project_api_runtime", false, false},
 		{"identity", "aster_identity_other_runtime", false, false},
 		{"identity", "aster_relay_runtime", false, false},
@@ -53,7 +53,7 @@ func TestRuntimeGrantRetries(t *testing.T) {
 		{"last retry", 3, time.Minute, 4, nil},
 		{"exhaustion", 4, time.Minute, 4, RuntimeSchemaInsufficientPrivileges},
 		{"deadline", 4, 1500 * time.Millisecond, 2, context.DeadlineExceeded},
-		{"permanent schema mismatch", -1, time.Minute, 1, RuntimeSchemaBehind},
+		{"permanent schema mismatch", -1, time.Minute, 1, RuntimeSchemaMismatch},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -67,7 +67,7 @@ func TestRuntimeGrantRetries(t *testing.T) {
 					}
 					attempts++
 					if tc.failures < 0 {
-						return false, RuntimeSchemaBehind
+						return false, RuntimeSchemaMismatch
 					}
 					if attempts <= tc.failures {
 						return true, RuntimeSchemaInsufficientPrivileges
@@ -79,5 +79,25 @@ func TestRuntimeGrantRetries(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestEmbeddedRoleChecksums(t *testing.T) {
+	for _, service := range []string{"", "identity", "project", "workitem", "planning", "insights", "relay"} {
+		role := "aster_" + service + "_runtime"
+		if service == "" {
+			role = "aster_runtime"
+		}
+		if digest, err := serviceChecksum(serviceGrantsSQL, role); err != nil || len(digest) != 64 || grantChecksum(embeddedGrants(role)) != digest {
+			t.Errorf("%s: %q, %v", role, digest, err)
+		}
+	}
+	if _, err := serviceChecksum(serviceGrantsSQL, "aster_missing_runtime"); !errors.Is(err, RuntimeSchemaInsufficientPrivileges) {
+		t.Errorf("unregistered role: %v", err)
+	}
+	for _, manifest := range []string{"", `$checksums${"aster_missing_runtime":""}$checksums$`, "$checksums$invalid$checksums$"} {
+		if _, err := serviceChecksum(manifest, "aster_missing_runtime"); !errors.Is(err, RuntimeGrantMismatch) {
+			t.Errorf("missing role digest: %v", err)
+		}
 	}
 }

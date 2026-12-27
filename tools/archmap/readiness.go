@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 const readinessSQL = ActiveSchemaPath + "/runtime_status.sql"
@@ -19,6 +20,20 @@ func checkReadiness(root string, routines map[string]bool) error {
 	tokens, err := tokenizeSQL(string(raw), 1)
 	if err != nil {
 		return fmt.Errorf("%s: %w", readinessSQL, err)
+	}
+	// Each view has its own complete set of inputs. In particular, only the
+	// status view can read installed checksums, and it must check the login.
+	inputs := map[string][]string{
+		"runtime_grant_projection": {
+			"pg_attribute", "pg_class", "pg_constraint", "pg_index", "pg_proc", "pg_roles",
+			"runtime_service_grants", "runtime_table_write_policy", "schema_migrations",
+		},
+		"runtime_object_privileges": {"pg_attribute", "runtime_grant_projection"},
+		"runtime_schema_status": {
+			"pg_auth_members", "pg_class", "pg_database", "pg_namespace", "pg_roles",
+			"runtime_grant_checksums", "runtime_object_privileges", "runtime_service_grants",
+			"runtime_table_write_policy", "schema_migrations",
+		},
 	}
 	seen := make(map[string]bool)
 	for start := 0; start < len(tokens); {
@@ -37,16 +52,20 @@ func checkReadiness(root string, routines map[string]bool) error {
 			return fmt.Errorf("%s: only readiness view definitions are allowed", source)
 		}
 		name, i := sqlNameAt(stmt, i+1)
-		switch name {
-		case "runtime_grant_projection", "runtime_object_privileges", "runtime_schema_status":
-		default:
+		required, ok := inputs[name]
+		if !ok {
 			return fmt.Errorf("%s: unexpected readiness view %q", source, name)
 		}
 		if seen[name] {
 			return fmt.Errorf("%s: duplicate readiness view %s", source, name)
 		}
 		seen[name] = true
-		if sqlIs(stmt, i, "with", "(") {
+		if name == "runtime_schema_status" {
+			// Runtime logins query this view without direct access to the
+			// ledger or installed checksums.
+			if !sqlIs(stmt, i, "with", "(", "security_barrier", "=", "true", ",", "security_invoker", "=", "false", ")") {
+				return fmt.Errorf("%s: runtime_schema_status requires a security barrier and owner privileges", source)
+			}
 			i = sqlGroupEnd(stmt, i+1) + 1
 		}
 		if !sqlIs(stmt, i, "as") {
@@ -59,28 +78,35 @@ func checkReadiness(root string, routines map[string]bool) error {
 			len(sqlWrites(query)) != 0 || len(sqlRoutineCalls(query, routines)) != 0 {
 			return fmt.Errorf("%s: %s must be a read-only query without application or sequence calls", source, name)
 		}
-		reads := serviceSQLReads(query)
-		for _, table := range reads {
-			switch table {
-			case "pg_class", "pg_namespace", "pg_proc", "pg_database", "pg_attribute", "pg_roles", "pg_auth_members",
-				"schema_migrations", "runtime_table_write_policy", "runtime_service_grants":
-			case "runtime_grant_projection", "runtime_object_privileges":
-				if table == name || !seen[table] {
-					return fmt.Errorf("%s: missing prerequisite readiness view %s", source, table)
-				}
-			default:
+		reads, dynamic := readSources(query, nil)
+		if dynamic {
+			return fmt.Errorf("%s: unresolved readiness relation in %s", source, name)
+		}
+		for i, table := range reads {
+			if strings.HasPrefix(table, "pg_catalog.pg_") {
+				table = strings.TrimPrefix(table, "pg_catalog.")
+				reads[i] = table
+			}
+			if !slices.Contains(required, table) {
 				return fmt.Errorf("%s: readiness view %s cannot read %s", source, name, table)
 			}
-		}
-		if name == "runtime_schema_status" {
-			if !slices.Contains(reads, "schema_migrations") ||
-				!slices.ContainsFunc(query, func(token sqlToken) bool { return token.is("current_user") }) {
-				return fmt.Errorf("%s: runtime_schema_status must check the ledger and current user", source)
+			if _, view := inputs[table]; view && !seen[table] {
+				return fmt.Errorf("%s: missing prerequisite readiness view %s", source, table)
 			}
 		}
+		for _, table := range required {
+			if !slices.Contains(reads, table) {
+				return fmt.Errorf("%s: readiness view %s must read %s", source, name, table)
+			}
+		}
+		if name == "runtime_schema_status" && !slices.ContainsFunc(query, func(token sqlToken) bool { return token.is("current_user") }) {
+			return fmt.Errorf("%s: runtime_schema_status must check the current user", source)
+		}
 	}
-	if !seen["runtime_schema_status"] {
-		return fmt.Errorf("%s: missing runtime_schema_status view", readinessSQL)
+	for _, name := range sortedSQLNames(inputs) {
+		if !seen[name] {
+			return fmt.Errorf("%s: missing %s view", readinessSQL, name)
+		}
 	}
 	return nil
 }

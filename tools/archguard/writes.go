@@ -464,8 +464,10 @@ func (registry writeRegistry) verifyWrite(unit ManagedPackage, operation, target
 	if unit.SQLMode == SQLReadOnly {
 		return fmt.Errorf("read-only package %s cannot %s owned table %s (%s)", unit.ImportPath, operation, table, owner)
 	}
-	if table == "schema_migrations" && (unit.ImportPath != schemaImport+"/migrate" || operation != "insert") {
-		return fmt.Errorf("only the migration executor may insert into schema_migrations, got %s in %s", operation, unit.ImportPath)
+	// The sole ledger insert is checked at install's typed call site.
+	// Only the external provisioner writes account checksums.
+	if table == "schema_migrations" || table == "runtime_grant_checksums" {
+		return fmt.Errorf("unregistered internal write: %s cannot %s %s", unit.ImportPath, operation, table)
 	}
 	if unit.SQLMode != SQLOwned || owner != unit.Owner {
 		return fmt.Errorf("table write ownership violation: %s cannot %s %s (owner %s, package owner %s)",
@@ -473,7 +475,7 @@ func (registry writeRegistry) verifyWrite(unit ManagedPackage, operation, target
 	}
 	// Embedded bootstrap statements pass through approvedSchemaSQL at their
 	// registered call sites. Sharing the platform owner grants no other DML.
-	if table != "schema_migrations" && (unit.ImportPath == schemaImport || unit.ImportPath == schemaImport+"/migrate") {
+	if unit.ImportPath == schemaImport || unit.ImportPath == schemaImport+"/migrate" {
 		return fmt.Errorf("unregistered schema write: %s cannot %s %s", unit.ImportPath, operation, table)
 	}
 	return nil

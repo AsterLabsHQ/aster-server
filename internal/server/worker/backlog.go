@@ -17,10 +17,10 @@ import (
 type BacklogQuery func(ctx context.Context, queues, tenants []string) ([]telemetry.WorkerBacklogSample, error)
 
 // The service is the scheduler in service-boundaries.yaml. While a queue is
-// still on the shared database, exactly one legacy command observes it.
+// still on the shared database, exactly one ones command observes it.
 var backlogGroups = []struct {
-	service, legacy conf.Role
-	queues          []string
+	service, ones conf.Role
+	queues        []string
 }{
 	{conf.RoleProject, conf.RoleWorkflowJobs, []string{"workflow_upgrade", "work_item_type_reuse", "invitation_roles"}},
 	{conf.RoleWorkItem, conf.RoleWorkflowJobs, []string{"record_node_intent", "cross_space_sync", "record_import", "record_export", "record_batch"}},
@@ -34,7 +34,7 @@ var backlogGroups = []struct {
 }
 
 // Periodic and execution-only jobs still have a scheduler. agent_run is
-// claimed directly and has no legacy worker loop to disable.
+// claimed directly and has no ones worker loop to disable.
 var nonBacklogQueues = map[string]conf.Role{
 	"record_import_expiry":   conf.RoleWorkItem,
 	"record_export_expiry":   conf.RoleWorkItem,
@@ -50,26 +50,26 @@ var nonBacklogQueues = map[string]conf.Role{
 	"work_item_due_reminder": "notification",
 }
 
-func LegacyQueue(name string) bool {
+func HandoverQueue(name string) bool {
 	if _, ok := nonBacklogQueues[name]; ok {
 		return name != "agent_run"
 	}
 	for _, group := range backlogGroups {
-		if group.legacy != "" && slices.Contains(group.queues, name) {
+		if group.ones != "" && slices.Contains(group.queues, name) {
 			return true
 		}
 	}
 	return false
 }
 
-func RegisterLegacyBacklog(cfg conf.Config, tel *telemetry.Provider, query BacklogQuery) error {
+func RegisterOnesBacklog(cfg conf.Config, tel *telemetry.Provider, query BacklogQuery) error {
 	role := cfg.Role
 	if role == conf.RoleServe && cfg.Serve.InlineWorkflowJobs {
 		role = conf.RoleWorkflowJobs
 	}
 	var names []string
 	for _, group := range backlogGroups {
-		if group.legacy == role {
+		if group.ones == role {
 			for _, name := range group.queues {
 				if !slices.Contains(cfg.Worker.DisabledQueues, name) {
 					names = append(names, name)

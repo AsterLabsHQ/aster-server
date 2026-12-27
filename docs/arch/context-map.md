@@ -25,7 +25,7 @@
 | 只读查询投影 | `service` → `biz/query` 读取接口 → `data/query` 实现。先按主体、租户和授权范围裁剪，再排序、分页或聚合，保留稳定游标/投影修订。查询之间共享谓词，域的写事务保留当前数据验证。 | 项目列表、树形、全景、搜索、工作项预设、迭代列表与报告、多工作项历史及跨项目查询。 [项目读取接口](../../internal/biz/query/workitem/project.go) · [工作项预设](../../internal/data/query/workitem/presets.go) · [迭代](../../internal/data/query/workitem/sprints.go) · [多工作项历史](../../internal/data/query/workitem/history.go) · [列表](../../internal/data/query/workitem/query_sql.go) · [树形](../../internal/data/query/views/tree_sql.go) · [搜索](../../internal/data/query/search/records_sql.go) |
 | 异步领域事件 | 业务命令 → 审计/事务发件协议 → 通知、自动化、开放平台等各自消费者。按[事件契约](../../api/events.md)和[任务租约](background-jobs.md#租约和失败)核对顺序、幂等键、租约和失败恢复位置。事件可见范围与排序的调整单独验收。 | 项目事件用例写入审计及发件箱，并在同事务调用原生业务生产器。项目和空间事件在提交前按作用域分配日志序号。订阅补拉、Webhook 和自动化按项目内提交顺序读取。 [事务内事件编排](../../internal/data/projectevents/service.go#L67) · [发件与取号](../../internal/data/outbox/outbox.go#L144) · [消费水位](lock-and-cursor-map.md#水位排序锚点及恢复语义) |
 
-[迭代燃尽](../../internal/data/query/workitem/burndown.go)是 `workitem → insights` 的只读查询。工作项服务先按当前成员的历史行权限筛选 `sprint_scope_entries`，再在同一快照内读取这些工作项的 `metric_work_item_status_spans` 和项目的 `metric_status_span_progress`。[状态时段任务](../../internal/data/views/status_spans.go)仍由 `insights` 的 `views` 域维护，沿用创建、状态变化、流程迁移、类型变化、终止和恢复事件。授权与拆分约定见[服务数据库授权](architecture-guard.md#服务数据库授权)。
+[迭代燃尽](../../internal/data/query/workitem/burndown.go)是 `workitem → insights` 的只读查询。工作项服务先按当前成员的历史行权限筛选 `sprint_scope_entries`，再在同一快照内读取这些工作项的 `metric_work_item_status_spans` 和项目的 `metric_status_span_progress`。[状态时段任务](../../internal/data/views/status_spans.go)仍由 `insights` 的 `views` 域维护，沿用创建、状态变化、流程迁移、类型变化、终止和恢复事件。授权范围见[服务数据库授权](architecture-guard.md#服务数据库授权)。
 
 [组装入口](../../cmd/server/wire.go) 选用各层提供的 `ProviderSet`。Wire 在[生成代码](../../cmd/server/wire_gen.go) 中将仓储实现注入业务用例和 HTTP 适配器。源代码依赖方向为 `server → service → biz` 和 `data → biz`。业务用例通过仓储接口调用数据实现。同层读取依赖登记为单向契约。业务跨域写需要通过域命令，由上层协同事务和事件，不通过直接 SQL 越过写归属。业务副作用由领域命令在同一事务执行。数据库维护约束和登记的触发器。[SQL 所有权](architecture-guard.md#sql-所有权)说明外键、触发器和维护写入的检查范围。
 
@@ -35,6 +35,6 @@
 
 `workitem` 负责工作项和节点执行台账。`planning` 负责 `tasks`、节点任务绑定、依赖和排期。创建工作项时由[用例](../../internal/biz/workitem/record_creation_usecase.go)协调事务，计划域在同一事务中[创建任务](../../internal/data/planning/workitem_hooks.go)和[修订节点绑定](../../internal/data/planning/record_node_tasks.go)。
 
-`idempotency_keys` 通过事务内共享操作写入幂等收据。共享接口保留操作、成员或应用安装、项目与适用的工作项范围，收据与业务结果同事务提交。验收覆盖重复键、不同操作和主体的隔离，以及事务失败时收据回滚。 [工作项收据](../../internal/data/workitem/record_creation.go#L255) · [工时收据](../../internal/data/planning/work_time_entries.go#L422) · [收据约束](../../internal/data/schema/migrations/0001_baseline.sql)
+`idempotency_keys` 通过事务内共享操作写入幂等收据。共享接口保留操作、成员或应用安装、项目与适用的工作项范围，收据与业务结果同事务提交。验收覆盖重复键、不同操作和主体的隔离，以及事务失败时收据回滚。 [工作项收据](../../internal/data/workitem/record_creation.go#L255) · [工时收据](../../internal/data/planning/work_time_entries.go#L422) · [收据约束](../../internal/data/schema/migrations/0001_baseline.sql#L3002)
 
 查询层和 [数据库适配器](../../internal/data/db) 的依赖约束见[SQL 与平台依赖契约](architecture-guard.md#sql-与平台依赖契约)。

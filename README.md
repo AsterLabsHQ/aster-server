@@ -17,8 +17,8 @@ curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
 Wait for both gateways to become healthy. The [default stack](compose.yaml)
 runs 16 services and five setup jobs. Follow the [first login guide](docs/compose.md#首次登录)
 to set the local administrator password. Use `docker compose down` to keep all
-volumes. See the [migration and media guide](docs/compose.md) before switching
-from an existing deployment. The host commands below are for separate development.
+volumes. See the [migration and media guide](docs/compose.md) for the deployment
+order. The host commands below are for separate development.
 
 ## 服务分层架构
 
@@ -99,7 +99,7 @@ Check `curl -fsS http://127.0.0.1:8080/healthz` in a second terminal.
 The OpenAPI document is served at `/open/v1/openapi.yaml`. The account center is
 at `/open/v1/account`. The full web client lives in `aster-web`.
 Build the existing CLI with `go build -mod=readonly -o bin/ones ./cmd/server`.
-The binary still accepts `ones serve`, `ones migrate` and the worker commands.
+The binary accepts `ones serve`, `ones migrate` and the worker commands.
 
 ## Run separate HTTP services
 
@@ -155,44 +155,37 @@ See [SQL ownership](docs/arch/architecture-guard.md#sql-所有权) for the indep
 
 ## Database Initialization
 
-Run `ones migrate` as the schema owner against an empty PostgreSQL 17 database.
-It applies `0001_baseline.sql` and installs the
-service grants and startup checks. Rerun it on a database with the same
-baseline before deploying changed grants. A baseline checksum mismatch
-causes `RuntimeSchemaBehind` and requires rebuilding from an empty database.
-For [Compose](docs/compose.md), run `docker compose down -v` followed by
-`docker compose up -d --build` only after confirming that all project volumes,
-including data and credentials, can be discarded.
+**Stop all API and worker processes, migrate, provision every login, then start.**
+Use the same release for all four steps. See the [Compose procedure](docs/compose.md#停机保留卷和迁移)
+or [Helm procedure](docs/kubernetes.md#停机与发布) for managed deployments.
 
-Create unprivileged LOGIN roles with separate credentials, CONNECT and no
-memberships. As the migration owner, provision the shared account, the
-five HTTP accounts and the message relay account in the same schema.
-The script reconciles existing grants
-and revokes default PUBLIC EXECUTE on application routines.
-`aster_runtime` and `ones_rt_*` test roles use the shared grant list.
-The five HTTP entry points reject test roles and accept only their
-own service account or `aster_runtime` for rollback. All other logins must
-appear in the generated service manifest.
+Run `ones migrate` as the schema owner on PostgreSQL 17. See the
+[installer and ledger contract](docs/arch/architecture-guard.md#迁移账本与运行授权)
+for the baseline, rerun checks and database rebuild conditions.
+
+Create unprivileged LOGIN roles with distinct credentials, CONNECT and no
+memberships. With `psql` connected as the migration owner to the same
+database, provision each login in its own transaction.
 
 ```bash
 for role in aster_runtime aster_{identity,project,workitem,planning,insights,relay}_runtime; do
-  psql -X -v app_schema=public -v runtime_role="$role" -f deploy/postgres/provision-runtime.sql
+  psql -X -v ON_ERROR_STOP=1 -v app_schema=public -v runtime_role="$role" \
+    -f deploy/postgres/provision-runtime.sql || exit 1
 done
 ```
 
-Set `ONES_DATABASE_URL` separately for each [HTTP service](docs/services.md).
-Run `ones relay-messages` with `aster_relay_runtime` and the
-[Kafka connection settings](docs/services.md#kafka-连接).
-Use `aster_runtime` for `ones serve` and the remaining CLI workers.
-See the [grant inventory and exception process](docs/arch/architecture-guard.md#服务数据库授权)
-and [Compose upgrade and rollback](docs/compose.md#数据库账号与回滚).
+Use the [login assigned to each process](docs/services.md#本机启动) in
+`ONES_DATABASE_URL`. Configure [Kafka](docs/services.md#kafka-连接) for the relay.
+If provisioning fails, keep all processes stopped until it succeeds.
+See the [grant inventory](docs/arch/architecture-guard.md#服务数据库授权)
+and [Compose accounts](docs/compose.md#数据库账号与授权).
 
 ## File uploads
 
 Configure a private S3-compatible bucket for `ones serve` and run
 `ones run-file-jobs` separately against the same database and bucket. See the
 [file storage guide](docs/attachment-storage.md) for deployment settings,
-multipart uploads, project quotas, lifecycle rules and the fresh database cutover.
+multipart uploads, project quotas and lifecycle rules.
 
 ## Public Authentication Limits
 

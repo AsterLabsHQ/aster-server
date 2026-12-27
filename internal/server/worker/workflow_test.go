@@ -116,7 +116,7 @@ func (jobs observedWorkflowJobs) observe(ctx context.Context, name string) (bool
 	return false, ctx.Err()
 }
 
-func TestWorkflowHandoffDoesNotStartDisabledQueues(t *testing.T) {
+func TestWorkflowHandoverDoesNotStartDisabledQueues(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		jobs := observedWorkflowJobs{started: make(chan string, 10), stopped: make(chan string, 10)}
 		start := NewWorkflowRunner(conf.WorkerConfig{DisabledQueues: []string{"workflow_upgrade", "record_import"}}, workflow.Workers{
@@ -133,12 +133,12 @@ func TestWorkflowHandoffDoesNotStartDisabledQueues(t *testing.T) {
 			seen[name] = true
 		}
 		if len(seen) != 8 || seen["workflow-upgrade"] || seen["record-import"] {
-			t.Fatalf("unexpected workflow jobs after handoff: %v", seen)
+			t.Fatalf("unexpected workflow jobs after handover: %v", seen)
 		}
 	})
 }
 
-func TestLegacyQueuesReturnTimeoutForInFlightWork(t *testing.T) {
+func TestOnesQueuesReturnTimeoutForInFlightWork(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -164,7 +164,7 @@ func TestLegacyQueuesReturnTimeoutForInFlightWork(t *testing.T) {
 	})
 }
 
-func TestLegacyFileQueuesRetainRoleShutdownBudget(t *testing.T) {
+func TestOnesFileQueuesRetainRoleShutdownBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		stop := startQueues(t.Context(), conf.WorkerConfig{AttemptTimeout: 11 * time.Minute},
 			jobrunner.Queue{Name: "file_verify", AttemptTimeout: 7 * 24 * time.Hour, Run: func(ctx context.Context) (bool, error) {
@@ -174,7 +174,7 @@ func TestLegacyFileQueuesRetainRoleShutdownBudget(t *testing.T) {
 		synctest.Wait()
 		start := time.Now()
 		if err := stop(); err != nil || time.Since(start) != 11*time.Minute {
-			t.Fatalf("legacy file worker stopped after %v with %v", time.Since(start), err)
+			t.Fatalf("ones file worker stopped after %v with %v", time.Since(start), err)
 		}
 	})
 }

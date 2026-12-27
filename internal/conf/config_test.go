@@ -49,7 +49,7 @@ func TestServiceWorkerPool(t *testing.T) {
 	}
 }
 
-func TestLegacyWorkerDisabledQueues(t *testing.T) {
+func TestOnesWorkerDisabledQueues(t *testing.T) {
 	env := map[string]string{
 		"ONES_DATABASE_URL":        "postgres://localhost/ones_test",
 		"ONES_WORKFLOW_JOBS":       "external",

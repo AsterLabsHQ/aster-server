@@ -97,6 +97,25 @@ INSERT INTO t VALUES (1);`
 	}
 }
 
+func TestRuntimeGrantsExcludeInternalTables(t *testing.T) {
+	shared := sharedGrants()
+	for _, table := range []string{"schema_migrations", "runtime_grant_checksums"} {
+		if _, ok := shared[table]; ok {
+			t.Errorf("shared login has access to %s", table)
+		}
+		owners := map[string]string{table: PerServiceInfra}
+		for _, access := range []RuntimeSQL{
+			{Reads: []string{table}},
+			{Locks: []string{table}},
+			{Writes: []SQLWrite{{Table: table, Operation: "insert"}}},
+		} {
+			if _, _, err := serviceGrants(SQLInventory{}, owners, "item", access); err == nil || !strings.Contains(err.Error(), "internal table "+table) {
+				t.Errorf("service access to %s: %v", table, err)
+			}
+		}
+	}
+}
+
 func TestRuntimeWritePolicy(t *testing.T) {
 	inventory, err := InspectSQLInventory("../..")
 	if err != nil {
@@ -134,7 +153,7 @@ func TestGrantTasksExplainOnlyObservedOperations(t *testing.T) {
 	}
 }
 
-func TestServiceGrantVersions(t *testing.T) {
+func TestServiceGrantChecksums(t *testing.T) {
 	generate := func(task, owner string, changed bool) map[string]string {
 		t.Helper()
 		var b GrantReports
@@ -151,7 +170,7 @@ func TestServiceGrantVersions(t *testing.T) {
 		}
 		var result map[string]string
 		parts := strings.Split(b.SQL.String(), "$checksums$")
-		if len(parts) != 3 || json.Unmarshal([]byte(parts[1]), &result) != nil || len(result) != 2 {
+		if len(parts) != 3 || json.Unmarshal([]byte(parts[1]), &result) != nil || len(result) != 3 || len(result["aster_runtime"]) != 64 {
 			t.Fatalf("bad role checksums: %s", b.SQL.String())
 		}
 		return result
@@ -167,7 +186,7 @@ func TestServiceGrantVersions(t *testing.T) {
 		binary, installed := pair[0], pair[1]
 		for role, want := range map[string]bool{"aster_project_runtime": false, "aster_planning_runtime": true} {
 			if binary[role] == "" || (binary[role] == installed[role]) != want {
-				t.Errorf("role %s: binary %v installed %v, want compatible=%t", role, binary, installed, want)
+				t.Errorf("role %s: binary %v installed %v, want same checksum=%t", role, binary, installed, want)
 			}
 		}
 	}

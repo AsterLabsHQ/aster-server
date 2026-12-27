@@ -86,7 +86,7 @@ var tableOwnership = map[string]string{
 		message_offsets message_quarantine
 	`,
 	"platform": `
-		background_job_leases job_delivery_scopes file_quotas file_uploads file_objects media_runs media_staging
+		runtime_grant_checksums background_job_leases job_delivery_scopes file_quotas file_uploads file_objects media_runs media_staging
 	`,
 	"agent": `
 		agents agent_attempts agent_audits agent_configs agent_limits agent_questions agent_receipts

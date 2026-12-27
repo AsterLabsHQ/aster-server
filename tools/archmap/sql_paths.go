@@ -42,7 +42,14 @@ var sqlMaintenanceEntries = map[string][]string{
 
 var sqlMutationKeyword = regexp.MustCompile(`(?i)\b(?:insert\s+into|delete\s+from|update|truncate|merge\s+into|copy)\b`)
 var ledgerChange = regexp.MustCompile(`(?i)\b(?:create|alter|drop)\s+table\s+(?:if\s+(?:not\s+)?exists\s+)?(?:only\s+)?(?:[\w"]+\.)?"?schema_migrations\b`)
-var ledgerDDL = regexp.MustCompile(`(?i)^\s*create\s+table\s+(?:if\s+not\s+exists\s+)?schema_migrations\s*\(`)
+
+// The inventory and the typed SQL gate enforce the same installer contract.
+// Keep these assertions independent of the executor's implementation.
+const (
+	LedgerFile   = ActiveSchemaPath + "/migrate/ledger.go"
+	LedgerDDL    = "CREATE TABLE schema_migrations ( name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now() )"
+	LedgerInsert = "INSERT INTO schema_migrations (name, checksum) VALUES ($1, $2)"
+)
 
 func inspectSQLWritePaths(root string, routines map[string]bool) (SQLTable, []SQLWritePath, error) {
 	const demoPath = ActiveSchemaPath + "/demo.sql"
@@ -115,7 +122,6 @@ func inspectSQLGoFile(root, path string) ([]SQLWritePath, SQLTable, error) {
 		return nil, ledger, err
 	}
 	dir := filepath.ToSlash(filepath.Dir(path))
-	executor := dir == ActiveSchemaPath+"/migrate"
 	schema := dir == ActiveSchemaPath || strings.HasPrefix(dir, ActiveSchemaPath+"/")
 	for _, declaration := range file.Decls {
 		// Include helpers and package constants throughout the schema
@@ -150,11 +156,11 @@ func inspectSQLGoFile(root, path string) ([]SQLWritePath, SQLTable, error) {
 				return false
 			}
 			startLine := lines.Position(literal.Pos()).Line
-			if schema && !executor && ledgerChange.MatchString(text) {
-				scanErr = fmt.Errorf("%s:%d: only schema/migrate can define or change the migration ledger", path, startLine)
-				return false
-			}
-			if executor && ledgerDDL.MatchString(text) {
+			if schema && ledgerChange.MatchString(text) {
+				if path != LedgerFile || strings.Join(strings.Fields(text), " ") != LedgerDDL {
+					scanErr = fmt.Errorf("%s:%d: only the ledger definition in %s is permitted", path, startLine, LedgerFile)
+					return false
+				}
 				if ledger.Name != "" {
 					scanErr = fmt.Errorf("%s:%d: duplicate migration ledger already at %s", path, startLine, ledger.Source)
 					return false
@@ -173,6 +179,11 @@ func inspectSQLGoFile(root, path string) ([]SQLWritePath, SQLTable, error) {
 				source := sqlFileAt(path, startLine+write.Line-1)
 				if write.Table == "" {
 					scanErr = fmt.Errorf("%s: unresolved maintenance write in %s", source, name)
+					return false
+				}
+				if schema && write.Operation == "insert" && SQLReadName(write.Table) == "schema_migrations" &&
+					(path != LedgerFile || name != "install" || strings.Join(strings.Fields(text), " ") != LedgerInsert) {
+					scanErr = fmt.Errorf("%s: unexpected migration ledger insert", source)
 					return false
 				}
 				for _, entry := range entries {

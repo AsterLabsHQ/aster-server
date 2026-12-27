@@ -25,8 +25,7 @@ CREATE VIEW joined AS SELECT r.id FROM ((records r JOIN projects p ON true)
   JOIN users u ON true), ONLY tenants t;
 CREATE VIEW scoped AS SELECT id FROM records WHERE project_scope_is_active(tenant_id, project_id);
 CREATE VIEW "a.b" AS SELECT id FROM records;
-CREATE VIEW public.dotted AS SELECT id FROM projects;
-CREATE OR REPLACE VIEW public.dotted AS SELECT id FROM "a.b";
+CREATE VIEW public.dotted AS SELECT id FROM "a.b";
 CREATE VIEW nested_dotted AS SELECT id FROM public.dotted;
 CREATE SEQUENCE IF NOT EXISTS public.counter;
 CREATE VIEW explicit_counter AS SELECT last_value FROM public.counter;

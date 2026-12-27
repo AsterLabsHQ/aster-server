@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -139,46 +138,79 @@ func (definition sqlDefinition) location(line int) string {
 	return sqlFileAt(definition.file, line)
 }
 
-var migrationFilename = regexp.MustCompile(`^[0-9]{4}_[a-z0-9_]+\.sql$`)
-
-// Inspect service SQL separately. Its tables belong to the service database.
-func checkServiceMigrations(root, dir string) error {
-	entries, err := os.ReadDir(filepath.Join(root, dir))
-	if err != nil {
-		return err
-	}
-	if len(entries) == 0 {
-		return fmt.Errorf("%s: missing first migration", dir)
-	}
-	for i, entry := range entries {
-		name := entry.Name()
-		if !entry.Type().IsRegular() || !migrationFilename.MatchString(name) || !strings.HasPrefix(name, fmt.Sprintf("%04d_", i+1)) {
-			return fmt.Errorf("unexpected SQL migration %s/%s: expected %04d_<slug>.sql", dir, name, i+1)
-		}
-		if _, err := readSchemaSQL(root, dir+"/"+name); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func readSchemaSQL(root, file string) ([]sqlToken, error) {
-	raw, err := os.ReadFile(filepath.Join(root, file))
+// A service owns its domain objects. Validate its baseline without adding
+// those objects to the shared database's ownership or grant inventory.
+func sharedSchema(root string) ([]sqlToken, error) {
+	template, _, err := readSchemaSQL(root, InfraTemplateSQL)
 	if err != nil {
 		return nil, err
 	}
-	source := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	tokens, err := tokenizeSQL(source, 1)
-	if err == nil {
-		err = checkSchemaSQL(file, source, tokens)
-	}
+	shared, err := readBaseline(root, ActiveSchemaPath+"/migrations", template)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
+		return nil, err
+	}
+	entries, err := os.ReadDir(filepath.Join(root, ActiveSchemaPath))
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		switch entry.Name() {
+		case "migrate", "migrations", "template":
+			continue
+		}
+		dir := ActiveSchemaPath + "/" + entry.Name() + "/migrations"
+		if _, err := readBaseline(root, dir, template); err != nil {
+			return nil, err
+		}
+	}
+	return shared, nil
+}
+
+func readBaseline(root, dir, template string) ([]sqlToken, error) {
+	entries, err := os.ReadDir(filepath.Join(root, dir))
+	if err != nil {
+		return nil, err
+	}
+	name := filepath.Base(ActiveBaselineSQL)
+	if len(entries) != 1 || !entries[0].Type().IsRegular() || entries[0].Name() != name {
+		return nil, fmt.Errorf("%s: expected only %s", dir, name)
+	}
+	file := dir + "/" + name
+	source, tokens, err := readSchemaSQL(root, file)
+	if err != nil {
+		return nil, err
+	}
+	if file == ActiveBaselineSQL {
+		if strings.Contains(source, template) {
+			return nil, fmt.Errorf("%s: shared database cannot install the service template", file)
+		}
+	} else if !strings.HasPrefix(source, template) || strings.Count(source, template) != 1 {
+		return nil, fmt.Errorf("%s: expected %s before domain SQL", file, InfraTemplateSQL)
 	}
 	return tokens, nil
 }
 
-func checkSchemaSQL(file, source string, tokens []sqlToken) error {
+func readSchemaSQL(root, file string) (string, []sqlToken, error) {
+	raw, err := os.ReadFile(filepath.Join(root, file))
+	if err != nil {
+		return "", nil, err
+	}
+	source := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	tokens, err := tokenizeSQL(source, 1)
+	if err == nil {
+		err = checkSchemaSQL(file, tokens)
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("%s: %w", file, err)
+	}
+	return source, tokens, nil
+}
+
+func checkSchemaSQL(file string, tokens []sqlToken) error {
+	empty := true
 	for start := 0; start < len(tokens); {
 		end := sqlStatementEnd(tokens, start)
 		statement := tokens[start:end]
@@ -186,29 +218,34 @@ func checkSchemaSQL(file, source string, tokens []sqlToken) error {
 		if len(statement) == 0 {
 			continue
 		}
+		empty = false
+		if err := checkMigrationLedger(file, statement, false); err != nil {
+			return err
+		}
 		switch statement[0].value {
-		case "begin", "end", "start", "abort", "commit", "rollback":
+		case "begin", "end", "start", "abort", "commit", "rollback", "savepoint", "release":
 			return fmt.Errorf("line %d: migration cannot control its transaction", statement[0].line)
 		case "prepare":
 			if sqlIs(statement, 1, "transaction") {
 				return fmt.Errorf("line %d: prepared transaction in migration", statement[0].line)
 			}
+		case "create", "drop":
+			if sqlIs(statement, 1, "index", "concurrently") || sqlIs(statement, 1, "unique", "index", "concurrently") {
+				return fmt.Errorf("line %d: index creation and removal must be transactional", statement[0].line)
+			}
+			if sqlIs(statement, 0, "drop", "table") {
+				return fmt.Errorf("line %d: define final tables in the baseline", statement[0].line)
+			}
+		case "alter":
+			if sqlIs(statement, 1, "table") && topLevelSQLKeyword(statement[2:], "rename") {
+				return fmt.Errorf("line %d: use final names in the baseline", statement[0].line)
+			}
 		case "execute":
 			return fmt.Errorf("line %d: EXECUTE in migration", statement[0].line)
 		}
-		if err := checkMigrationLedger(file, statement, false); err != nil {
-			return err
-		}
 	}
-	templateFilename := strings.HasSuffix(file, "/0001_infra.sql")
-	if templateFilename || strings.Contains(source, "aster:template-version=") {
-		if !templateFilename {
-			return fmt.Errorf("template must be named 0001_infra.sql")
-		}
-		const digest = "784f96962eb494801a3d3b8148a528635a8d898bdb60b8c07883b7dded6e3ef2"
-		if !strings.HasPrefix(source, "-- aster:template-version=1\n") || fmt.Sprintf("%x", sha256.Sum256([]byte(source))) != digest {
-			return fmt.Errorf("immutable template changed")
-		}
+	if empty {
+		return fmt.Errorf("empty baseline")
 	}
 	return nil
 }
@@ -238,37 +275,6 @@ func checkMigrationLedger(file string, statement []sqlToken, procedure bool) err
 		}
 	}
 	return nil
-}
-
-func sharedSchema(root string) ([]sqlToken, error) {
-	dir := ActiveSchemaPath + "/migrations"
-	files, err := os.ReadDir(filepath.Join(root, dir))
-	if err != nil {
-		return nil, err
-	}
-	if len(files) != 1 || !files[0].Type().IsRegular() || dir+"/"+files[0].Name() != ActiveBaselineSQL {
-		return nil, fmt.Errorf("%s must contain only %s", dir, filepath.Base(ActiveBaselineSQL))
-	}
-	entries, err := os.ReadDir(filepath.Join(root, ActiveSchemaPath))
-	if err != nil {
-		return nil, err
-	}
-	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == "migrations" {
-			continue
-		}
-		if entry.Name() == "template" {
-			if _, err := readSchemaSQL(root, InfraTemplateSQL); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		dir := ActiveSchemaPath + "/" + entry.Name() + "/migrations"
-		if err := checkServiceMigrations(root, dir); err != nil && !os.IsNotExist(err) {
-			return nil, err
-		}
-	}
-	return readSchemaSQL(root, ActiveBaselineSQL)
 }
 
 // InspectSQLInventory resolves ownership, database effects and grants from
@@ -312,8 +318,6 @@ func InspectSQLInventory(sourceRoot string) (SQLInventory, error) {
 			if sqlIs(statement, 2, "if", "not", "exists") {
 				nameIndex = 5
 			}
-		case sqlIs(statement, 0, "drop", "table"):
-			return SQLInventory{}, fmt.Errorf("%s: define tables directly in the schema", sqlFileAt(path, statement[0].line))
 		case sqlIs(statement, 0, "create", "view"):
 			destinations = &views
 		case sqlIs(statement, 0, "create", "or", "replace", "view"):
@@ -347,9 +351,6 @@ func InspectSQLInventory(sourceRoot string) (SQLInventory, error) {
 			name, next := sqlNameAt(statement, nameIndex)
 			if name == "" {
 				return SQLInventory{}, fmt.Errorf("%s: missing SQL object name", sqlFileAt(path, statement[0].line))
-			}
-			if destinations == &alterTables && (sqlIs(statement, next, "rename", "to") || sqlIs(statement, next, "rename", "constraint")) {
-				return SQLInventory{}, fmt.Errorf("%s: define table and constraint names directly in the schema", sqlFileAt(path, statement[0].line))
 			}
 			*destinations = append(*destinations, sqlDefinition{name: SQLReadName(name), file: path, tokens: statement, start: next})
 		}
@@ -417,25 +418,18 @@ func InspectSQLInventory(sourceRoot string) (SQLInventory, error) {
 			Name: definition.name, Source: definition.location(definition.tokens[0].line),
 			Reads: serviceSQLReads(body), Calls: sqlRoutineCalls(body, knownRoutines),
 		}
-		// CREATE OR REPLACE VIEW leaves one definition per name.
-		index := slices.IndexFunc(inventory.Views, func(v SQLView) bool { return v.Name == view.Name })
-		if index < 0 {
-			inventory.Views = append(inventory.Views, view)
-		} else if sqlIs(definition.tokens, 0, "create", "or", "replace", "view") {
-			inventory.Views[index] = view
-		} else {
+		if slices.ContainsFunc(inventory.Views, func(v SQLView) bool { return v.Name == view.Name }) {
 			return SQLInventory{}, fmt.Errorf("duplicate view %s", view.Name)
 		}
+		inventory.Views = append(inventory.Views, view)
 	}
 	for _, definition := range functions {
 		routine, err := inspectSQLFunction(definition, routineOwners[definition.name], knownRelations, knownRoutines)
 		if err != nil {
 			return SQLInventory{}, err
 		}
-		// A replacement is scoped to the exact signature, including overloads.
-		if index := slices.IndexFunc(inventory.Functions, func(earlier SQLFunction) bool { return earlier.Signature == routine.Signature }); index >= 0 {
-			inventory.Functions[index] = routine
-			continue
+		if slices.ContainsFunc(inventory.Functions, func(fn SQLFunction) bool { return fn.Signature == routine.Signature }) {
+			return SQLInventory{}, fmt.Errorf("duplicate function %s", routine.Signature)
 		}
 		inventory.Functions = append(inventory.Functions, routine)
 	}
@@ -460,15 +454,7 @@ func InspectSQLInventory(sourceRoot string) (SQLInventory, error) {
 		}
 		trigger.Writes = sortedUnique(trigger.Writes)
 		if knownTriggers[trigger.Name] {
-			// Tier policy uses the name alone, but replacements are local to a table.
-			index := slices.IndexFunc(inventory.Triggers, func(previous SQLTrigger) bool {
-				return previous.Table == trigger.Table && previous.Name == trigger.Name
-			})
-			if index < 0 || !sqlIs(definition.tokens, 0, "create", "or", "replace", "trigger") {
-				return SQLInventory{}, fmt.Errorf("ambiguous trigger name %s", trigger.Name)
-			}
-			inventory.Triggers[index] = trigger
-			continue
+			return SQLInventory{}, fmt.Errorf("ambiguous trigger name %s", trigger.Name)
 		}
 		knownTriggers[trigger.Name] = true
 		inventory.Triggers = append(inventory.Triggers, trigger)

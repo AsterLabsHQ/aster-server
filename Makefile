@@ -89,6 +89,7 @@ check-contracts:
 	$(PS) $(COMMON_ARGS) -Task check-contracts
 
 check-schema:
+	$(PS) -NoProfile -ExecutionPolicy Bypass -File scripts/task.test.ps1
 	$(PS) $(COMMON_ARGS) -Task check-schema $(if $(DATABASE_URL),-DatabaseUrl "$(DATABASE_URL)")
 
 archmap:

@@ -214,7 +214,7 @@ func checkMaintenance(writes []archmap.SQLWritePath, owners map[string]string) e
 		records tasks record_assignees record_links`)
 	expect(schema+"demo.sql", "seed-demo", "SeedDemo", "update", "projects")
 	expect(schema+"migrate.go", "seed-demo", "ensureFixtureTenantAdmin", "insert", "tenant_admins")
-	expect(schema+"migrate/ledger.go", "migrate", "record", "insert", "schema_migrations")
+	expect(archmap.LedgerFile, "migrate", "install", "insert", "schema_migrations")
 	expect("internal/data/planning/holiday_calendar.go", "migrate", "SeedBuiltinHolidayCalendars", "insert",
 		"platform_holiday_calendars platform_holiday_calendar_days")
 

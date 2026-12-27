@@ -89,7 +89,7 @@ Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和
 
 从项目直接另存并发布首版时，来源项目记录 `project.template_created`。每次模板发布由模板所属空间记录 `space.project_template_published`。重试同一草稿修订沿用已发布版本和事件。客户订阅事件以公开目录为准。
 
-从项目定义历史版本恢复为草稿时写入内部事件 `project.definition_draft_restored`。资源类型为 `project_definition_draft`，资源 ID 为项目 ID。数据包含历史来源 `sourceDefinitionRevision`、新 `draftRevision` 和当前 `baseProjectRevision`。草稿与审计和 outbox 同事务提交。通过普通发布流程提交后，发布审计附带 `restoredFromRevision`，客户从 `project.config_published` 读取配置 `revision`。 [项目定义版本历史](../../docs/technical-design.md#项目与模板的配置归属)
+从项目定义历史版本恢复为草稿时写入内部事件 `project.definition_draft_restored`。资源类型为 `project_definition_draft`，资源 ID 为项目 ID。数据包含历史来源 `sourceDefinitionRevision`、新 `draftRevision` 和当前 `baseProjectRevision`。草稿与审计和 outbox 同事务提交。通过普通发布流程提交后，发布审计附带 `restoredFromRevision`，客户从 `project.config_published` 读取配置 `revision`。 [项目定义版本历史](../internal/data/definition/project_definition_restore.go)
 
 批量编辑在一个事务内针对每个实际变更的工作项写入普通的字段、指派或排期事件。整批提交失败时事件随记录回滚。同一幂等键重试并返回原结果时，事件沿用首次提交。CSV 导出采用只读事务。
 
@@ -113,7 +113,7 @@ Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和
 
 同一次更新可能形成多个事件。它们可共享一条业务记录的内部修订号，各有独立的 `event_id`。同项目写入通过项目行锁串行化。Outbox 的 `position` 是内部工作索引，跨项目事务可按不同次序提交。订阅按项目内顺序补拉，补拉消费按 `event_id` 去重。Webhook 可能重复或乱序到达，接收端必须按投递 ID（`webhook-id`）去重。收到工作项变更信号后，按当前授权读取所需的工作项状态。
 
-应用从信封读取并校验事件版本。对外事件先经订阅及最新权限校验，再投影到公开契约。客户订阅的授权、签名和补拉见[技术设计](../../docs/technical-design.md)。
+应用从信封读取并校验事件版本。对外事件先经订阅及最新权限校验，再投影到公开契约。授权与补拉见[客户订阅的公开事件](#客户订阅的公开事件)，签名见[Webhook 投递与去重](#webhook-投递与去重)。
 
 自动化规则和模板的 `actions` 按执行顺序保存 1 至 10 个动作。定时指标摘要规则只有一个 `send_metric_digest` 动作。规则和模板均保存 `conditionMatch`（`all` 或 `any`）。每个条件保存 `operator`，需要比较值的操作符通过 `value` 取得操作数。
 
@@ -123,17 +123,17 @@ Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和
 
 `automation.template_activated` 记录项目管理员首次启用模板规则，资源是 `automation_rule` 及其首个修订。内部数据包含 `presetId`、`projectConfigRevision` 和 `installationId`。应用绑定、规则首版、审计和 outbox 同事务提交。同一应用重试沿用现有绑定和当前规则版本。客户订阅使用公开事件目录，规则执行产生的合格业务事件照常投递。
 
-`automation.rule_created`、`automation.rule_updated` 和 `automation.rule_paused` 分别记录规则创建、更新和从启用切换为暂停。资源是本项目的 `automation_rule` 和新修订，内部数据包含 `revision`、`enabled`、`projectConfigRevision`，已有前序版本时包含 `previousRevision`。规则修订、审计及现有内部 outbox 同事务提交。暂停仅在状态实际变化时写事件，重复暂停返回原修订。当前项目管理员可在配置操作记录中读取这些版本和启用状态。三种事件属于内部配置审计，客户订阅使用公开事件目录。 [项目配置操作记录](../../docs/technical-design.md#项目配置操作记录)
+`automation.rule_created`、`automation.rule_updated` 和 `automation.rule_paused` 分别记录规则创建、更新和从启用切换为暂停。资源是本项目的 `automation_rule` 和新修订，内部数据包含 `revision`、`enabled`、`projectConfigRevision`，已有前序版本时包含 `previousRevision`。规则修订、审计及现有内部 outbox 同事务提交。暂停仅在状态实际变化时写事件，重复暂停返回原修订。当前项目管理员可在配置操作记录中读取这些版本和启用状态。三种事件属于内部配置审计，客户订阅使用公开事件目录。 [项目配置操作记录](../internal/data/definition/project_configuration_audit.go)
 
 `automation.rule_deleted` 是项目管理员删除规则时产生的内部配置事件。资源修订号标识最后一版规则，`enabled` 为 `false`。删除标记、批次和待发渠道投递的取消、审计与内部 outbox 同事务提交。不可变规则修订和执行回执仍可按原规则标识查询。再次激活对应模板会创建新的规则，产生新的 `automation.template_activated` 事件。
 
 事件触发规则启用时，以项目中已提交的最后一条客户可见事件位置初始化执行进度。后续只处理位于此位置之后、符合规则触发条件的可见事件。内部配置事件仍有自己的 outbox 位置。
 
-自动化 `send_notification` 动作在运行事务内为每位合格收件人生成一条 `automation_work_item` 站内通知。自动化回执按现有运行目录读取，通知由收件人通过个人收件箱读取。执行时保存配置文案与工作项引用。工作项修订保持原样，公开事件目录沿用现有契约。 [自动化站内通知](../../docs/technical-design.md#自动化站内通知)
+自动化 `send_notification` 动作在运行事务内为每位合格收件人生成一条 `automation_work_item` 站内通知。自动化回执按现有运行目录读取，通知由收件人通过个人收件箱读取。执行时保存配置文案与工作项引用。工作项修订保持原样，公开事件目录沿用现有契约。 [自动化站内通知](../internal/data/notification/automation_inbox_writer.go)
 
-向节点负责人发送通知时，定时运行沿用调度记录中的节点与轮次。节点完成运行沿用对应的 `work_item.node_completed` 事件 ID。试算可展示事件中的节点和轮次。来源轮次失效时，运行记录为跳过并提供 `automation_notification_source_node_mismatch`。收件箱沿用工作项通知格式。 [节点负责人](../../docs/technical-design.md#自动化站内通知)
+向节点负责人发送通知时，定时运行沿用调度记录中的节点与轮次。节点完成运行沿用对应的 `work_item.node_completed` 事件 ID。试算可展示事件中的节点和轮次。来源轮次失效时，运行记录为跳过并提供 `automation_notification_source_node_mismatch`。收件箱沿用工作项通知格式。 [节点负责人](../internal/data/workitem/automation_notification.go)
 
-集合调度发送站内通知时，每个匹配工作项沿用同一批次的运行回执。通知按运行和收件人去重，分页进度、回执和通知同事务提交。集合试算样本中的 `actionStatus` 表示当前可发送或跳过，跳过时提供 `reasonCode`。收件人通过个人收件箱读取通知。 [定时集合站内通知](../../docs/technical-design.md#自动化站内通知)
+集合调度发送站内通知时，每个匹配工作项沿用同一批次的运行回执。通知按运行和收件人去重，分页进度、回执和通知同事务提交。集合试算样本中的 `actionStatus` 表示当前可发送或跳过，跳过时提供 `reasonCode`。收件人通过个人收件箱读取通知。 [定时集合站内通知](../internal/data/automation/automation_collection.go)
 
 ## 事件通知的受众上限
 
@@ -171,7 +171,7 @@ Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和
 
 客户可订阅 `work_item.cross_space_linked` 和 `work_item.cross_space_unlinked`。资源类型是 `cross_space_link`，数据仅含 `relationId`、`sourceProjectId`、`sourceRecordId`、`targetProjectId` 和 `targetRecordId`。同一次关联操作在两端项目各产生一个独立的 `event_id`，共享同一关联资源 ID。每端订阅按各自项目的顺序补拉。重复提交同一条已有边沿用原记录。空间授权撤销记录项目内部事件。[OpenAPI](./openapi.yaml)
 
-补拉和 Webhook 同时复核关系两端的项目授权、工作项流程和关系状态。 [项目端点授权](../../docs/technical-design.md#项目与模板的配置归属)
+补拉和 Webhook 同时复核关系两端的项目授权、工作项流程和关系状态。 [项目端点授权](../internal/data/openplatform/webhook_delivery_worker.go)
 
 事件发生时，安装须具备 `events:read` 和两端项目授权。出队、补拉、发送前核验及重投均检查两端授权代次、关系状态、工作项可见性与实际采用的流程。以成员身份直接补拉还要求该成员本身属于两端项目。任一端项目权限移除后，重新授予会产生新代次，之前的事件继续不可见。新增权限不会扩大历史事件的受众。用关联事件回查工作项时，应用还须具备相应的 `work_items:read` 权限。已发送的副本由接收端处理。[OpenAPI](./openapi.yaml)
 
@@ -217,9 +217,9 @@ Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和
 
 每个空间的访问策略从修订 1 开始，空审批名单表示不接受申请。`space.access_policy_updated` 记录审批名单的有效变更，资源为 `space_access_policy`，资源 ID 为当前空间 ID。内部事件数据包含设置修订，空间审计详情保留审批名单前后值。
 
-`space.access_request_submitted`、`space.access_request_superseded` 和 `space.access_request_decided` 记录申请状态变化。资源为 `space_access_request` 及其申请 ID，事件数据包含 `status`。重提时，旧申请失效与新申请入队同事务提交。批准时，新授予的空间成员权限另记 `space.membership_updated`，与审批决定一同提交。幂等重试沿用原申请和已提交事件。受控申请记录保存理由和通知接收范围，事件走内部空间 outbox。 [空间访问申请与审批](../../docs/technical-design.md#空间访问申请和审批)
+`space.access_request_submitted`、`space.access_request_superseded` 和 `space.access_request_decided` 记录申请状态变化。资源为 `space_access_request` 及其申请 ID，事件数据包含 `status`。重提时，旧申请失效与新申请入队同事务提交。批准时，新授予的空间成员权限另记 `space.membership_updated`，与审批决定一同提交。幂等重试沿用原申请和已提交事件。受控申请记录保存理由和通知接收范围，事件走内部空间 outbox。 [空间访问申请与审批](../internal/data/definition/space_access_requests.go)
 
-申请提交和决定的事务同时写入站内通知。待审批通知按提交时的接收人生成，决定通知只发给申请人。成员使用个人收件箱读取当前可见的通知和已读状态。通知包含事件关联的申请标识和当前状态，仍从审批接口查询理由。 [成员站内通知](../../docs/technical-design.md#成员站内通知)
+申请提交和决定的事务同时写入站内通知。待审批通知按提交时的接收人生成，决定通知只发给申请人。成员使用个人收件箱读取当前可见的通知和已读状态。通知包含事件关联的申请标识和当前状态，仍从审批接口查询理由。 [成员站内通知](../internal/data/notification/space_access_writer.go)
 
 共享全景视图新增、修改、移入回收站和恢复时，在所属空间写入内部 `space.panorama_view_created`、`space.panorama_view_updated`、`space.panorama_view_deleted` 和 `space.panorama_view_restored`。访问策略、固定清单和排期导航变更使用 `space.panorama_view_updated`。事件资源包含类型 `panorama_view` 和视图 ID，数据仅包含 `viewId`。空间审计和 outbox 使用同一个事件 ID，与视图变更在同一事务提交。调用方通过相应的授权接口获取当前配置及修订。客户订阅继续使用公开项目事件目录。
 

@@ -1,6 +1,6 @@
 # 锁序、消费水位与端到端追踪
 
-本页记录 Wave C 的锁序和消费水位。箭头表示源码按顺序进入的锁定阶段。在同一条 SQL 中使用 `FOR UPDATE OF p, m` 等多个目标时，源码只保证这条语句完成后再进入下一阶段。以稳定排序锁定一组行的地方单独标明排序键。全仓显式锁位点和游标编解码入口见 [锁位点索引](lock-and-cursor-inventory.md)，表归属、外键和触发器见 [写归属登记](table-ownership.yaml)。
+箭头表示源码按顺序进入的锁定阶段。在同一条 SQL 中使用 `FOR UPDATE OF p, m` 等多个目标时，源码只保证这条语句完成后再进入下一阶段。以稳定排序锁定一组行的地方单独标明排序键。全仓显式锁位点和游标编解码入口见 [锁位点索引](lock-and-cursor-inventory.md)，表归属、外键和触发器见 [写归属登记](table-ownership.yaml)。
 
 ## 写路径与互斥范围
 
@@ -19,7 +19,7 @@
 | 跨空间同步 worker | 无锁选择候选后共享锁定租户目录。普通字段同步按 ID 共享锁定双项目和双空间，再按项目 ID、工作项 ID 对源和目标取 `FOR NO KEY UPDATE NOWAIT`。空间共享锁也使用 `NOWAIT`。流程流转、节点写回以及可能影响关联可见性或重填负责人的字段命令使用排他项目事务。取得业务锁后以 `FOR UPDATE SKIP LOCKED` 领取任务，并共享锁定关系、重查双端授权和回收代际。业务锁忙时让出领取机会，不增加任务失败次数。 [领取与复核](../../internal/data/crossspace/worker.go) · [字段执行](../../internal/data/workitem/cross_space_worker.go) |
 | 依赖图、单项目和跨项目排期与撤销 | 校验租户和项目管理权限后，排期应用和撤销按 ID 共享锁定项目，再按实际键顺序共享锁定排期图，按项目 ID、工作项 ID 排他锁定计划根项和任务的业务行。撤销在锁工作项前锁定现有应用收据。业务行锁后取假日地区共享锁，再读快照、核对范围及预览或撤销凭据，最后写排期和收据。新增日期默认规则排他锁住已有来源的排期图，使排期能观察到完整变更。加边仍先锁项目，再用租户 advisory lock `(20261126, hashtext(tenant))` 串行判环，草稿依赖使用同一锁键。 [排期应用](../../internal/biz/planning/scheduling_usecase.go) · [工作项锁序](../../internal/data/planning/record_plan_schedule_locks.go) · [判环](../../internal/data/planning/record_plan_activity_dependencies.go) · [撤销](../../internal/data/planning/cross_project_plan_schedule_undo.go) |
 | 草稿发布和区域假日维护 | 发布在项目排他锁内校验草稿修订后取假日地区共享锁，再加载发布快照并核对预览。平台管理员鉴权后或 CLI 导入校验后先排他锁定地区，再写年份头和日期明细。迁移补种在迁移锁内同样先取地区排他锁。 [发布](../../internal/data/planning/scheduling.go) · [地区锁与假日读取](../../internal/data/planning/holiday_calendar.go) |
-| 跨项目节点启动 | 按就绪时间与任务 ID 发现工作，排他锁定目标项目用 `SKIP LOCKED`。读取实际节点和前置活动后才变更。流程迁移与节点完成在原事务中显式追加启动任务。 [worker](../../internal/data/planning/cross_project_node_start_worker.go#L33) · [DDL](../../internal/data/schema/migrations/0001_baseline.sql#L1781) |
+| 跨项目节点启动 | 按就绪时间与任务 ID 发现工作，排他锁定目标项目用 `SKIP LOCKED`。读取实际节点和前置活动后才变更。流程迁移与节点完成在原事务中显式追加启动任务。 [worker](../../internal/data/planning/cross_project_node_start_worker.go#L33) · [DDL](../../internal/data/schema/migrations/0001_baseline.sql#L2442) |
 | 配置发布、模板和工作项类型复用 | 发布写锁项目，空间级配置动作依路径锁空间。复用源为模板时持模板共享锁，项目源与目标项目按 ID 排他锁，再按 ID 锁空间。源发布批量调度目标链接按目标项目、链接 ID 锁定。复用队列锁外等待和锁内结果分别处理。 [配置入口](../../internal/data/definition/configuration.go#L20) · [复用端点](../../internal/data/definition/work_item_type_reuse.go#L304) · [源发布](../../internal/data/definition/work_item_type_reuse_hooks.go#L37) |
 | 空间与项目回收 | 空间回收先按 ID 排他锁该空间内的项目，再锁空间；单项目回收先锁项目，再锁所属空间。回收标记改变活域判断，相关 worker 在领取后重查。 [空间回收](../../internal/data/definition/space_recycle_bin.go) · [项目回收](../../internal/data/definition/project_recycle_bin.go) |
 | 空间成员、部门授权与节点授权 | 先共享锁定租户目录，再锁空间并重读有效角色。成员移除与部门授权按组 ID 使用 `FOR UPDATE OF g NOWAIT`，遇到竞争时结束事务再重试。业务线目录与节点授权共用目录修订行锁。审计和发件箱随调用事务提交。 [成员](../../internal/data/definition/spaces.go) · [部门授权](../../internal/data/definition/space_department_grants.go) · [用户组](../../internal/data/definition/space_user_groups.go) · [节点授权](../../internal/data/definition/business_line_node_grants.go) |
@@ -31,7 +31,7 @@
 | Webhook 入队、出站和通知渠道 | 按订阅排他 `SKIP LOCKED` 领取出箱扫描范围；Webhook 投递按 `(outbox_position, id)` 锁定单条到期候选，并在锁内复核授权及期限，据此发放租约或终结失效记录。发出前复核租约、活动范围及客户载荷，完成时在锁内再次核对租约。批量归档可以独立运行。通知渠道持渠道配置及项目共享锁进行本地复核，发送和收尾凭租约区分。 [Webhook 入队](../../internal/data/openplatform/webhook_delivery_enqueue.go#L56) · [投递领取](../../internal/data/openplatform/webhook_delivery_worker.go#L142) · [通知渠道](../../internal/data/notification/notification_channel_delivery.go#L136) |
 | 文件上传、挂载和回收 | 建会话先锁项目配额行。字段替换沿用业务记录锁，再锁配额，按文件 ID 排序消费或注销。任务认领、续租和取消先锁会话，再由 jobs 操作租约。存储 I/O 在事务外进行，回收结算依次锁配额、会话和租约，校验修订和令牌后退还用量。软删除保留绑定。 [挂载](../../internal/data/workitem/attachments.go) · [配额](../../internal/data/files/bindings.go) · [回收](../../internal/data/files/worker.go) |
 | 搜索和视图 | 搜索重建对项目与目录对象分批取排他锁，涉及视图受众时根据视图作用域按 ID 共享锁定所需组。 [索引重建](../../internal/data/search/reindex.go#L142) · [视图受众](../../internal/data/views/project_view_commands.go#L434) |
-| 初建和演示数据种子 | 迁移在[专属连接](../../internal/data/schema/migrate/executor.go)上持有会话锁 `49464612282`，运行账号授权使用同键事务锁。`SeedDemo` 使用独立事务锁。初建事务加载基线和必要节假日数据。演示与基准造数属于受控入口，触发器与外键带来的后续写入应计入实际写集合。 [迁移和种子](../../internal/data/schema/migrate.go) |
+| 初建和演示数据种子 | [基线安装与账号授权](architecture-guard.md#迁移账本与运行授权)使用同一把事务锁。`SeedDemo` 单独取事务锁 `(20261212, 1)`。演示与基准造数属于受控入口，触发器与外键带来的后续写入应计入实际写集合。 [迁移和种子](../../internal/data/schema/migrate.go) |
 
 ### 排期与区域假日的提交顺序
 
@@ -42,13 +42,11 @@
 
 ### 未读归并、撤权与标读互斥
 
-自动化通知和关注通知共享 `memberNotificationMergeCTEs`。候选先按来源凭据排重。归并键由租户、收件人、通知种类、项目、工作项、可空规则、流程键和节点组成，候选时间与头时间相差至多十分钟。匹配按 `(latest_at DESC, id DESC)` 选一个未读头，更新时再次要求 `read_at IS NULL`。此次更新未命中时转为新头。从生产链与标读链同时验证可见性才可讨论减锁。 [共同 CTE](../../internal/data/notification/member_notification_merge.go#L55) · [自动化](../../internal/data/notification/automation_inbox_writer.go) · [关注](../../internal/data/notification/follower_writer.go#L93)
+自动化通知和关注通知共享 `memberNotificationMergeCTEs`。候选先按来源凭据排重。归并键由租户、收件人、通知种类、项目、工作项、可空规则、流程键和节点组成，候选时间与头时间相差至多十分钟。匹配按 `(latest_at DESC, id DESC)` 选一个未读头，更新时再次要求 `read_at IS NULL`。此次更新未命中时转为新头。 [共同 CTE](../../internal/data/notification/member_notification_merge.go#L55) · [自动化](../../internal/data/notification/automation_inbox_writer.go) · [关注](../../internal/data/notification/follower_writer.go#L93)
 
 生产者在独立 SQL 语句中获取通知事务锁，键由实际通知表、租户、项目和收件人确定。批次先对实际 PostgreSQL advisory key 排序去重，再逐个获取。锁覆盖该收件人在项目内的所有归并键，因此首个未读头与后续归并走同一个入口。后续语句使用新的 Read Committed 快照，能看到等待期间已提交的头和收据。关注通知在写入前重查已锁收件人的可见性及成员状态。 [通知事务锁](../../internal/data/notification/member_notification_merge.go#L34) · [关注收件人复核](../../internal/data/notification/follower_writer.go)
 
-单条和批量标读先按原顺序锁定项目、空间及适用权限组，再一次性获取已锁项目的收件人通知事务锁，随后按通知 ID 锁定当前仍可见、符合范围的未读头。空间通知沿用空间授权和通知头锁。发件方依旧先取业务项目锁，批量写与跨项目写在追加事件前锁定写入项目。同一项目内连续追加多批通知时，这个业务锁也约束批次间的取锁顺序。跨项目收件人使用不同通知键，标读取得全部授权锁后才接触通知事务锁，之后只读取授权事实与更新通知头。 [权限锁](../../internal/data/notification/member_notifications.go#L338) · [批量标读](../../internal/data/notification/member_notifications.go#L280)
-
-Wave C 下沉项目锁时，必须重新核对同一事务连续追加多批通知的锁序。聚合同一项目多批收件人再按实际通知键统一取锁，可在业务锁减弱后继续保持顺序。 [撤权竞争用例](../../internal/server/native_member_notifications_concurrency_integration_test.go)
+单条和批量标读先按原顺序锁定项目、空间及适用权限组，再一次性获取已锁项目的收件人通知事务锁，随后按通知 ID 锁定当前仍可见、符合范围的未读头。空间通知沿用空间授权和通知头锁。发件方依旧先取业务项目锁，批量写与跨项目写在追加事件前锁定写入项目。同一项目内连续追加多批通知时，这个业务锁也约束批次间的取锁顺序。跨项目收件人使用不同通知键，标读取得全部授权锁后才接触通知事务锁，之后只读取授权事实与更新通知头。 [权限锁](../../internal/data/notification/member_notifications.go#L338) · [批量标读](../../internal/data/notification/member_notifications.go#L280) · [撤权竞争用例](../../internal/server/native_member_notifications_concurrency_integration_test.go)
 
 ## 水位、排序锚点及恢复语义
 
@@ -78,7 +76,7 @@ Wave C 下沉项目锁时，必须重新核对同一事务连续追加多批通�
 1. 安装或成员通过导入会话预览并提交，`ApplyRecordImport` 复核预览标识、会话和当前 `work_items:write` 权限，将符合条件的行放入待处理状态。响应是会话执行状态。worker 由 `ones run-workflow-jobs` 调度。 [路由](../../internal/service/importexport/handler.go#L69) · [提交处理](../../internal/service/importexport/record_import.go#L276) · [事务入口](../../internal/data/importexport/execution.go#L48) · [worker](../../internal/server/worker/workflow.go#L26)
 2. `RunNextRecordImport` 预发现跨项目关系和可读日期来源。锁内复核该会话成员或应用授权、锁定会话和批次行。`executeSingleImportRow` 解析已满足的 `#行号` 父项引用，通过[事务适配器](../../internal/data/workitem/importexport_collaborators.go#L485)复用[工作项创建用例](../../internal/biz/workitem/record_creation_usecase.go#L48)。未获授权日期来源只留下待应用条件，遵循原工作项创建规则。 [锁定端点及会话](../../internal/data/importexport/worker.go#L642) · [行准入](../../internal/data/importexport/worker.go#L728) · [创建规则](../../internal/data/planning/record_creation_cross_project_date_rules.go#L223)
 3. 在 `SAVEPOINT import_row` 下写 `records`、对应任务/初始关联、流程运行态、搜索片段及规定的计划交付物。创建主干发 `work_item.created`，生成交付物关系和凭据 `record_plan_generated_deliverables`；发件登记进入事务批次，提交前只为保存点回滚后仍存在的 outbox 行分配序号。行级业务失败回滚本行及其副作用，保存失败结果，继续批次。未知基础设施错误回滚整个当前批次，已经提交的批次保持有效。 [保存点](../../internal/data/importexport/worker.go#L505) · [记录与事件](../../internal/data/workitem/records.go#L605) · [计划交付物](../../internal/data/planning/record_plan_deliverable_generation.go#L87) · [日志取号](../../internal/data/outbox/outbox.go#L144)
-4. `record_import_rows` 记每行结果，会话累计计数，终态提交 `work_item.import_completed`。导入详情和错误报告各自鉴权，客户事件字段由导入投影和授权过滤；成员通知由事件回调追加。 [批结果](../../internal/data/importexport/worker.go#L552) · [终态事件](../../internal/data/importexport/worker.go#L790) · [客户载荷](../../internal/data/schema/migrations/0001_baseline.sql#L708) · [成员通知](../../internal/data/notification/record_import_writer.go#L15)
+4. `record_import_rows` 记每行结果，会话累计计数，终态提交 `work_item.import_completed`。导入详情和错误报告各自鉴权，客户事件字段由导入投影和授权过滤；成员通知由事件回调追加。 [批结果](../../internal/data/importexport/worker.go#L552) · [终态事件](../../internal/data/importexport/worker.go#L790) · [客户载荷](../../internal/data/schema/migrations/0001_baseline.sql#L718) · [成员通知](../../internal/data/notification/record_import_writer.go#L15)
 
 ## 黄金链 2　阻断评审问题与完成节点竞争
 

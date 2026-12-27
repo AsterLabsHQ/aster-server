@@ -20,14 +20,9 @@ const schemaImport = "github.com/AsterLabsHQ/aster-server/" + archmap.ActiveSche
 func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expressions sqlExpressions,
 	call *ast.CallExpr, selector *ast.SelectorExpr, unit ManagedPackage, sink sqlSink,
 ) bool {
-	// The only raw-driver access is an unconditional discard. The callback
-	// cannot use the underlying handle or execute any other expression.
-	if pkg.PkgPath == schemaImport+"/migrate" && unit.SQLMode == SQLOwned && unit.Owner == "platform" &&
-		sink.kind == opaqueSQLSink && selector.Sel.Name == "Raw" && len(call.Args) == 1 {
-		return discardsSession(pkg.TypesInfo, call.Args[0])
-	}
 	if (pkg.PkgPath != schemaImport && pkg.PkgPath != schemaImport+"/migrate") || unit.SQLMode != SQLOwned || unit.Owner != "platform" ||
-		sink.kind != sqlTextSink || sink.argument != 1 || len(call.Args) < 2 {
+		sink.kind != sqlTextSink || sink.argument != 1 || len(call.Args) < 2 ||
+		qualifiedType(pkg.TypesInfo.TypeOf(selector.X)) != "database/sql.Tx" {
 		return false
 	}
 	path, err := filepath.Rel(root, pkg.Fset.Position(call.Pos()).Filename)
@@ -44,42 +39,24 @@ func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expre
 	}
 	statement := ast.Unparen(call.Args[1])
 	if pkg.PkgPath == schemaImport+"/migrate" {
-		// Moving the executor must not turn its package into a blanket DDL
-		// exemption. Only the registered ledger definition can bootstrap it.
-		const ledger = `CREATE TABLE IF NOT EXISTS schema_migrations (
-			version bigint PRIMARY KEY CHECK (version > 0),
-			name text NOT NULL UNIQUE CHECK (name ~ '^[0-9]{4}_[a-z0-9_]+\.sql$'),
-			checksum text NOT NULL,
-			min_compatible_version bigint NOT NULL DEFAULT 0 CHECK (min_compatible_version >= 0 AND min_compatible_version <= version),
-			state text NOT NULL DEFAULT 'applied' CHECK (state IN ('applying', 'applied')),
-			target_oid oid,
-			applied_at timestamptz NOT NULL DEFAULT now()
-		)`
-		if selector.Sel.Name != "ExecContext" || len(call.Args) != 2 {
+		if filepath.ToSlash(path) != archmap.LedgerFile || function != "install" || selector.Sel.Name != "ExecContext" {
 			return false
 		}
-		if matchesSchemaSQL(pkg.TypesInfo, statement, strings.Join(strings.Fields(ledger), " ")) {
+		if len(call.Args) == 4 {
+			name, constant := constantSQLString(pkg.TypesInfo, call.Args[2])
+			checksum, ok := ast.Unparen(call.Args[3]).(*ast.SelectorExpr)
+			return matchesSchemaSQL(pkg.TypesInfo, statement, archmap.LedgerInsert) &&
+				constant && name == filepath.Base(archmap.ActiveBaselineSQL) && ok && checksum.Sel.Name == "checksum" &&
+				qualifiedType(pkg.TypesInfo.TypeOf(checksum.X)) == schemaImport+"/migrate.Plan"
+		}
+		if len(call.Args) != 2 {
+			return false
+		}
+		if matchesSchemaSQL(pkg.TypesInfo, statement, archmap.LedgerDDL) {
 			return true
 		}
-		// Only the private, embedded step and the narrow concurrent-index
-		// builder may reach nonconstant SQL sinks.
-		switch filepath.ToSlash(path) {
-		case archmap.ActiveSchemaPath + "/migrate/executor.go":
-			field, ok := statement.(*ast.SelectorExpr)
-			return function == "executeFile" && ok && field.Sel.Name == "sql" && qualifiedType(pkg.TypesInfo.TypeOf(field.X)) == schemaImport+"/migrate.step"
-		case archmap.ActiveSchemaPath + "/migrate/index.go":
-			expr, ok := statement.(*ast.CallExpr)
-			if !ok || function != "execIndex" {
-				return false
-			}
-			method, ok := expr.Fun.(*ast.SelectorExpr)
-			if !ok || method.Sel.Name != "statement" {
-				return false
-			}
-			ptr, ok := pkg.TypesInfo.TypeOf(method.X).(*types.Pointer)
-			return ok && qualifiedType(ptr.Elem()) == schemaImport+"/migrate.indexOperation"
-		}
-		return false
+		field, ok := statement.(*ast.SelectorExpr)
+		return ok && field.Sel.Name == "sql" && qualifiedType(pkg.TypesInfo.TypeOf(field.X)) == schemaImport+"/migrate.Plan"
 	}
 	switch filepath.ToSlash(path) {
 	case archmap.ActiveSchemaPath + "/migrate.go":
@@ -87,29 +64,9 @@ func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expre
 			return false
 		}
 		switch function {
-		case "installServices":
-			return len(call.Args) == 2 && embeddedSchemaAsset(pkg, file, statement, "serviceGrantsSQL", "service_grants.sql")
-		case "initializeViews":
-			return len(call.Args) == 2 && (embeddedSchemaAsset(pkg, file, statement, "runtimeStatusSQL", "runtime_status.sql") ||
-				matchesSchemaSQL(pkg.TypesInfo, statement, "CREATE VIEW runtime_service_grants_desired AS SELECT * FROM runtime_active_grants"))
 		case "installViews":
-			if len(call.Args) != 2 {
-				return false
-			}
-			if embeddedSchemaAsset(pkg, file, statement, "runtimeStatusSQL", "runtime_status.sql") {
-				return true
-			}
-			replace, ok := statement.(*ast.CallExpr)
-			if !ok || len(replace.Args) != 4 {
-				return false
-			}
-			fn, ok := replace.Fun.(*ast.SelectorExpr)
-			if !ok || fn.Sel.Name != "Replace" || pkg.TypesInfo.Uses[fn.Sel].Pkg().Path() != "strings" {
-				return false
-			}
-			return embeddedSchemaAsset(pkg, file, replace.Args[0], "desiredSQL", "desired.sql") &&
-				matchesSchemaSQL(pkg.TypesInfo, replace.Args[1], "$versions$"+"{}"+"$versions$") &&
-				approvedGrantPayload(pkg.TypesInfo, replace.Args[2], replace.Args[3])
+			return len(call.Args) == 2 && (embeddedSchemaAsset(pkg, file, statement, "serviceGrantsSQL", "service_grants.sql") ||
+				embeddedSchemaAsset(pkg, file, statement, "runtimeStatusSQL", "runtime_status.sql"))
 		case "seedDemo":
 			return len(call.Args) == 2 && embeddedSchemaAsset(pkg, file, statement, "demoSQL", "demo.sql")
 		case "ensureFixtureTenantAdmin":
@@ -221,41 +178,4 @@ func qualifiedRuntimeSchemaQuery(expressions sqlExpressions, expression ast.Expr
 	}
 	name, ok := constantSQLString(expressions.info, identifier.Elts[1])
 	return ok && name == "runtime_schema_status"
-}
-
-func discardsSession(info *types.Info, expr ast.Expr) bool {
-	fn, ok := expr.(*ast.FuncLit)
-	if !ok || len(fn.Body.List) != 1 {
-		return false
-	}
-	ret, ok := fn.Body.List[0].(*ast.ReturnStmt)
-	if !ok || len(ret.Results) != 1 {
-		return false
-	}
-	selector, ok := ret.Results[0].(*ast.SelectorExpr)
-	if !ok {
-		return false
-	}
-	obj := info.Uses[selector.Sel]
-	return obj != nil && obj.Pkg() != nil && obj.Pkg().Path() == "database/sql/driver" && obj.Name() == "ErrBadConn" && info.Selections[selector] == nil
-}
-
-func approvedGrantPayload(info *types.Info, replacement, count ast.Expr) bool {
-	one, ok := count.(*ast.BasicLit)
-	if !ok || one.Value != "1" {
-		return false
-	}
-	end, ok := replacement.(*ast.BinaryExpr)
-	if !ok || end.Op != token.ADD || !matchesSchemaSQL(info, end.Y, "$versions$") {
-		return false
-	}
-	start, ok := end.X.(*ast.BinaryExpr)
-	if !ok || start.Op != token.ADD || !matchesSchemaSQL(info, start.X, "$versions$") {
-		return false
-	}
-	payload, ok := start.Y.(*ast.CallExpr)
-	if !ok || len(payload.Args) != 1 {
-		return false
-	}
-	return qualifiedType(info.TypeOf(payload.Args[0])) == schemaImport+".grantJSON" && types.Identical(info.TypeOf(payload), types.Typ[types.String]) && info.Types[payload.Fun].IsType()
 }

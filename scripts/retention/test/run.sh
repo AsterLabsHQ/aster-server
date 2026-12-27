@@ -8,9 +8,13 @@ createdb -T template0 "$db"
 test_sql() {
     psql -X -q -d "$db" -v ON_ERROR_STOP=1 "$@"
 }
-# The inventory must exclude the executor's private ledger.
-test_sql -1 -c 'CREATE TABLE schema_migrations (version bigint PRIMARY KEY)' \
-    -f internal/data/schema/migrations/0001_baseline.sql
+baseline=internal/data/schema/migrations/0001_baseline.sql
+checksum=$(tr -d '\r' < "$baseline" | sha256sum | cut -d ' ' -f 1)
+test_sql -1 \
+    -c 'SELECT pg_advisory_xact_lock(49464612282)' \
+    -c 'CREATE TABLE schema_migrations(name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())' \
+    -f "$baseline" \
+    -c "INSERT INTO schema_migrations(name,checksum) VALUES ('0001_baseline.sql','$checksum')"
 test_sql -f scripts/retention/test/fixture.sql
 
 inventory() {
@@ -29,7 +33,7 @@ for pass in 1 2; do
     test_sql -c 'CREATE TEMP TABLE result (seq bigint GENERATED ALWAYS AS IDENTITY, doc jsonb)' \
         -c "\copy result(doc) FROM STDIN WITH (FORMAT csv, QUOTE E'\\x01', DELIMITER E'\\x02')" \
         -f scripts/retention/test/check.sql <"$out"
-    echo "D6 inventory pass $pass OK"
+    echo "Retention inventory pass $pass OK"
 done
 
 # A filtered read must fail rather than silently presenting a partial inventory.
@@ -43,4 +47,4 @@ if grep -q '"kind": "complete"' "$out"; then
     echo 'Printed completion marker for a failed snapshot' >&2
     exit 1
 fi
-echo 'D6 partial-read guard OK'
+echo 'Retention partial-read guard OK'

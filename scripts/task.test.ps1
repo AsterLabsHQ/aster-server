@@ -21,7 +21,7 @@ function psql {
         if ($auditTargets.Count -eq $driftAt) { return '{}' }
         return ($audit | ConvertTo-Json -Depth 5 -Compress)
     }
-    if ($sql -match 'pg_get_functiondef') { return 'public_tables=179', 'public_functions=62' }
+    if ($sql -match 'pg_get_functiondef') { return 'public_tables=232', 'public_functions=62' }
 }
 
 function Invoke-CheckFixture([string]$ExpectedError = '', [int]$DriftAt = 0) {
@@ -50,40 +50,44 @@ function Invoke-CheckFixture([string]$ExpectedError = '', [int]$DriftAt = 0) {
 }
 
 try {
-    foreach ($first in '0001_baseline.sql', '0001_infra.sql') {
-        $entry = './cmd/server'
+    foreach ($entry in './cmd/server', './cmd/sample') {
         $directory = 'internal/data/schema/migrations'
+        $sql = "CREATE TABLE items(id text PRIMARY KEY);`n"
         $options = @{}
-        if ($first -ne '0001_baseline.sql') {
-            $entry = './cmd/sample'
-            $directory = "sample-$first/migrations"
-            $options = @{ MigrationEntry = $entry; MigrationDirectory = $directory; MigrationFirstFile = $first }
+        if ($entry -eq './cmd/sample') {
+            $directory = 'internal/data/schema/sample/migrations'
+            $template = Join-Path $PSScriptRoot '../internal/data/schema/template/0001_infra.sql'
+            $sql = ([IO.File]::ReadAllText($template) -replace "`r`n", "`n") + $sql
+            $options = @{ MigrationEntry = $entry; MigrationDirectory = $directory }
         }
         $path = Join-Path $fixture $directory
         $null = [IO.Directory]::CreateDirectory($path)
-        $audit = @{ schemaExists = $true; tables = @(1..179); routines = @(1..62); views = @(); ledger = @() }
-        $names = @($first)
-        if ($first -eq '0001_infra.sql') { $names += '0002_domain_baseline.sql' }
-        foreach ($name in $names) {
-            $file = Join-Path $path $name
-            [IO.File]::WriteAllText($file, "-- $name`n")
-            $row = @{ name = $name; checksum = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
-            $audit.ledger += $row
-            Invoke-CheckFixture 'Invalid migration version'
-            $row.version = $audit.ledger.Count
-            Invoke-CheckFixture
-        }
+        $name = '0001_baseline.sql'
+        $file = Join-Path $path $name
+        [IO.File]::WriteAllText($file, $sql)
+        $row = @{ name = $name; checksum = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
+        [IO.File]::WriteAllText($file, ($sql -replace "`n", "`r`n"))
+        $audit = @{ schemaExists = $true; tables = @(1..232); routines = @(1..62); views = @(); ledger = @($row) }
+        Invoke-CheckFixture
         Invoke-CheckFixture 'fingerprint mismatch' -DriftAt 2
         Invoke-CheckFixture 'fingerprint drifted' -DriftAt 3
-        $row.version++
-        Invoke-CheckFixture 'Invalid migration version'
-        $row.version--
+        $audit.ledger = @()
+        Invoke-CheckFixture 'exactly one'
+        $audit.ledger = @($row, $row)
+        Invoke-CheckFixture 'exactly one'
+        $audit.ledger = @($row)
+        $row.name = 'wrong.sql'
+        Invoke-CheckFixture 'checksum mismatch'
+        $row.name = $name
+        $row.extra = 'unexpected'
+        Invoke-CheckFixture 'checksum mismatch'
+        $row.Remove('extra')
         $row.checksum = 'invalid'
         Invoke-CheckFixture 'checksum mismatch'
-        $options.MigrationFirstFile = if ($first -eq '0001_infra.sql') { '0001_baseline.sql' } else { '0001_infra.sql' }
-        Invoke-CheckFixture 'complete migration chain'
+        [IO.File]::WriteAllText((Join-Path $path 'extra.sql'), 'SELECT 1;')
+        Invoke-CheckFixture 'exactly one'
     }
-    Write-Output 'Shared and independent migration ledger tests passed.'
+    Write-Output 'Shared and independent baseline ledger tests passed.'
 } finally {
     if ([IO.Directory]::Exists($fixture)) { [IO.Directory]::Delete($fixture, $true) }
 }

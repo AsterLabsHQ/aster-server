@@ -1,4 +1,4 @@
-// Package migrate executes an embedded, forward-only PostgreSQL 17 migration chain.
+// Package migrate installs one PostgreSQL 17 baseline per application schema.
 package migrate
 
 import (
@@ -8,132 +8,55 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"regexp"
-	"strconv"
+	"math"
 	"strings"
 	"time"
 )
 
-// Entry identifies the immutable file and its effective schema floor.
-type Entry struct {
-	Version  int64
-	Name     string
-	Checksum string
-	Minimum  int64
-}
+const Name = "0001_baseline.sql"
 
-type step struct {
-	Entry
-	sql   string
-	index *indexOperation
-}
-
-// Plan keeps SQL private. Check runs before any changes to a versioned database.
-// Initialize installs only the bootstrap views when further files remain.
-// Refresh publishes final grants and seeds once the whole chain is applied.
 type Plan struct {
-	steps            []step
+	sql              string
+	checksum         string
 	LockTimeout      time.Duration
 	StatementTimeout time.Duration
-	Check            func(context.Context, *sql.Tx) error
-	Initialize       func(context.Context, *sql.Tx) error
 	Refresh          func(context.Context, *sql.Tx) error
 }
 
-func (p Plan) History() []Entry {
-	entries := make([]Entry, len(p.steps))
-	for i, s := range p.steps {
-		entries[i] = s.Entry
-	}
-	return entries
-}
+func (p Plan) Checksum() string { return p.checksum }
 
-var filename = regexp.MustCompile(`^[0-9]{4}_[a-z0-9_]+\.sql$`)
-
-// Embedded loads the complete migrations/ directory of one database.
+// Embedded keeps the executed SQL and the ledger digest tied to the same bytes.
 func Embedded(files fs.FS) (Plan, error) {
-	dir, err := fs.Sub(files, "migrations")
+	entries, err := fs.ReadDir(files, "migrations")
 	if err != nil {
 		return Plan{}, err
 	}
-	return load(dir)
-}
-
-func load(files fs.FS) (Plan, error) {
-	entries, err := fs.ReadDir(files, ".")
+	if len(entries) != 1 || entries[0].Name() != Name || !entries[0].Type().IsRegular() {
+		return Plan{}, errors.New("expected only migrations/" + Name)
+	}
+	raw, err := fs.ReadFile(files, "migrations/"+Name)
 	if err != nil {
 		return Plan{}, err
 	}
-	if len(entries) == 0 {
-		return Plan{}, errors.New("empty migration chain")
+	body := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	if strings.TrimSpace(body) == "" {
+		return Plan{}, errors.New("empty baseline")
 	}
-	var p Plan
-	var floor int64
-	for i, file := range entries {
-		name := file.Name()
-		if !file.Type().IsRegular() || !filename.MatchString(name) || !strings.HasPrefix(name, fmt.Sprintf("%04d_", i+1)) {
-			return Plan{}, fmt.Errorf("expected migration %04d, found %q", i+1, name)
-		}
-		raw, err := fs.ReadFile(files, name)
-		if err != nil {
-			return Plan{}, err
-		}
-		body := strings.ReplaceAll(string(raw), "\r\n", "\n")
-		s := step{Entry: Entry{int64(i + 1), name, fmt.Sprintf("%x", sha256.Sum256([]byte(body))), floor}, sql: body}
-		if err := s.header(); err != nil {
-			return Plan{}, fmt.Errorf("%s: %w", name, err)
-		}
-		floor = s.Minimum
-		p.steps = append(p.steps, s)
-	}
-	return p, nil
+	return Plan{sql: body, checksum: fmt.Sprintf("%x", sha256.Sum256([]byte(body)))}, nil
 }
 
-func (s *step) header() error {
-	options, body, err := ParseHeader(s.sql)
-	if err != nil {
-		return err
+func (p Plan) limits(ctx context.Context) (time.Duration, time.Duration) {
+	statement := p.StatementTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := max(time.Millisecond, time.Until(deadline))
+		if statement == 0 || statement > remaining {
+			statement = remaining
+		}
+	} else if statement == 0 {
+		statement = 5 * time.Minute
 	}
-	if value := options["template-version"]; value != "" && (s.Version != 1 || value != "1") {
-		return errors.New("invalid template version")
-	}
-	minimum := options["min-compatible-version"]
-	phase := options["phase"]
-	if phase == "" {
-		if minimum != "" {
-			phase = "contract"
-		} else {
-			phase = "expand"
-		}
-	}
-	switch phase {
-	case "expand":
-		if minimum != "" {
-			return errors.New("expand must inherit the previous floor")
-		}
-	case "contract":
-		n, err := strconv.ParseInt(minimum, 10, 64)
-		if err != nil || n <= s.Minimum || n > s.Version {
-			return errors.New("contract must raise min-compatible-version within the applied chain")
-		}
-		s.Minimum = n
-	default:
-		return fmt.Errorf("invalid phase %q", phase)
-	}
-	switch options["no-transaction"] {
-	case "true":
-		if s.Version == 1 {
-			return errors.New("baseline must be transactional")
-		}
-		op, err := parseIndex(body, options["index-definition"])
-		if err != nil {
-			return err
-		}
-		s.index = op
-	case "", "false":
-		if options["index-definition"] != "" {
-			return errors.New("index-definition requires a concurrent migration")
-		}
-	}
-	return nil
+	// PostgreSQL stores both session limits as signed 32-bit milliseconds.
+	// Keep the caller's full deadline across statements.
+	statement = min(statement, math.MaxInt32*time.Millisecond)
+	return min(p.LockTimeout, statement), statement
 }

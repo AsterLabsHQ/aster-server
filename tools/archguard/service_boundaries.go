@@ -102,10 +102,10 @@ func embedOwners(module string, packages []listedPackage) map[string][]string {
 }
 
 // go list omits directories without Go files, including SQL-only migration
-// chains. Start from disk and require each chain in its own production package.
+// baselines. Start from disk and require each baseline in its own production package.
 func (b serviceBoundaries) checkSchemaDirectories(root, module string, packages []listedPackage) error {
 	base := filepath.Join(root, archmap.ActiveSchemaPath)
-	chains := make(map[string][]string)
+	baselines := make(map[string][]string)
 	err := filepath.WalkDir(base, func(filename string, entry fs.DirEntry, err error) error {
 		if err != nil || filename == base {
 			return err
@@ -136,20 +136,20 @@ func (b serviceBoundaries) checkSchemaDirectories(root, module string, packages 
 			if nested && (rest != "migrations" || top == "migrate" || top == "migrations") {
 				return fmt.Errorf("unexpected schema directory %s", rel)
 			}
-			chains[archmap.ActiveSchemaPath+"/"+rel] = nil
-			return nil
-		}
-		if !strings.EqualFold(filepath.Ext(rel), ".sql") {
-			return nil
-		}
-		if rel == "demo.sql" || rel == "runtime_status.sql" || rel == "service_grants.sql" {
+			baselines[archmap.ActiveSchemaPath+"/"+rel] = nil
 			return nil
 		}
 		dir := archmap.ActiveSchemaPath + "/" + path.Dir(rel)
-		if _, ok := chains[dir]; !ok {
+		if _, ok := baselines[dir]; !ok {
+			if !strings.EqualFold(filepath.Ext(rel), ".sql") || rel == "demo.sql" || rel == "runtime_status.sql" || rel == "service_grants.sql" {
+				return nil
+			}
 			return fmt.Errorf("unregistered SQL asset %s/%s", archmap.ActiveSchemaPath, rel)
 		}
-		chains[dir] = append(chains[dir], entry.Name())
+		if !entry.Type().IsRegular() || entry.Name() != path.Base(archmap.ActiveBaselineSQL) {
+			return fmt.Errorf("%s: expected only %s", dir, path.Base(archmap.ActiveBaselineSQL))
+		}
+		baselines[dir] = append(baselines[dir], entry.Name())
 		return nil
 	})
 	if err != nil {
@@ -161,7 +161,7 @@ func (b serviceBoundaries) checkSchemaDirectories(root, module string, packages 
 			return fmt.Errorf("%s: copy the template into service migrations before embedding it, got %v", file, owners)
 		}
 		dir := path.Dir(file)
-		if _, ok := chains[dir]; !ok {
+		if _, ok := baselines[dir]; !ok {
 			continue
 		}
 		if len(owners) != 1 || owners[0] != path.Dir(dir) {
@@ -171,17 +171,17 @@ func (b serviceBoundaries) checkSchemaDirectories(root, module string, packages 
 	}
 	for _, pkg := range packages {
 		dir := strings.TrimPrefix(pkg.ImportPath, module+"/") + "/migrations"
-		disk, ok := chains[dir]
+		disk, ok := baselines[dir]
 		if !ok {
 			continue
 		}
 		slices.Sort(embedded[dir]) // WalkDir already visits files in lexical order.
-		if !slices.Equal(embedded[dir], disk) {
-			return fmt.Errorf("%s: go:embed files %v differ from migration chain %v", dir, embedded[dir], disk)
+		if len(disk) != 1 || !slices.Equal(embedded[dir], disk) {
+			return fmt.Errorf("%s: go:embed files %v differ from baseline %v", dir, embedded[dir], disk)
 		}
-		delete(chains, dir)
+		delete(baselines, dir)
 	}
-	for dir := range chains {
+	for dir := range baselines {
 		return fmt.Errorf("%s: missing Go package to embed migrations", dir)
 	}
 	return nil

@@ -40,9 +40,7 @@ param(
     [switch]$StrictLF,
     [switch]$VerifyDocTargets,
     [string]$MigrationEntry = './cmd/server',
-    [string]$MigrationDirectory = 'internal/data/schema/migrations',
-    [ValidateSet('0001_baseline.sql', '0001_infra.sql')]
-    [string]$MigrationFirstFile = '0001_baseline.sql'
+    [string]$MigrationDirectory = 'internal/data/schema/migrations'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -407,39 +405,29 @@ function Assert-PostgresNoResidualTestResources([object]$Pg, [string]$ExternalDs
     Write-Output 'PostgreSQL residual audit passed (0 leaked databases, 0 leaked roles).'
 }
 
-function Assert-MigrationLedger(
-    [object]$Audit,
-    [string]$Directory = (Join-Path $BackendPath 'internal/data/schema/migrations'),
-    [string]$FirstFile = '0001_baseline.sql'
-) {
-    $files = @(Get-ChildItem -LiteralPath $Directory -File -Filter '*.sql' | Sort-Object Name)
+function Assert-MigrationLedger([object]$Audit, [string]$Directory) {
+    $files = @(Get-ChildItem -LiteralPath $Directory -Force)
     $rows = @($Audit.ledger)
-    if (-not $Audit.schemaExists -or $files.Count -eq 0 -or $rows.Count -ne $files.Count -or
-        $files[0].Name -cne $FirstFile -or ($FirstFile -ceq '0001_baseline.sql' -and $files.Count -ne 1)) {
-        throw "Schema audit expected the complete migration chain starting with $FirstFile in $Directory"
+    if (-not $Audit.schemaExists -or $files.Count -ne 1 -or $files[0].PSIsContainer -or
+        $files[0].Name -cne '0001_baseline.sql' -or $rows.Count -ne 1) {
+        throw "Schema audit requires exactly one 0001_baseline.sql and one ledger row in $Directory"
     }
-    for ($i = 0; $i -lt $files.Count; $i++) {
-        $file = $files[$i]
-        $row = $rows[$i]
-        $version = $i + 1
-        $pattern = '^{0:D4}_[a-z0-9_]+\.sql$' -f $version
-        $sql = [IO.File]::ReadAllText($file.FullName) -replace "`r`n", "`n"
-        if ($file.Name -cnotmatch $pattern -or $row.name -cne $file.Name -or $row.checksum -cne (Get-StringSha256 $sql)) {
-            throw "Migration name or checksum mismatch for $($file.Name)"
-        }
-        if ($row.version -ne $version) {
-            throw "Invalid migration version for $($file.Name)"
-        }
+    $sql = [IO.File]::ReadAllText($files[0].FullName) -replace "`r`n", "`n"
+    $row = $rows[0]
+    if ((($row.PSObject.Properties.Name | Sort-Object) -join ',') -cne 'checksum,name' -or
+        $row.name -cne $files[0].Name -or $row.checksum -cne (Get-StringSha256 $sql)) {
+        throw 'Baseline name or checksum mismatch. The database must be rebuilt.'
     }
 }
 
-function Run-CheckSchema([string]$Entry, [string]$Directory, [string]$FirstFile) {
+function Run-CheckSchema([string]$Entry, [string]$Directory) {
     $pg = $null
     $adminDsn = $DatabaseUrl
     $runId = [Guid]::NewGuid().ToString('N').Substring(0, 8)
     $dbA = "ones_schema_a_$runId"
     $dbB = "ones_schema_b_$runId"
-    $runtimeRole = "ones_rt_$runId"
+    $runtimeRole = 'aster_runtime'
+    $roleCreated = $false
     $runtimePass = [Guid]::NewGuid().ToString('N')
     $prevDbUrl = $env:ONES_DATABASE_URL
     $mainError = $null
@@ -505,16 +493,16 @@ function Run-CheckSchema([string]$Entry, [string]$Directory, [string]$FirstFile)
         }
         $auditJson = ConvertFrom-Json -InputObject $auditA1Raw
         # The fingerprint includes every ledger field except applied_at.
-        Assert-MigrationLedger $auditJson $Directory $FirstFile
-        Write-Output "  Structural fingerprints identical across A1/B1/A2 ($($fpA1.Substring(0,16))) | migration chain verified"
+        Assert-MigrationLedger $auditJson $Directory
+        Write-Output "  Structural fingerprints identical across A1/B1/A2 ($($fpA1.Substring(0,16))) | baseline verified"
         Write-Output "  Audit catalog counts: tables=$($auditJson.tables.Count), views=$($auditJson.views.Count), routines=$($auditJson.routines.Count)"
 
         # Steps 3-5 use the shared catalog and CLI. The template fixture in
         # internal/data/schema exercises standalone database provisioning.
-        if ($FirstFile -ceq '0001_baseline.sql') {
-            Invoke-SharedSchemaChecks $pg $adminDsn $dbA $auditJson $runtimeRole $runtimePass
+        if ($Entry -ceq './cmd/server') {
+            Invoke-SharedSchemaChecks $pg $adminDsn $dbA $auditJson $runtimeRole $runtimePass ([ref]$roleCreated)
         } else {
-            Write-Output 'Independent database migration chain and structural fingerprints passed.'
+            Write-Output 'Independent database baseline and structural fingerprints passed.'
         }
     } catch {
         $mainError = $_
@@ -527,7 +515,7 @@ function Run-CheckSchema([string]$Entry, [string]$Directory, [string]$FirstFile)
                 @{ Label = "drop $dbA"; Sql = "DROP DATABASE IF EXISTS $dbA WITH (FORCE);" },
                 @{ Label = "drop $dbB"; Sql = "DROP DATABASE IF EXISTS $dbB WITH (FORCE);" }
             )
-            if ($FirstFile -ceq '0001_baseline.sql') {
+            if ($roleCreated) {
                 $cleanup += @{ Label = "drop $runtimeRole"; Sql = "DROP ROLE IF EXISTS $runtimeRole;" }
             }
             foreach ($stmt in $cleanup) {
@@ -551,7 +539,7 @@ function Run-CheckSchema([string]$Entry, [string]$Directory, [string]$FirstFile)
     }
 }
 
-function Invoke-SharedSchemaChecks($pg, $adminDsn, $dbA, $auditJson, $runtimeRole, $runtimePass) {
+function Invoke-SharedSchemaChecks($pg, $adminDsn, $dbA, $auditJson, $runtimeRole, $runtimePass, [ref]$Created) {
     Write-Output "3/5 Verifying all PostgreSQL function bodies with check_function_bodies = on..."
     $fnCheckSql = @'
 BEGIN;
@@ -572,7 +560,8 @@ ROLLBACK;
 
     $tablesLine = $fnOutput | Where-Object { $_ -match '^public_tables=(\d+)$' } | Select-Object -First 1
     $funcsLine = $fnOutput | Where-Object { $_ -match '^public_functions=(\d+)$' } | Select-Object -First 1
-    if (-not $tablesLine -or [int]($tablesLine -replace 'public_tables=', '') -ne $auditJson.tables.Count -or $auditJson.tables.Count -lt 179) {
+    # The shared schema contains 231 application tables and the migration ledger.
+    if (-not $tablesLine -or [int]($tablesLine -replace 'public_tables=', '') -ne $auditJson.tables.Count -or $auditJson.tables.Count -ne 232) {
         throw "Unexpected public table count: $tablesLine (audit=$($auditJson.tables.Count))"
     }
     if (-not $funcsLine -or [int]($funcsLine -replace 'public_functions=', '') -ne $auditJson.routines.Count -or $auditJson.routines.Count -ne 62) {
@@ -581,11 +570,14 @@ ROLLBACK;
 
     Write-Output "4/5 Provisioning unprivileged runtime role ($runtimeRole) via deploy/postgres/provision-runtime.sql..."
     $createRoleSql = @"
+BEGIN;
 CREATE ROLE $runtimeRole LOGIN NOINHERIT PASSWORD '$runtimePass';
 REVOKE ALL ON DATABASE $dbA FROM PUBLIC;
 GRANT CONNECT ON DATABASE $dbA TO $runtimeRole;
+COMMIT;
 "@
     Invoke-Psql $pg $adminDsn $dbA $createRoleSql | Out-Null
+    $Created.Value = $true
 
     $provisionPath = Join-Path (Join-Path (Join-Path $RepoRoot 'deploy') 'postgres') 'provision-runtime.sql'
     $provisionSql = [IO.File]::ReadAllText($provisionPath)
@@ -612,6 +604,11 @@ GRANT CONNECT ON DATABASE $dbA TO $runtimeRole;
 SET ROLE $runtimeRole;
 DO `$`$
 BEGIN
+    BEGIN
+        PERFORM 1 FROM runtime_grant_checksums LIMIT 1;
+        RAISE EXCEPTION 'runtime role unexpectedly read runtime_grant_checksums';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
     BEGIN
         PERFORM 1 FROM schema_migrations LIMIT 1;
         RAISE EXCEPTION 'runtime role unexpectedly read schema_migrations';
@@ -857,7 +854,7 @@ switch ($Task) {
     }
 
     'check-schema' {
-        Run-CheckSchema $MigrationEntry $MigrationDirectory $MigrationFirstFile
+        Run-CheckSchema $MigrationEntry $MigrationDirectory
     }
 
     'check-arch' {

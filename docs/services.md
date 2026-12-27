@@ -1,6 +1,6 @@
 # 独立服务与双网关
 
-同一份 [HTTP 契约](../api/openapi.yaml) 支持两种运行方式。原有 `ones serve` 保留全部接口和 `ONES_WORKFLOW_JOBS` 开关。拆分部署时启动以下七个进程，另行启动所需的 worker。两种方式默认占用同一业务端口，切换时先停旧入口。
+同一份 [HTTP 契约](../api/openapi.yaml) 支持两种运行方式。`ones serve` 提供全部接口和 `ONES_WORKFLOW_JOBS` 开关。拆分部署时启动以下七个进程，另行启动所需的 worker。两种方式默认占用同一业务端口，切换时先停用当前入口。
 
 | 二进制 | 默认监听 | 职责 |
 | --- | --- | --- |
@@ -14,13 +14,11 @@
 
 ## 本机启动
 
-使用 PostgreSQL 17。先按[数据库初始化说明](../README.md#database-initialization)迁移并授权运行角色。按[配置样例](../configs/server.env.example)准备 `.env.local`，其中 `ONES_DATABASE_URL` 使用单体入口和通用工作进程的 `aster_runtime` 账号。消息中继单独使用 `aster_relay_runtime`。单租户模式要求恰好一个组织，空库先用 `bin/ones create-tenant` 创建，详见[运行说明](../README.md)。
+按[数据库初始化说明](../README.md#database-initialization)准备 PostgreSQL 17、安装基线并授权。单租户模式要求恰好一个组织，空库先用 `bin/ones create-tenant` 创建。
 
-独立 HTTP 入口只接受本服务账号或回滚用的 `aster_runtime`。`ones relay-messages` 只接受 `aster_relay_runtime`。单体入口和其余 CLI 的全量自检只接受 `aster_runtime`、`ones_rt_*` 测试账号及迁移属主。入口与账号不符或服务账号未登记时返回 `RuntimeSchemaInsufficientPrivileges`。缺少状态视图时返回 `RuntimeSchemaMissing`。迁移记录、基线或本账号摘要不匹配时返回 `RuntimeSchemaBehind`。基线一致时重新执行迁移和授权即可。
+按[配置样例](../configs/server.env.example)准备 `.env.local`。`ones serve` 和通用工作进程的 `ONES_DATABASE_URL` 使用 `aster_runtime`，`ones relay-messages` 使用 `aster_relay_runtime`。五个 HTTP 服务与这些进程共用同一数据库和 schema，各自只接受本服务的 `aster_<服务名>_runtime`。迁移属主可执行通用自检。
 
-共享库的 20 张表使用 `runtime_lock` 列授予锁读权限。基线摘要不同的数据库需要从空库重建。使用 Compose 时，确认本项目的全部卷可丢弃后执行 `docker compose down -v` 和 `docker compose up -d --build`。切换共享账号只适用于同一基线。详见[重建说明](compose.md)。
-
-五个服务各使用同一数据库、同一 schema 中的 `aster_<服务名>_runtime` 账号。在仅当前用户可读的 `.ones-db-local/` 目录中按服务名分别存放连接串。每个文件只写一行 URL，例如 `.ones-db-local/project` 只含 `aster_project_runtime` 的连接串。不要提交凭据。在仓库根目录运行以下 Bash 命令，按 Ctrl+C 结束本次启动的所有进程。
+在仅当前用户可读的 `.ones-db-local/` 目录中按服务名分别存放连接串。每个文件只写一行 URL，例如 `.ones-db-local/project` 只含 `aster_project_runtime` 的连接串。不要提交凭据。在仓库根目录运行以下 Bash 命令，按 Ctrl+C 结束本次启动的所有进程。
 
 ```bash
 make build-services fetch-gateways
@@ -46,9 +44,18 @@ set +a
 )
 ```
 
-临时回滚到单账号时，停机后让五个服务直接继承 `.env.local` 中的 `ONES_DATABASE_URL`。这会取消表级隔离。使用 Compose 时按[数据库账号与回滚](compose.md#数据库账号与回滚)切换挂载。
-
 也可逐个执行 `go run -mod=readonly ./cmd/project` 等命令。无参数时默认执行 `serve`。单独构建镜像可执行 `docker build -f deploy/docker/backend.Dockerfile --build-arg ASTER_COMMAND=project -t aster-project:local .`，参数取上表任一二进制名，默认 `server` 保留原 CLI。容器内按需将相应监听地址改为 `0.0.0.0:端口`，取消 `ONES_PLAIN_HTTP=1`，配置实际可达的内网服务地址和外部 TLS 终止。
+
+### 数据库就绪检查
+
+[启动自检](arch/architecture-guard.md#迁移账本与运行授权)失败时保持停机，按错误类型处理。
+
+| 错误 | 含义及处理 |
+| --- | --- |
+| `RuntimeSchemaMissing` | 缺少账本或状态视图。核对目标 schema 并执行迁移。 |
+| `RuntimeSchemaMismatch` | 账本或基线不匹配。按[重建说明](compose.md#停机保留卷和迁移)从空库安装。 |
+| `RuntimeGrantMismatch` | 账号摘要或授权明细不符。用同一发布的程序刷新视图并重新授权。 |
+| `RuntimeSchemaInsufficientPrivileges` | 账号错误或实际权限不符。核对连接身份和目录权限，再执行授权。 |
 
 ## 后端进程与排空
 
@@ -60,7 +67,7 @@ set +a
 | `probe startup` | Kratos 启动和必要的注册完成后成功 |
 | `probe ready` | 初始化完成、必要依赖可用且未排空时成功 |
 | `drain` | 向管理端发送 `POST /drain`，立即撤就绪、停领，等待摘流窗口。重复请求共用同一窗口 |
-| `worker` | 只启动本服务注册的队列、中继和消费者，不开业务端口。共享库五服务当前均未接管队列或中继 |
+| `worker` | 只启动本服务注册的队列、中继和消费者，不开业务端口。运行范围见[队列交接](#队列交接) |
 | `migrate` | 仅供独立库服务注册。五个共享库服务拒绝该命令，共享库仍由 `ones migrate` 迁移 |
 
 例如 `ONES_ADMIN_ADDR=127.0.0.1:18081 bin/project probe ready`。三个探针对应管理端的 `GET /healthz/live`、`/healthz/startup`、`/healthz/ready`，返回 200 时退出 0，其他情况退出非零。业务端口保留 `/healthz`。
@@ -81,24 +88,20 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 五个共享库服务的 Worker 当前均为空。工作流、自动化、文件和投递队列分别由对应的 `ones` 命令运行。`ones relay-messages` 负责消息中继和[事件积压采集](arch/background-jobs.md#积压采集与告警)。
 
-每条队列都要有明确的执行和采集进程。按[边界清单](arch/service-boundaries.yaml)核对调度方和任务类型。全量入口 `backlog.Observe` 只供 `ones` 使用。独立服务给 `queues.Observe` 只传本服务的读取函数，例如项目服务传 `queues.Project`。通过 `cmd/archmap` 复核最小读写权限，验证认领、续租、结算和只读采集。
+队列交接（handover）只涉及同一发布的两方，分别是 `ones` 命令和所属服务的 Worker。每条队列同时只能由一方领取和采集。按[边界清单](arch/service-boundaries.yaml)核对调度方和任务类型。全量入口 `backlog.Observe` 只供 `ones` 使用。独立服务给 `queues.Observe` 只传本服务的读取函数，例如项目服务传 `queues.Project`。通过 `cmd/archmap` 复核最小读写权限，验证认领、续租、结算和只读采集。
 
 同库进程使用相同的 `ONES_OTEL_BACKLOG_DATABASE`，共享库默认为 `shared`。按[库名去重](arch/background-jobs.md#同库去重与跨库汇总)，为每个预期库和启用队列配置[缺样告警](arch/background-jobs.md#缺样告警)。任一组合缺样时，跨库总量不完整，不能据此解除告警或缩容。
 
-`ONES_WORKER_DISABLED_QUEUES` 按队列停领并停止采集，内联部署的 `ones serve` 也须设置。启用独立 Worker 前确认原进程已排空对应队列。独立 Worker 启动时校验全部已装配队列，未知、重复或归属其他服务的队列均会导致启动失败。默认运行全部已注册队列，`--only` 优先于 `ONES_WORKER_QUEUES`，选择未注册的队列也会导致启动失败。
+`ONES_WORKER_DISABLED_QUEUES` 按队列停领并停止采集，内联部署的 `ones serve` 也须设置。启用独立 Worker 前确认 `ones` 已排空在途任务并停止采集。反向交接时先排空并停止服务 Worker，再从 `ones` 的禁用清单中移除该队列。独立 Worker 启动时校验全部已装配队列，未知、重复或归属其他服务的队列均会导致启动失败。默认运行全部已注册队列，`--only` 优先于 `ONES_WORKER_QUEUES`，选择未注册的队列也会导致启动失败。
 
 独立 Worker 默认最多打开 8 个数据库连接、保留 4 个空闲连接，可通过 `ONES_DB_MAX_OPEN_CONNS` 和 `ONES_DB_MAX_IDLE_CONNS` 调整。以下适配器交接前须验证排空行为。
 
 - `media_cleanup` 须在批次内每次独立领取前检查停领状态，排空后不再领取后到任务。
 - `file_verify` 须分开任务外层上限和停机结算基准，避免把 168 小时上传期限用作停机等待时间。
 
-### 自动化迁入 project 前的验收条件
+### 自动化队列
 
-`backlog.Automation` 由 `ones run-automation` 使用。六条队列归 `automation`，调度候选还会读取开放平台授权和工作项记录，详见[跨服务读表清单](arch/service-coupling.yaml)。迁入 `project` 前须逐项验收。
-
-1. 明确六条队列的调度归属与授权，更新边界清单。将跨域读取改为由所属服务提供数据，核对项目服务角色的最小权限。
-2. 从实际装配的 Worker 验证读取函数及完整仓内依赖，断言 SQL 只读且可达表集精确等于核准的本域表与共享基础设施表，禁用队列不再查询其专属表。
-3. 用目标角色验证六队列全开时的查询次数和代表性数据量下的两秒采集预算，核对退避、阻塞计龄，演练双向停领、排空、停采、接管及缺样告警。
+`ones run-automation` 通过 `backlog.Automation` 采集六条自动化队列。调度候选还会读取开放平台授权和工作项记录，详见[跨服务读表清单](arch/service-coupling.yaml)。采集检查覆盖可达表、停领队列的专属查询、退避和阻塞计龄。采集预算与告警见[积压采集与告警](arch/background-jobs.md#积压采集与告警)。
 
 ## 路由与凭据
 
@@ -116,7 +119,7 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 - 静态模式通过 `ONES_<角色>_ADDR` 和 `ONES_<角色>_URL` 分别设置监听地址和目标源站。角色大写，连字符换成下划线。内网 URL 只允许 HTTP 或 HTTPS 的协议与主机端口，跨机器传输凭据时使用受保护的网络和 TLS。网关默认超时为 `ONES_HTTP_TIMEOUT` 加 5 秒，可用 `ONES_GATEWAY_TIMEOUT` 指定。
 - 外层入口须保留浏览器或应用原始 Host。单租户模式对两侧使用相同的 `ONES_PRIMARY_DOMAIN`，包含已配置的端口。子域模式使用同一组织或账号域名。生产环境按调用方入口区分网关并保留该 Host。只在网关上用 `ONES_GATEWAY_TRUSTED_PROXY_CIDRS` 信任实际 TLS 终止节点，要求它覆盖转发头。在后端用 `ONES_AUTH_TRUSTED_PROXY_CIDRS` 指定网关及可信代理链的来源，确保限流使用正确客户端 IP。可信服务间调用可沿用网关生成的请求 ID。两处默认均不信任任何来源。
-- 所有拆分入口都不启动内嵌作业。部署一份独立的 `ones run-workflow-jobs`，按需保留 `run-automation`、`deliver-events`、文件、媒体、Kafka 等[现有工作进程](arch/background-jobs.md)。如迁移期间仍运行旧 HTTP 入口，将旧入口设为 `ONES_WORKFLOW_JOBS=external`。
+- 所有拆分入口都不启动内嵌作业。部署一份独立的 `ones run-workflow-jobs`，按需保留 `run-automation`、`deliver-events`、文件、媒体、Kafka 等[现有工作进程](arch/background-jobs.md)。`ones serve` 使用独立工作流进程时设 `ONES_WORKFLOW_JOBS=external`。
 
 ### 组织单点登录
 
@@ -166,7 +169,7 @@ ONES_DATABASE_URL="$(< .ones-db-local/relay)" bin/ones relay-messages
 
 ### 后端发现模式
 
-`ONES_DISCOVERY_MODE` 默认是 `static`。上面的本机脚本使用各服务的静态 HTTP 源站，身份校验仍走 `GET /open/v1/me`。此模式不开 gRPC 端口。旧版 `ones serve`、迁移和 worker 忽略拆分服务的发现配置。
+`ONES_DISCOVERY_MODE` 默认是 `static`。上面的本机脚本使用各服务的静态 HTTP 源站，身份校验仍走 `GET /open/v1/me`。此模式不开 gRPC 端口。`ones serve`、迁移和 worker 忽略拆分服务的发现配置。
 
 设为 `dynamic` 或 `k8s` 时，后端忽略 `ONES_<角色>_URL`。身份以外的四个服务每次验证成员或安装凭据时，通过 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/3a9aeeebd52cbeaa0fcc9ab0e52410617b323912/business/support/identity/v1/identity.proto) 直接连接身份服务，传递原始 Host 和唯一选中的凭据。身份服务独立校验 Host、会话或令牌、成员状态或安装身份。RPC 最长 3 秒，受原请求更短的截止时间或取消信号约束。
 
@@ -200,7 +203,7 @@ gRPC 和 HTTPS 均要求 TLS 1.3 或更高版本，服务端关闭会话票据�
 | `ones.tls.roots.loaded` | 每个已加载的 `root_fingerprint` 对应一个值为 1 的序列 |
 | `ones.tls.reloads` | 按 `outcome`（ok/failed）统计加载次数，失败时用 `reason` 区分 read、parse、mismatch、expired、usage、chain、san |
 
-根指纹为证书 DER 的 SHA-256 全长小写十六进制值。先下发新旧双根，核对所有实例的已加载指纹和叶证余期，再切换签发方并重签叶证。至少观察一个最大连接寿命（含抖动）及排空宽限。**以所有后端中 `local_root` 或 `peer_root` 为旧根的序列同时满足两点为准：`ones.tls.connections.active` 归零，且 `ones.tls.handshakes` 不再增长**，确认回滚也不再依赖旧根后再撤旧根。
+根指纹为证书 DER 的 SHA-256 全长小写十六进制值。先下发新旧双根，核对所有实例的已加载指纹和叶证余期，再切换签发方并重签叶证。至少观察一个最大连接寿命（含抖动）及排空宽限。**以所有后端中 `local_root` 或 `peer_root` 为旧根的序列同时满足两点为准：`ones.tls.connections.active` 归零，且 `ones.tls.handshakes` 不再增长**，满足条件后再撤旧根。
 
 ### 调用方白名单
 
@@ -268,7 +271,7 @@ env -u ONES_DATABASE_URL bin/openapi-gateway
 
 ## 生成与检查
 
-五个领域直接导入锁定的 aster-proto Go 模块。[契约导入与检查](arch/proto-contracts.md)说明如何运行 `make check-proto` 并用 `make check-openapi` 复验同版投影。原有 `ones serve` 和独立服务共用生成的 HTTP 处理函数及同一套授权策略。身份服务仅在 `dynamic` 和 `k8s` 模式下提供内部 gRPC 接口。
+五个领域直接导入锁定的 aster-proto Go 模块。[契约导入与检查](arch/proto-contracts.md)说明如何运行 `make check-proto` 并用 `make check-openapi` 复验同版投影。`ones serve` 和独立服务共用生成的 HTTP 处理函数及同一套授权策略。身份服务仅在 `dynamic` 和 `k8s` 模式下提供内部 gRPC 接口。
 
 `make wire` 重新生成 `cmd/...` 内全部注入器，覆盖上述五个领域入口、原 [server](../cmd/server/wire.go)、[archmap](../cmd/archmap/wire.go)、[permission-docs](../cmd/permission-docs/wire.go) 和 CLI 共用库。运行 `make check-wire` 验证生成结果。修改路由归属或权限后运行 `go generate ./internal/server` 同步生成[权限目录](../api/permissions.md)，另按下文更新网关路由。`make check-contracts` 会逐项核对路由归属、凭据边界及生成文件。提交时保留生成文件。
 
@@ -299,7 +302,7 @@ go test -mod=readonly ./pkg/smtpmail ./internal/service/agenttools
 - [网关锁](../deploy/docker/gateway.lock)依次记录公开完整提交与归档 SHA-256。[获取脚本](../deploy/docker/gateway-source.sh)校验下载内容、契约版本、网关清单和[本地授权摘要](../api/gateway.sha256)。构建只依赖公开归档与模块。来源无法访问或校验失败时停止，不能回退到浮动分支。请保持已引用的提交长期可访问。
 - `make build-services` 生成本仓 CLI 及五个服务。`make fetch-gateways` 和 `make check-gateways` 分别在临时目录构建独立模块和运行其门禁。需 POSIX shell、tar、sha256sum、curl 或 wget。Compose 使用相同脚本和[单独的 Dockerfile](../deploy/docker/gateway.Dockerfile)，本机无需安装这些工具。
 - 维护者先更新契约版本与授权策略。在授权变更时先将 `go run ./cmd/permission-docs -gateway-out "$TMP/routes_gen.go" -out "$TMP/permissions.md"` 输出到新建的私有临时目录，核对每条新增、移除及阴影路由。用获批内容的 SHA-256 更新 api/gateway.sha256，运行 `make check-contracts`。网关仓用 kratos/tools/sync.sh 导入获批的公开授权提交，校验再提交。不要把私仓工作树、配置或密钥打入公开归档。
-- 选择公开网关提交后按以下步骤更新。先对照已审查的 Git 树核对解压内容，再写锁。回滚时以原提交重新锁定或整体恢复上一个兼容变更，包含授权摘要、策略和对应契约版本。重新构建并验证两个探针。
+- 选择公开网关提交后按以下步骤更新。先对照已审查的 Git 树核对解压内容，再写锁。同时核对授权摘要、策略和对应契约。重新构建并验证两个探针。
 
 ```sh
 archive=$(mktemp)

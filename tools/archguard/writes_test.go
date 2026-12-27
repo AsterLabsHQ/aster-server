@@ -223,6 +223,11 @@ func unrelatedSQL(ctx context.Context, tx *sql.Tx) {
 	_, _ = tx.ExecContext(ctx, "UPDATE tenants SET name = $1", "changed")
 }
 `)
+	ledger, err := os.ReadFile(filepath.Join(root, archmap.LedgerFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePackageFixture(t, root, archmap.LedgerFile, strings.Replace(string(ledger), "Name, p.checksum", `"wrong.sql", p.checksum`, 1))
 	const readiness = archmap.ActiveSchemaPath + "/runtime_schema.go"
 	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(readiness)))
 	if err != nil {
@@ -233,7 +238,7 @@ func unrelatedSQL(ctx context.Context, tx *sql.Tx) {
 		t.Fatal("unregistered or mutable schema SQL passed the gate")
 	} else {
 		for _, want := range []string{
-			"migrate.go:", "runtime_schema.go:", "extra.go:",
+			"migrate.go:", "migrate/ledger.go:", "runtime_schema.go:", "extra.go:",
 			"opaque SQL statement", "cannot update tenants",
 		} {
 			if !strings.Contains(err.Error(), want) {
@@ -255,26 +260,36 @@ func TestMigrationPackagesRestrictSQLExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const ledger = "CREATE TABLE schema_migrations (unexpected_column text)"
+	const ledger = `CREATE TABLE schema_migrations (
+    name text PRIMARY KEY,
+    checksum text NOT NULL,
+    applied_at timestamptz NOT NULL DEFAULT now()
+)`
 	writeSQL := func(pkg, name, statement string) {
 		t.Helper()
 		writePackageFixture(t, root, archmap.ActiveSchemaPath+"/"+pkg+"/"+name+".go",
 			"package "+pkg+"\nimport (\"context\"; \"database/sql\")\nfunc "+name+"(ctx context.Context, tx *sql.Tx) {\n"+
 				"const statement = "+strconv.Quote(statement)+"\ntx.ExecContext(ctx, statement)\n}\n")
 	}
-	writeSQL("migrate", "modified", ledger)
+	writePackageFixture(t, root, archmap.ActiveSchemaPath+"/migrate/ledger.go",
+		"package migrate\nimport (\"context\"; \"database/sql\")\nfunc install(ctx context.Context,tx *sql.Tx){tx.ExecContext(ctx,"+strconv.Quote(ledger)+")}\n")
+	writeSQL("migrate", "modified", strings.Replace(ledger, "checksum text NOT NULL", "checksum text", 1))
+	writeSQL("migrate", "misplaced", ledger)
+	writeSQL("migrate", "unexpected", "CREATE TABLE schema_migrations (unexpected_column text)")
+	writeSQL("migrate", "insertLedger", archmap.LedgerInsert)
 	writeSQL("migrate", "other", "CREATE TABLE other(id bigint)")
 	writeSQL("migrate", "extra", ledger+"; DROP TABLE file_objects")
 	writeSQL("migrate", "alter", "ALTER TABLE schema_migrations ADD COLUMN bad text")
-	writePackageFixture(t, root, archmap.ActiveSchemaPath+"/migrate/discard.go", `package migrate
+	writePackageFixture(t, root, archmap.ActiveSchemaPath+"/migrate/raw.go", `package migrate
 import ("database/sql"; "database/sql/driver")
-func discard(c *sql.Conn) {
+func raw(c *sql.Conn) {
+ c.Raw(func(any)error{return driver.ErrBadConn})
  c.Raw(func(conn any)error{println(conn);return driver.ErrBadConn})
  c.Raw(func(any)error{return nil})
 }
 `)
 	for _, name := range []string{"identity", "sample"} {
-		writeSQL(name, "updateLedger", "UPDATE schema_migrations SET checksum = 'changed'")
+		writeSQL(name, "updateLedger", "UPDATE schema_migrations SET checksum = 'bad'")
 		writeSQL(name, "deleteFiles", "DELETE FROM file_objects")
 	}
 	registry := indexSQLRegistry(archmap.SQLInventory{
@@ -282,15 +297,15 @@ func discard(c *sql.Conn) {
 		Tables: []archmap.SQLTable{{Name: "file_objects", Owner: "platform"}},
 	})
 	err = checkPackageWrites(t.Context(), root, managed, registry)
-	if err == nil {
-		t.Fatal("unregistered schema SQL passed the gate")
+	if err == nil || strings.Contains(err.Error(), "migrate/ledger.go:") {
+		t.Fatalf("expected only the exact ledger DDL to pass, got %v", err)
 	}
-	if strings.Count(err.Error(), "Raw: opaque SQL execution path") != 2 {
-		t.Errorf("unsafe raw driver callbacks passed: %v", err)
+	if strings.Count(err.Error(), "Raw: opaque SQL execution path") != 3 {
+		t.Errorf("raw driver calls must all be rejected: %v", err)
 	}
-	for _, name := range []string{"modified", "other", "extra", "alter"} {
+	for _, name := range []string{"modified", "misplaced", "unexpected", "insertLedger", "other", "extra", "alter"} {
 		if !strings.Contains(err.Error(), "migrate/"+name+".go:") {
-			t.Errorf("missing DDL rejection for %s: %v", name, err)
+			t.Errorf("missing SQL rejection for %s: %v", name, err)
 		}
 	}
 	for _, name := range []string{"identity", "sample"} {
@@ -307,13 +322,16 @@ func TestLedgerWriteOwnership(t *testing.T) {
 		Tables: []archmap.SQLTable{{Name: "file_objects", Owner: "platform"}},
 	})
 	executor := ManagedPackage{ImportPath: schemaImport + "/migrate", SQLMode: SQLOwned, Owner: "platform"}
-	if err := registry.verifyWrite(executor, "insert", ledger); err != nil {
-		t.Fatal(err)
-	}
-	for _, op := range []string{"update", "delete", "CopyFrom", "routine change_ledger"} {
+	for _, op := range []string{"insert", "update", "delete", "CopyFrom", "routine change_ledger"} {
 		if err := registry.verifyWrite(executor, op, ledger); err == nil {
-			t.Errorf("executor may %s ledger", op)
+			t.Errorf("accepted %s outside the registered ledger insert", op)
 		}
+	}
+	const checksums = "runtime_grant_checksums"
+	registry.owners[checksums] = "platform"
+	worker := ManagedPackage{ImportPath: "fixture/internal/data/jobs", SQLMode: SQLOwned, Owner: "platform"}
+	if err := registry.verifyWrite(worker, "insert", checksums); err == nil {
+		t.Fatal("a platform package may not provision checksums")
 	}
 	if err := registry.verifyWrite(executor, "CopyFrom", "file_objects"); err == nil {
 		t.Fatal("accepted unregistered platform write in migration executor")

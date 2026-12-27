@@ -33,7 +33,8 @@ metadata:
   name: {{ $name }}
   labels: {{- include "aster.labels" $labels | nindent 4 }}
 spec:
-  replicas: {{ $worker.replicas }}
+  replicas: {{ ternary 0 $worker.replicas $root.Values.stopped }}
+  strategy: {type: Recreate}
   selector:
     matchLabels: {{- include "aster.selector" $labels | nindent 6 }}
   template:
