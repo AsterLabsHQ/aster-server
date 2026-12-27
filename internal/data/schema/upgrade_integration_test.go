@@ -190,14 +190,13 @@ func TestFirstGrantRelease(t *testing.T) {
 	}
 }
 
-// Check the bootstrap migration prefix and the v1 grant requirements independently.
+// Check the schema and the v1 grant requirements independently.
 func (f upgradeFixture) checkBootstrapReader(want error, roles ...string) {
 	f.t.Helper()
-	prefix := knownMigrations[:2]
 	manifest, versions := firstGrants(f.t)
 	for _, role := range roles {
 		status := f.readStatus(role)
-		if err := status.checkSchema(prefix); err != nil || !status.PrivilegesReady {
+		if err := status.checkSchema(knownMigrations); err != nil || !status.PrivilegesReady {
 			f.t.Fatalf("bootstrap reader %s: schema %v, ACL ready %t", role, err, status.PrivilegesReady)
 		}
 		if err := status.checkGrantRelease(role, versions[role], manifest); !errors.Is(err, want) {

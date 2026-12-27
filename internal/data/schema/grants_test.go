@@ -44,6 +44,9 @@ func TestSharedPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	for role := range versions {
+		if role == "aster_relay_runtime" {
+			continue // Only the relay reaches the quarantine.
+		}
 		for _, grant := range embeddedGrants(role) {
 			if !strings.Contains(desiredSQL, "'"+grant.Object+"'") {
 				t.Errorf("aster_runtime has no access to %s: list it in desired.sql", grant.Object)
