@@ -435,8 +435,11 @@ jobs:
 
   publish:
     name: Publish smoke-tested image to GHCR
+    # The contract job runs only on pull requests. Without a status function here,
+    # GitHub skips this job too, because a job before the gate was skipped.
     needs: [ci-gate, container-smoke]
     if: >-
+      !cancelled() && needs.ci-gate.result == 'success' && needs.container-smoke.result == 'success' &&
       github.event_name != 'pull_request' &&
       (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
@@ -488,6 +491,7 @@ jobs:
     name: Publish the ${{ matrix.service }} image to GHCR
     needs: [ci-gate, container-smoke]
     if: >-
+      !cancelled() && needs.ci-gate.result == 'success' && needs.container-smoke.result == 'success' &&
       github.event_name != 'pull_request' &&
       (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
