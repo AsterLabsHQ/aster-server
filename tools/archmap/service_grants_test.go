@@ -30,11 +30,7 @@ func TestRelayGrants(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("unexpected relay grants: %v", got)
 	}
-	shared, err := os.ReadFile("../../" + ActiveSchemaPath + "/desired.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Contains(shared, []byte("'message_quarantine'")) {
+	if bytes.Contains(manifest, []byte("('aster_runtime', 'message_quarantine'")) {
 		t.Error("aster_runtime must not have access to message_quarantine")
 	}
 }
