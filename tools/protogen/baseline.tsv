@@ -114,7 +114,7 @@ POST	/open/v1/application-installations	installApplication	identity	true	false	6
 POST	/open/v1/application-installations/{installationId}:rotate-secret	rotateApplicationSecret	identity	true	false	6	[]	a576e063e59dbd700fd55f106964c2a375e7c7c8ed5f1ea7b865c814478ce922
 DELETE	/open/v1/application-installations/{installationId}	uninstallApplication	identity	true	false	6	[]	4319643ce8bfa645b0b5576a2af767041df28ebc7c041abdb2a6daf0b47906d9
 GET	/open/v1/application-installations/{installationId}/projects	listApplicationProjectGrants	identity	true	false	6	[]	a76af96af2249b16f3630288f168d10b5c2fd395557b5c2c4e3be3d5f4c1d5ce
-PUT	/open/v1/application-installations/{installationId}/projects/{projectId}	setApplicationProjectGrant	identity	true	false	6	[]	3612d811bac4a31f7105e71a25720a2547a96a0d4f18493cf9d07f27c83fdb0d
+PUT	/open/v1/application-installations/{installationId}/projects/{projectId}	setApplicationProjectGrant	identity	true	false	6	[]	31d8dc031a250fffa87f5563e754c0b0f3263f84a5f113a5b231d22cf3ae7152
 DELETE	/open/v1/application-installations/{installationId}/projects/{projectId}	removeApplicationProjectGrant	identity	true	false	6	[]	b722b5aba6fb868f335522f23f690b4b8452a770837677ae4e3bc878a3e58116
 GET	/open/v1/event-types	listEventTypes	identity	true	true	14	[[]]	5d21c4a2c24fb141bf3cd34f73344b8b262896eca7a2d11eaf6b154d428ffc65
 GET	/open/v1/subscriptions	listEventSubscriptions	identity	true	true	14	[["events:manage"]]	a68abbcabd6112bdc9bff69ae9957834736b7ec3068bc6f054009ae380c1bf6a
@@ -216,7 +216,7 @@ POST	/open/v1/projects	createProject	project	true	false	6	[]	1b5501224fbd781323c
 GET	/open/v1/projects/recycle-bin	listProjectRecycleBin	project	true	false	6	[]	f5ad7520a8d328b1ca73c071b8711bce2198882f364cd735ca8a64ed50f354cb
 GET	/open/v1/projects/{projectId}/lifecycle	getProjectLifecycle	project	true	false	6	[]	95109c54b7af732b93d4859214eb43fda8e347887e4106a5e317833fe8b88c40
 GET	/open/v1/projects/{projectId}/settings	getProjectSettings	project	true	false	6	[]	0254b3a44c4b375a87b171936754dfc878f78cde34c6ca185433edce08741505
-PUT	/open/v1/projects/{projectId}/settings	updateProjectSettings	project	true	false	6	[]	959199a23a9b23cf7dbc8d8a84fffa4611121fc983bbbb9c63d9e8df23c61035
+PUT	/open/v1/projects/{projectId}/settings	updateProjectSettings	project	true	false	6	[]	7d5fb4fb89cedfa75a32a65464738c6175cc13a1a92f0f1a6b0ff98ec7d670c5
 GET	/open/v1/projects/{projectId}/access-requests	listProjectAccessRequests	project	true	false	6	[]	b2fac8d16638e2eb3b4ad9bc440327d1fd013978588bf0ec18d6d5ccb1dd45a4
 POST	/open/v1/projects/{projectId}/access-requests	submitProjectAccessRequest	project	true	false	6	[]	957fcdba3d72bb2087494e24a90cc1774df2b0c05f9ee252ef2f3ff42375b50f
 GET	/open/v1/projects/{projectId}/access-availability	getProjectAccessAvailability	project	true	false	6	[]	cbbbeded269a964d7c2ff21661bb07a7bd86d9bf0a3fb0aff37a4997fdc82615
@@ -249,7 +249,7 @@ GET	/open/v1/spaces/{spaceId}/incoming-work-item-type-reuses	listIncomingWorkIte
 GET	/open/v1/projects/{projectId}/role-default-bindings	getProjectRoleDefaultBindings	workitem	true	false	6	[]	59574916b4e463e6dea837a07d73bf113220b3f96cddd263ad17f2326a4f0a9d
 PUT	/open/v1/projects/{projectId}/role-default-bindings	replaceProjectRoleDefaultBindings	workitem	true	false	6	[]	baac6afdc9c3d74957b855daaba668c12360f61f31e49015b23efaa8beda73ad
 GET	/open/v1/projects/{projectId}/cross-space-field-bindings	getProjectCrossSpaceFieldBindings	workitem	true	false	6	[]	7e59f0983d19bb8fec81e3ce9787388fa84f504ca300f65363869462c6ab81c0
-PUT	/open/v1/projects/{projectId}/cross-space-field-bindings	replaceProjectCrossSpaceFieldBindings	workitem	true	false	6	[]	3a490a55e94db96dd2aebbb6aff76a1f953fd37b0d86c3b7bb2e4c8a8a214516
+PUT	/open/v1/projects/{projectId}/cross-space-field-bindings	replaceProjectCrossSpaceFieldBindings	workitem	true	false	6	[]	438decb824fba5aca2f1513a5c28ae8002afa5dcb0df11d7765226faa16a9d61
 GET	/open/v1/projects/{projectId}/cross-project-date-rule-bindings	getProjectCrossProjectDateRuleBindings	planning	true	false	6	[]	dc30649b023b25934cdbd4cd274054436ced2e9387338d1ee394778e0f4ca890
 PUT	/open/v1/projects/{projectId}/cross-project-date-rule-bindings	replaceProjectCrossProjectDateRuleBindings	planning	true	false	6	[]	2f26a7aea33f3cddb424f8244bea8a91f88fbc4903e290d154fec8f91ebb13b4
 GET	/open/v1/projects/{projectId}/record-types/{typeId}/cross-space-fields/{fieldId}/candidates	listCrossSpaceFieldCandidates	workitem	true	true	14	[["work_items:read" "work_items:write"]]	86886fdcc9842958d2ac76e5160da50f279ae6008cbe0998ecc12c30c43b4c65
@@ -285,7 +285,7 @@ GET	/open/v1/projects/{projectId}/view-recycle-bin	listProjectViewRecycleBin	ins
 POST	/open/v1/projects/{projectId}/view-recycle-bin/{viewId}:restore	restoreProjectViewFromRecycleBin	insights	true	false	6	[]	77f7728558e701bb269a907aba7822067fc305b76e8e55019bb0d7c759c4737c
 POST	/open/v1/projects/{projectId}/views	createSavedView	insights	true	false	6	[]	88e0360039c4d5104c26f1b4dd87b1104ed03f7175b49151cf2e8a47e895916d
 GET	/open/v1/projects/{projectId}/views/{viewId}	getSavedView	insights	true	false	6	[]	f4f3246f408a6007aeba66fb16912dc958a9b10d4fc31af6a13ed089268ad663
-PUT	/open/v1/projects/{projectId}/views/{viewId}	updateSavedView	insights	true	false	6	[]	2e8a81c3c1e2fd14be5aba5f835eb3bcfc7d6f20dd5af15448165dc33db5a824
+PUT	/open/v1/projects/{projectId}/views/{viewId}	updateSavedView	insights	true	false	6	[]	28d326dce408e43cfe9c54aefae68c12f5cbacff099f2bf3522d2966f3512730
 GET	/open/v1/projects/{projectId}/views/{viewId}/access	getProjectViewAccess	insights	true	false	6	[]	ebbb672c78391d530d3afb0976f9cebbf7d7ae069233bcee64f0cc655e1f3023
 PUT	/open/v1/projects/{projectId}/views/{viewId}/access	updateProjectViewAccess	insights	true	false	6	[]	e9b5685338c8a866c9fc53038f13d0aaa5ff5aba683228abbd63c9af04989da7
 PATCH	/open/v1/projects/{projectId}/views/{viewId}/fixed-membership	updateFixedViewMembership	insights	true	false	6	[]	7528f732ba7f4d36b60a97a48da0384daa77b8af9b3ca7e1507cc148a81b7c0d
