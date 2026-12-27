@@ -29,11 +29,12 @@ type RecordBatchInput struct {
 
 // RecordBatchChanges holds the changes of an update or a transition.
 type RecordBatchChanges struct {
-	Values           map[string]json.RawMessage `json:"values,omitempty"`
-	AssigneeIDs      []string                   `json:"assigneeIds,omitzero"`
-	Schedule         *Schedule                  `json:"schedule,omitempty"`
-	Status           string                     `json:"status,omitempty"`
-	TransitionValues map[string]json.RawMessage `json:"transitionValues,omitempty"`
+	Values           map[string]RecordBatchFieldChange `json:"values,omitempty"`
+	AssigneeIDs      *RecordBatchAssigneeChange        `json:"assigneeIds,omitempty"`
+	SprintID         RecordBatchSprint                 `json:"sprintId,omitzero"`
+	Schedule         *Schedule                         `json:"schedule,omitempty"`
+	Status           string                            `json:"status,omitempty"`
+	TransitionValues map[string]json.RawMessage        `json:"transitionValues,omitempty"`
 }
 
 // RecordBatch is a background batch as its owner sees it.

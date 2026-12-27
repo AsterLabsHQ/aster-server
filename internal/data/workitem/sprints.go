@@ -121,10 +121,8 @@ func (s *Service) moveSprintItemsWithLimit(ctx context.Context, actor workitembi
 			}
 			// Because each item type belongs to at most one sprint relation, the target
 			// must share the source sprint's type to accept items across the same relations.
-			targetCat := statusCategory(targetSprint.Workflow, targetSprint.Status)
-			if targetSprint.TypeID != sourceSprint.TypeID || targetSprint.Termination != nil || targetSprint.Freeze != nil ||
-				(targetCat != "todo" && targetCat != "in_progress") {
-				return conflict("sprint_target_unavailable", "目标迭代不可用，须为同项目中可访问的待开始或进行中迭代")
+			if err := workitemmodel.CheckSprintEndpoint(targetSprint, sourceSprint.TypeID, true); err != nil {
+				return err
 			}
 		}
 

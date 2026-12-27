@@ -34,6 +34,14 @@ func (h *Handler) recordBatchUpdate(ctx kratoshttp.Context, actor workitembiz.Ac
 	if !ok {
 		return nil
 	}
+	if err := input.SharedChanges().ValidateChanges(); err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	for _, item := range input.Items {
+		if err := item.ValidateChanges(); err != nil {
+			return h.hooks.HandleError(ctx, actor.RequestID, err)
+		}
+	}
 	if ok, err := h.requireService(ctx, actor); !ok {
 		return err
 	}
@@ -59,14 +67,16 @@ func (h *Handler) recordBatchUpdate(ctx kratoshttp.Context, actor workitembiz.Ac
 func (h *Handler) validateRecordBatchUpdateJSON(raw []byte, apply bool) error {
 	return h.hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		switch name {
-		case "expectedConfigRevision", "assigneeIds":
+		case "expectedConfigRevision", "sprintId":
 			return nil
 		case "previewHash":
 			if apply {
 				return nil
 			}
 		case "values":
-			return h.hooks.ValidateFieldAssignmentsJSON(value)
+			return h.validateBatchFields(value)
+		case "assigneeIds":
+			return h.hooks.ValidateObjectProperties(value, "set", "add", "remove")
 		case "schedule":
 			return h.hooks.ValidateObjectProperties(value, "startDate", "dueDate", "estimateMinutes")
 		case "items":
@@ -82,20 +92,40 @@ func (h *Handler) validateRecordBatchUpdateJSON(raw []byte, apply bool) error {
 			return nil
 		}
 		return errors.New("unknown batch update property")
-	})
+	}, "sprintId")
 }
 
 func (h *Handler) validateRecordBatchUpdateItemJSON(raw json.RawMessage) error {
 	return h.hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		switch name {
-		case "id", "revision", "title", "assigneeIds":
+		case "id", "revision", "title", "sprintId":
 			return nil
 		case "values":
-			return h.hooks.ValidateFieldAssignmentsJSON(value)
+			return h.validateBatchFields(value)
+		case "assigneeIds":
+			return h.hooks.ValidateObjectProperties(value, "set", "add", "remove")
 		case "schedule":
 			return h.hooks.ValidateObjectProperties(value, "startDate", "dueDate", "estimateMinutes")
 		}
 		return errors.New("unknown batch update item property")
+	}, "sprintId")
+}
+
+func (h *Handler) validateBatchFields(raw json.RawMessage) error {
+	return h.hooks.ValidateObjectMembers(raw, false, func(id string, change json.RawMessage) error {
+		if !h.hooks.ValidIdentifier(id) {
+			return errors.New("invalid field identifier")
+		}
+		if err := h.hooks.ValidateObjectMembers(change, false, func(op string, _ json.RawMessage) error {
+			switch op {
+			case "set", "add", "remove":
+				return nil
+			}
+			return errors.New("unknown field operation")
+		}, "set"); err != nil {
+			return err
+		}
+		return h.hooks.ValidateFieldAssignmentsJSON(change)
 	})
 }
 
@@ -131,8 +161,8 @@ func (h *Handler) recordBatchTransition(ctx kratoshttp.Context, actor workitembi
 		if _, duplicate := ids[item.ID]; duplicate || !h.hooks.ValidIdentifier(item.ID) || !item.Revision.Valid() || !h.hooks.ValidIdentifier(item.Status) {
 			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_record_batch_transition", "supply distinct work item identifiers with current work item revisions and valid target statuses")
 		}
-		if len(item.TransitionValues) > 80 {
-			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_fields", "supply at most 80 transition fields per work item")
+		if err := item.ValidateEdits(); err != nil {
+			return h.hooks.HandleError(ctx, actor.RequestID, err)
 		}
 		ids[item.ID] = struct{}{}
 	}
@@ -180,9 +210,9 @@ func (h *Handler) validateRecordBatchTransitionJSON(raw []byte, apply bool) erro
 			for _, item := range items {
 				if err := h.hooks.ValidateObjectMembers(item, false, func(name string, value json.RawMessage) error {
 					switch name {
-					case "id", "revision", "status":
+					case "id", "revision", "status", "assigneeIds":
 						return nil
-					case "transitionValues":
+					case "values", "transitionValues":
 						return h.hooks.ValidateFieldAssignmentsJSON(value)
 					}
 					return errors.New("unknown batch transition item property")

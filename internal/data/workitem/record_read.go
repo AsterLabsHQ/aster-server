@@ -356,7 +356,7 @@ func loadRecordHierarchySummaries(ctx context.Context, tx *sql.Tx, actor workite
 func (s *Service) Record(ctx context.Context, actor workitembiz.Actor, projectID, recordID string) (workitembiz.Record, error) {
 	var result workitembiz.Record
 	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
-		access, revision, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item.read")
+		access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item.read")
 		if err != nil {
 			return err
 		}
@@ -378,20 +378,20 @@ func (s *Service) Record(ctx context.Context, actor workitembiz.Actor, projectID
 		}
 		summary := hierarchy[0]
 		record.Parent, record.ChildCount = summary.parent, &summary.childCount
-		if revision > 0 {
-			record.SprintID, err = loadRecordSprintIDTx(ctx, tx, actor, projectID, record.TypeID, record.ID, access.admin)
-			if err != nil {
-				return err
-			}
-		}
 		record.MovedFrom, record.MovedTo, err = loadRecordMoveReferencesTx(ctx, tx, actor, projectID, record.ID)
 		if err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT `+statussql.Color+` FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`,
-			actor.TenantID(), projectID, record.ID).Scan(&record.StatusColor); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT `+statussql.Color+`, `+authzsql.VisibleSprintID(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5))+`
+			FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`,
+			actor.TenantID(), projectID, record.ID, access.memberID(), access.admin).Scan(&record.StatusColor, &record.SprintID); err != nil {
 			return err
 		}
+		files := make(map[string][]workitembiz.RecordAttachment)
+		if err := access.readAttachments(ctx, []string{record.ID}, recordReadLifecycle(activeOnly), files); err != nil {
+			return err
+		}
+		record.Attachments = sliceOrEmpty(files[record.ID])
 		record.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, recordReadLifecycle(activeOnly))
 		if err != nil {
 			return err

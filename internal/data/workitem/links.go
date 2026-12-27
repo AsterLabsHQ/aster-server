@@ -386,6 +386,11 @@ func validateLinkDefinition(ctx context.Context, access recordAccess, link worki
 	if err != nil {
 		return workitemmodel.LinkEvent{}, err
 	}
+	return checkLinkEndpoints(ctx, access, link, definition, source, target, creating)
+}
+
+func checkLinkEndpoints(ctx context.Context, access recordAccess, link workitembiz.Link, definition configmodel.Relation, source, target linkRecord, creating bool) (workitemmodel.LinkEvent, error) {
+	projectID := access.projectID
 	if creating {
 		if err := workitemmodel.RequireRecordMutable(
 			source.TerminatedAt != nil || target.TerminatedAt != nil,

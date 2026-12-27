@@ -28,7 +28,7 @@ func TestWorkItemRevisionBindsSubjectAndVisibleCoordinates(t *testing.T) {
 	}
 	access := scope{actor: workitembiz.Actor{Subject: member("tenant", "member")}, projectID: "project"}
 	facts := workItemRevisionFacts{
-		recordID: "record", headerGeneration: 2,
+		recordID: "record", headerGeneration: 2, sprint: json.RawMessage(`["sprint",[["sprint",1]]]`),
 		fields:             json.RawMessage(`[["editable", 3], ["unset", 0]]`),
 		assigneeGeneration: 2, roles: json.RawMessage(`[["lead",3]]`),
 	}
@@ -53,6 +53,9 @@ func TestWorkItemRevisionBindsSubjectAndVisibleCoordinates(t *testing.T) {
 		{"different member", func(input *scope, _ *workItemRevisionFacts) { input.actor.Subject = member("tenant", "other") }},
 		{"different installation", func(input *scope, _ *workItemRevisionFacts) { input.actor.Subject = installation }},
 		{"different work item", func(_ *scope, facts *workItemRevisionFacts) { facts.recordID = "other" }},
+		{"visible sprint membership including ABA", func(_ *scope, facts *workItemRevisionFacts) {
+			facts.sprint = json.RawMessage(`["sprint",[["sprint",3]]]`)
+		}},
 		{"visible header generation", func(_ *scope, facts *workItemRevisionFacts) { facts.headerGeneration++ }},
 		{"visible field generation including ABA", func(_ *scope, facts *workItemRevisionFacts) {
 			facts.fields = json.RawMessage(`[["editable", 5], ["unset", 0]]`)

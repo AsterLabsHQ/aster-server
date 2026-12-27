@@ -3941,6 +3941,21 @@ CREATE TABLE record_assignment_clocks (
     REFERENCES records (tenant_id, project_id, id) ON DELETE CASCADE
 );
 
+CREATE TABLE record_sprint_clocks (
+    tenant_id text NOT NULL,
+    project_id text NOT NULL,
+    record_id uuid NOT NULL,
+    sprint_id uuid NOT NULL,
+    generation bigint NOT NULL CHECK (generation > 0),
+    PRIMARY KEY (tenant_id, project_id, record_id, sprint_id),
+    CONSTRAINT record_sprint_clocks_record_fkey FOREIGN KEY (tenant_id, project_id, record_id)
+    REFERENCES records (tenant_id, project_id, id) ON DELETE CASCADE,
+    CONSTRAINT record_sprint_clocks_sprint_fkey FOREIGN KEY (tenant_id, project_id, sprint_id)
+    REFERENCES records (tenant_id, project_id, id) ON DELETE CASCADE
+);
+
+CREATE INDEX record_sprint_clocks_by_sprint ON record_sprint_clocks (tenant_id, project_id, sprint_id);
+
 CREATE TABLE record_field_clocks (
     tenant_id text NOT NULL,
     project_id text NOT NULL,

@@ -47,6 +47,9 @@ func (s *Service) recordNodeTargets(ctx context.Context, access recordAccess, co
 		}
 		for _, input := range actions {
 			target := workitembiz.RecordNodeTarget{Node: names[node.ID], Attempt: attempt, Action: input.Action}
+			if input.Action == "confirm" && node.Completion != automaticNodeCompletion {
+				target.CompletionTips = node.CompletionTips
+			}
 			if input.TargetNodeID != "" {
 				returnTo := names[input.TargetNodeID]
 				target.ReturnTo = &returnTo

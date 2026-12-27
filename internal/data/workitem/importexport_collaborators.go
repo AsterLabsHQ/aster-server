@@ -679,8 +679,8 @@ func (s *Service) applyImportExportRecordUpdate(ctx context.Context, rowAccess r
 		return importexportmodel.UpdateRecordResult{}, err
 	}
 	update.batch = true
-	update.importMembers = rowAccess.checking.importMembers
-	update.importType = &kind
+	update.activeMembers = rowAccess.checking.importMembers
+	update.recordType = &kind
 	after, err := s.updateRecordInTransaction(ctx, rowAccess, revision, before.ID, update, dryRun)
 	if err != nil {
 		if domain, ok := errs.As(err); ok && domain.Code == "field_write_forbidden" && len(values) > 0 {

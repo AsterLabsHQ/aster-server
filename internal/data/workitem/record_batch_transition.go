@@ -36,19 +36,14 @@ func prepareRecordBatchTransition(actor workitembiz.Actor, projectID string, inp
 	entries := make([]recordBatchUpdateEntry, 0, len(items))
 	for i := range items {
 		item := &items[i]
-		if !item.Revision.Valid() || !workitembiz.ConfigIdentifier.MatchString(item.ID) || (i != 0 && items[i-1].ID == item.ID) {
+		if !item.Revision.Valid() || !workitembiz.ValidWorkItemID(item.ID) || (i != 0 && items[i-1].ID == item.ID) {
 			return recordBatchUpdatePlan{}, invalid("invalid_record_batch_transition", "工作项标识须有效且不重复，须提供有效的工作项修订号")
 		}
 		if !workitembiz.ConfigIdentifier.MatchString(item.Status) {
 			return recordBatchUpdatePlan{}, invalid("invalid_record_batch_transition", "请选择有效的目标状态")
 		}
-		if len(item.TransitionValues) > 80 {
-			return recordBatchUpdatePlan{}, invalid("invalid_fields", "每条工作项的流转表单最多可提交 80 个字段")
-		}
-		for id := range item.TransitionValues {
-			if !workitembiz.ConfigIdentifier.MatchString(id) {
-				return recordBatchUpdatePlan{}, invalid("invalid_fields", "字段标识无效")
-			}
+		if err := item.ValidateEdits(); err != nil {
+			return recordBatchUpdatePlan{}, err
 		}
 		if len(item.TransitionValues) == 0 {
 			item.TransitionValues = nil
@@ -57,6 +52,8 @@ func prepareRecordBatchTransition(actor workitembiz.Actor, projectID string, inp
 			ExpectedConfigRevision: &input.ExpectedConfigRevision,
 			Status:                 &item.Status,
 			TransitionValues:       item.TransitionValues,
+			Values:                 item.Values,
+			AssigneeIDs:            item.AssigneeIDs,
 		}, true)
 		if err != nil {
 			return recordBatchUpdatePlan{}, err
