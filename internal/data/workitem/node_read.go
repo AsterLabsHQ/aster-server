@@ -98,19 +98,21 @@ func readNodeAssignments(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 			ON (r.tenant_id,r.project_id,r.id,r.type_id,r.flow_config_revision,r.flow_key)
 			 = (owner.tenant_id,owner.project_id,owner.record_id,owner.type_id,owner.flow_config_revision,owner.flow_key)`
 	const scope = ` WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])`
-	query := `SELECT owner.record_id, owner.node_id, owner.member_id, false` + owners + scope
+	var rows *sql.Rows
+	var err error
 	if editors {
-		query = `SELECT DISTINCT a.record_id, '', pm.member_id, true
+		rows, err = tx.QueryContext(ctx, `SELECT DISTINCT a.record_id, '', pm.member_id, true
 		FROM record_role_assignments a JOIN project_members pm USING (tenant_id,project_id,member_id)
 		JOIN tenant_members m ON (m.tenant_id,m.id)=(pm.tenant_id,pm.member_id)
-		WHERE (a.tenant_id,a.project_id)=($1,$2) AND a.record_id=ANY($3::uuid[]) AND ` + activeRecordNodeEditorSQL + `
+		WHERE (a.tenant_id,a.project_id)=($1,$2) AND a.record_id=ANY($3::uuid[]) AND `+activeRecordNodeEditorSQL+`
 		UNION ALL
-		SELECT owner.record_id, owner.node_id, owner.member_id, COALESCE(m.id IS NOT NULL AND ` + activeRecordNodeEditorSQL + ` AND (` +
-			authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("pm.member_id"), authzsql.Ref("pm.role='admin'"), authzsql.NotDeleted) + `),false)` + owners + `
+		SELECT owner.record_id, owner.node_id, owner.member_id, COALESCE(m.id IS NOT NULL AND `+activeRecordNodeEditorSQL+` AND (`+
+			authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("pm.member_id"), authzsql.Ref("pm.role='admin'"), authzsql.NotDeleted)+`),false)`+owners+`
 		LEFT JOIN project_members pm ON (pm.tenant_id,pm.project_id,pm.member_id)=(owner.tenant_id,owner.project_id,owner.member_id)
-		LEFT JOIN tenant_members m ON (m.tenant_id,m.id)=(pm.tenant_id,pm.member_id)` + scope
+		LEFT JOIN tenant_members m ON (m.tenant_id,m.id)=(pm.tenant_id,pm.member_id)`+scope, tenantID, projectID, ids)
+	} else {
+		rows, err = tx.QueryContext(ctx, `SELECT owner.record_id, owner.node_id, owner.member_id, false`+owners+scope, tenantID, projectID, ids)
 	}
-	rows, err := tx.QueryContext(ctx, query, tenantID, projectID, ids)
 	_, err = scanRows(rows, err, func(row scanner) (struct{}, error) {
 		var id, node, member string
 		var eligible bool

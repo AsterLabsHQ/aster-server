@@ -44,14 +44,9 @@ func (writer recordCommandWriter) UpdateRecordTx(ctx context.Context, tx *sql.Tx
 	var typeID, prevStatus, nextStatus, flowKey string
 	args := []any{row.TenantID, row.ProjectID, row.RecordID, row.Status, row.Title, row.Attributes, row.Revision,
 		row.PlannedStartDate, row.PlannedDueDate, row.EstimateMinutes, row.BusinessLineChanged, row.BusinessLineID, row.BusinessLineSpaceID, row.RoleAppearanceChanged, row.InactiveRoleIDs,
-		row.ArchivedAt}
+		row.ArchivedAt, writer.viewer, sql.NullString{String: writer.candidates, Valid: writer.candidates != ""}}
 	// Earlier import rows can change the related participants of this row.
 	// Guard both the original and proposed audience in the write snapshot.
-	var guard string
-	if writer.candidates != "" {
-		guard = ` AND NOT EXISTS (SELECT 1 FROM (SELECT $17::text AS viewer,$18::jsonb AS candidates) request` + deniedCandidateSQL + `)`
-		args = append(args, writer.viewer, writer.candidates)
-	}
 	err := tx.QueryRowContext(ctx, `UPDATE records r SET status = $4, title = $5, attributes = $6, revision = r.revision + 1,
 		status_entered_at = CASE WHEN r.status <> $4 THEN clock_timestamp() ELSE r.status_entered_at END,
 		status_entered_revision = CASE WHEN r.status <> $4 THEN r.revision + 1 ELSE r.status_entered_revision END,
@@ -61,7 +56,8 @@ func (writer recordCommandWriter) UpdateRecordTx(ctx context.Context, tx *sql.Tx
 		inactive_role_ids = CASE WHEN $14 THEN $15::jsonb ELSE r.inactive_role_ids END, archived_at = $16
 		FROM records previous
 		WHERE (r.tenant_id, r.project_id, r.id, r.revision) = ($1, $2, $3, $7)
-		  AND (previous.tenant_id, previous.project_id, previous.id) = (r.tenant_id, r.project_id, r.id)`+guard+`
+		  AND (previous.tenant_id, previous.project_id, previous.id) = (r.tenant_id, r.project_id, r.id)
+		  AND ($18::jsonb IS NULL OR NOT EXISTS (SELECT 1 FROM (SELECT $17::text AS viewer,$18::jsonb AS candidates) request`+deniedCandidateSQL+`))
 		RETURNING r.revision, previous.status <> r.status,
 			(previous.attributes, (previous.archived_at IS NULL AND previous.deleted_at IS NULL))
 			IS DISTINCT FROM (r.attributes, (r.archived_at IS NULL AND r.deleted_at IS NULL)),

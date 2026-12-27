@@ -161,7 +161,7 @@ func CalculateRollups(ctx context.Context, tx *sql.Tx, scope RollupScope, reques
 			SELECT path_step.depth+1, reached.ids
 			FROM path_step
 			CROSS JOIN LATERAL (SELECT spec.path->path_step.depth AS hop, path_step.ids AS frontier) current_step
-			CROSS JOIN LATERAL (` + runRollupHop(visible) + `) reached
+			CROSS JOIN LATERAL (` + rollupDescendants + visible + rollupNeighbours + visible + rollupHopEnd + `) reached
 			WHERE current_step.hop IS NOT NULL AND cardinality(path_step.ids) BETWEEN 1 AND $7::integer
 		)
 		SELECT last_step.ids,cardinality(last_step.ids)>$7 AS overflow,
@@ -170,7 +170,7 @@ func CalculateRollups(ctx context.Context, tx *sql.Tx, scope RollupScope, reques
 				FROM (SELECT DISTINCT unnest(ids) AS id FROM path_step LIMIT ($7+1)) visited
 			) END AS visited
 		FROM path_step last_step ORDER BY last_step.depth DESC LIMIT 1
-	) terminal ` + aggregateRollupTerminals() + `
+	) terminal ` + rollupMeasure + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("measure"), authzsql.Param(4), authzsql.Param(5)) + rollupCategories + `
 	WHERE ` + visible + ` ORDER BY request.idx,wanted.pos`
 	rows, err := tx.QueryContext(ctx, query, scope.TenantID, scope.ProjectID, string(raw), scope.MemberID, scope.Admin, scope.Public,
 		maxRollupHopRecords, strictMeasure, scope.CaptureTraversal)
@@ -210,8 +210,10 @@ func CalculateRollups(ctx context.Context, tx *sql.Tx, scope RollupScope, reques
 
 // Follow only visible records at every step. Keep one excess identifier to
 // distinguish an overflowing path from an exact match at the limit.
-func runRollupHop(visible string) string {
-	return `SELECT CASE WHEN current_step.hop->>'kind'='descendants' THEN ARRAY(
+// One hop of a rollup path. The visibility condition of the actor follows
+// rollupDescendants and rollupNeighbours.
+const (
+	rollupDescendants = `SELECT CASE WHEN current_step.hop->>'kind'='descendants' THEN ARRAY(
 		WITH RECURSIVE walk(frontier,seen,depth) AS (
 			SELECT current_step.frontier,ARRAY[]::uuid[],0
 			UNION ALL
@@ -228,7 +230,8 @@ func runRollupHop(visible string) string {
 					WHERE (edge.tenant_id,edge.project_id)=($1,$2) AND edge.hierarchy
 						AND edge.source_id=ANY(walk.frontier)
 						AND (current_step.hop->'relationIds') ? edge.relation_id
-						AND visited.id IS NULL AND ` + visible + `
+						AND visited.id IS NULL AND `
+	rollupNeighbours = `
 					LIMIT ($7+1-cardinality(walk.seen))
 				) AS ids OFFSET 0
 			) next
@@ -257,12 +260,15 @@ func runRollupHop(visible string) string {
 			WHERE (candidate.tenant_id,candidate.project_id,candidate.type_id,candidate.id)=($1,$2,reachable.type_id,reachable.id)
 			LIMIT 1
 		) r ON true
-		WHERE ` + visible + ` LIMIT ($7+1)
+		WHERE `
+	rollupHopEnd = ` LIMIT ($7+1)
 	) END AS ids OFFSET 0`
-}
+)
 
-func aggregateRollupTerminals() string {
-	return `LEFT JOIN LATERAL (
+// The result of the terminal records. The field condition of the actor follows
+// rollupMeasure.
+const (
+	rollupMeasure = `LEFT JOIN LATERAL (
 		SELECT $8::boolean AND COALESCE(bool_or(NOT grant_check.readable),false) AS withheld,
 			to_jsonb(sum(CASE WHEN grant_check.readable AND jsonb_typeof(r.attributes->spec.field_id)='number'
 				THEN (r.attributes->>spec.field_id)::numeric END))::text AS value
@@ -272,7 +278,8 @@ func aggregateRollupTerminals() string {
 			=(r.tenant_id,r.project_id,r.type_id,spec.field_id) AND measure.kind='number'
 		CROSS JOIN LATERAL (
 			SELECT (measure.id IS NOT NULL AND (($6::boolean AND project_public_field_allows(measure.read_role_ids,measure.read_group_ids))
-				OR (NOT $6::boolean AND ` + authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("measure"), authzsql.Param(4), authzsql.Param(5)) + `))) AS readable
+				OR (NOT $6::boolean AND `
+	rollupCategories = `))) AS readable
 		) grant_check
 		WHERE spec.op='sum' AND NOT terminal.overflow
 	) measure_sum ON true
@@ -293,4 +300,4 @@ func aggregateRollupTerminals() string {
 		) pinned_status ON true
 		WHERE spec.op='status_counts' AND NOT terminal.overflow
 	) categories ON true`
-}
+)

@@ -1738,16 +1738,12 @@ func readProjectedRowsByIDs(
 
 	// Formula predicates already supply the transitive input field list.
 	// Keep unrelated attributes out of the bounded candidate set.
-	expand := ""
-	if mode != operandProjection {
-		expand = ` OR r.type_id = ANY($8::text[])`
-	}
 	valuesExpr := `CASE WHEN (NOT $6::boolean AND cardinality($7::text[]) = 0) THEN '{}'::jsonb ELSE COALESCE((
 		SELECT jsonb_object_agg(field.id, r.attributes->field.id)
 		FROM field_defs field
 		WHERE (field.tenant_id, field.project_id, field.type_id) = (r.tenant_id, r.project_id, r.type_id)
 		  AND field.kind <> 'formula' AND r.attributes ? field.id AND ` + fieldRead + `
-		  AND ($6::boolean OR field.id = ANY($7::text[])` + expand + `)
+		  AND ($6::boolean OR field.id = ANY($7::text[]) OR (NOT $9::boolean AND r.type_id = ANY($8::text[])))
 	), '{}'::jsonb) END`
 	readableExpr := `CASE WHEN cardinality($8::text[]) > 0 AND r.type_id = ANY($8::text[]) THEN COALESCE((
 		SELECT jsonb_agg(field.id)
@@ -1769,7 +1765,8 @@ func readProjectedRowsByIDs(
 		SELECT r.id, r.type_id, r.title, r.status, r.revision, r.created_at, lower(r.title), ` + valuesExpr + `, ` + readableExpr + `,
 			` + sqlRecordAssigneesAgg + `, COALESCE(r.business_line_id, ''), ` + sqlRecordDisplayCode + `, ` + sqlHasNewWorkflowVersionFromCTE + `
 		FROM selected r`
-		rows, err = access.tx.QueryContext(ctx, stmt, tenantID, projectID, memberID, admin, ids, allFields, fieldIDs, formulaTypes)
+		rows, err = access.tx.QueryContext(ctx, stmt, tenantID, projectID, memberID, admin, ids, allFields, fieldIDs, formulaTypes,
+			mode == operandProjection)
 	} else {
 		stmt := `WITH selected AS MATERIALIZED (
 			SELECT ` + sqlSelectedColumnsNoMeta + `
@@ -1779,7 +1776,8 @@ func readProjectedRowsByIDs(
 		SELECT r.id, r.type_id, r.title, r.status, r.revision, r.created_at, lower(r.title), ` + valuesExpr + `, ` + readableExpr + `,
 			` + sqlRecordAssigneesAgg + `, COALESCE(r.business_line_id, '')
 		FROM selected r`
-		rows, err = access.tx.QueryContext(ctx, stmt, tenantID, projectID, memberID, admin, ids, allFields, fieldIDs, formulaTypes)
+		rows, err = access.tx.QueryContext(ctx, stmt, tenantID, projectID, memberID, admin, ids, allFields, fieldIDs, formulaTypes,
+			mode == operandProjection)
 	}
 	if err != nil {
 		return nil, err

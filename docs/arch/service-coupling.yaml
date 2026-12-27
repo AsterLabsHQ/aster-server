@@ -2660,6 +2660,9 @@ transaction_collaborators:
     - function: NewNotificationIntentReader
       owner: workitem
       collaborators: [notification]
+    - function: NewQueryService
+      owner: workitem
+      collaborators: [planning]
     - function: NewWorkItemRepo
       owner: workitem
       collaborators: [agent, asset, automation, insights, notification, planning, project]

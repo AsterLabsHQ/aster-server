@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE, USAGE on sequences.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"91b6596ef0fa65c378b71503991ddcd38a38fd18a047b950ceb4ad58fcb822a3","aster_insights_runtime":"6ce6899eb8cc24d9505aeb179d7df5137f245aa421b911f1ab20136ea72b64b0","aster_planning_runtime":"e011dcfa63e0c460f1180d01978da7133f0f6dbf065a9032864fe1076544b948","aster_project_runtime":"da14d946d5349047cd5e44c9edff84d006bb3f92bfb0372af7b04456a39b5172","aster_relay_runtime":"a3d90ce4f95dba0252467a30dea1e3ff29c4a2fe98e940b5027cfbe744a01a49","aster_runtime":"f1d8dfb1cc93e722f6597e8ebd29f145150aaba362f02235cf04f94c696f8ed9","aster_workitem_runtime":"8f2ae904a099501c0a941feb022d286419d2b577e111f0a8ceb2007ef38dc44d"}$checksums$::jsonb ->> grants.role_name AS role_grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"91b6596ef0fa65c378b71503991ddcd38a38fd18a047b950ceb4ad58fcb822a3","aster_insights_runtime":"6ce6899eb8cc24d9505aeb179d7df5137f245aa421b911f1ab20136ea72b64b0","aster_planning_runtime":"e011dcfa63e0c460f1180d01978da7133f0f6dbf065a9032864fe1076544b948","aster_project_runtime":"dee762876eccf861b4a1589fe4e7ad2ad238aa4dc0d839070c54398852ea1626","aster_relay_runtime":"a3d90ce4f95dba0252467a30dea1e3ff29c4a2fe98e940b5027cfbe744a01a49","aster_runtime":"f1d8dfb1cc93e722f6597e8ebd29f145150aaba362f02235cf04f94c696f8ed9","aster_workitem_runtime":"8f2ae904a099501c0a941feb022d286419d2b577e111f0a8ceb2007ef38dc44d"}$checksums$::jsonb ->> grants.role_name AS role_grants_checksum, lock_column
 FROM (VALUES
     ('aster_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -831,6 +831,7 @@ FROM (VALUES
     ('aster_project_runtime', 'record_plan_generated_deliverables', 'planning', 'siu', 'C3', NULL),
     ('aster_project_runtime', 'record_plan_pending_date_rules', 'planning', 's', '', NULL),
     ('aster_project_runtime', 'record_plan_revisions', 'planning', 'si', 'C3', NULL),
+    ('aster_project_runtime', 'record_plan_template_date_rules', 'planning', 's', '', NULL),
     ('aster_project_runtime', 'record_presets', 'workitem', 'sd', 'C2', NULL),
     ('aster_project_runtime', 'record_related_view_settings', 'insights', 's', '', NULL),
     ('aster_project_runtime', 'record_review_issues', 'workitem', 'su', 'C2', NULL),
