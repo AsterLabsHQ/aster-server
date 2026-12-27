@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -117,10 +118,15 @@ func (f schemaFixture) assert(query string, args ...any) {
 
 func (f schemaFixture) readStatus(role string) runtimeStatus {
 	f.t.Helper()
+	return f.scanStatus(f.logins[role].QueryRowContext(f.t.Context(), statusSQL))
+}
+
+const statusSQL = "SELECT to_jsonb(runtime_schema_status) FROM runtime_schema_status"
+
+func (f schemaFixture) scanStatus(row *sql.Row) runtimeStatus {
+	f.t.Helper()
 	var raw []byte
-	err := f.logins[role].QueryRowContext(f.t.Context(),
-		"SELECT to_jsonb(runtime_schema_status) FROM runtime_schema_status").Scan(&raw)
-	if err != nil {
+	if err := row.Scan(&raw); err != nil {
 		f.t.Fatal(err)
 	}
 	var status runtimeStatus
@@ -149,17 +155,7 @@ func (f schemaFixture) provision(role string, beforeCommit func()) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `SELECT set_config('ones.provision_app_schema', current_schema(), true),
-		set_config('ones.provision_runtime_role', $1, true)`, role); err != nil {
-		return err
-	}
-	const start, end = "DO $provision$", "$provision$;"
-	_, rest, found := strings.Cut(readFixtureSQL(f.t, provisionPath), start)
-	body, _, complete := strings.Cut(rest, end)
-	if !found || !complete {
-		f.t.Fatal("missing provision block in " + provisionPath)
-	}
-	if _, err = tx.ExecContext(ctx, "SET LOCAL search_path = pg_catalog;"+start+body+end); err != nil {
+	if err := f.provisionTx(tx, role); err != nil {
 		return err
 	}
 	if beforeCommit != nil {
@@ -168,12 +164,40 @@ func (f schemaFixture) provision(role string, beforeCommit func()) error {
 	return tx.Commit()
 }
 
+func (f schemaFixture) provisionTx(tx *sql.Tx, role string) error {
+	f.t.Helper()
+	ctx := f.t.Context()
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('ones.provision_app_schema', $1, true),
+		set_config('ones.provision_runtime_role', $2, true)`, f.namespace, role); err != nil {
+		return err
+	}
+	const start, end = "DO $provision$", "$provision$;"
+	_, rest, found := strings.Cut(readFixtureSQL(f.t, provisionPath), start)
+	body, _, complete := strings.Cut(rest, end)
+	if !found || !complete {
+		f.t.Fatal("missing provision block in " + provisionPath)
+	}
+	_, err := tx.ExecContext(ctx, "SET LOCAL search_path = pg_catalog;"+start+body+end)
+	return err
+}
+
 func (f schemaFixture) activate(roles ...string) {
 	f.t.Helper()
 	for _, role := range roles {
 		if err := f.provision(role, nil); err != nil {
 			f.t.Fatalf("provision %s: %v", role, err)
 		}
+	}
+}
+
+func TestEmbeddedBaselineChecksum(t *testing.T) {
+	raw, err := files.ReadFile("migrations/" + migrate.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ReplaceAll(string(raw), "\r\n", "\n"))))
+	if planError != nil || sharedPlan.Checksum() != want {
+		t.Fatalf("embedded baseline checksum = %s, want %s: %v", sharedPlan.Checksum(), want, planError)
 	}
 }
 
@@ -187,8 +211,20 @@ func TestBaselineAndLoginTransactions(t *testing.T) {
 	}
 	f.assert("SELECT to_regclass('schema_migrations') IS NULL AND to_regclass('runtime_grant_checksums') IS NULL")
 	f.exec(defaults + " REVOKE SELECT ON TABLES FROM aster_identity_runtime")
-	if err := Migrate(t.Context(), f.db); err != nil {
-		t.Fatal(err)
+	seeds := 0
+	seed := func(ctx context.Context, tx *sql.Tx) error {
+		seeds++
+		var name, checksum string
+		if err := tx.QueryRowContext(ctx, "SELECT name, checksum FROM schema_migrations").Scan(&name, &checksum); err != nil {
+			return err
+		}
+		if name != migrate.Name || checksum != sharedPlan.Checksum() {
+			return errors.New("seed observed the wrong ledger")
+		}
+		return nil
+	}
+	if err := Migrate(t.Context(), f.db, seed); err != nil || seeds != 1 {
+		t.Fatalf("installation ran %d seeds: %v", seeds, err)
 	}
 	f.assert(`SELECT count(*)=1 AND bool_and(name=$1 AND checksum=$2) FROM schema_migrations`, migrate.Name, sharedPlan.Checksum())
 	f.assert(`SELECT count(*)=20 FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
@@ -197,11 +233,17 @@ func TestBaselineAndLoginTransactions(t *testing.T) {
 	f.assert(`SELECT NOT EXISTS(SELECT FROM pg_proc p, LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl
  WHERE p.pronamespace=current_schema()::regnamespace AND acl.grantee=0)`)
 	f.assert("SELECT NOT EXISTS (SELECT FROM runtime_grant_checksums)")
+	t.Run("explicit schema", func(t *testing.T) {
+		f := f
+		f.t = t
+		f.checkMigrationTarget()
+	})
 	if err := f.provision(probeRole, nil); err == nil || !strings.Contains(err.Error(), "unknown service runtime role") {
 		t.Fatalf("unknown role: %v", err)
 	}
 	for _, tc := range []struct{ object, privilege, role string }{
 		{"schema_migrations", "SELECT(name)", "aster_runtime"},
+		{"schema_migrations", "SELECT(name)", probeRole},
 		{"runtime_grant_checksums", "UPDATE(checksum)", identityRole},
 		{"runtime_grant_checksums", "SELECT", identityRole},
 	} {
@@ -224,85 +266,227 @@ func TestBaselineAndLoginTransactions(t *testing.T) {
 		}
 	}
 	f.exec("CREATE TABLE grant_probe(id int)")
-	f.assert(`SELECT NOT has_any_column_privilege('aster_runtime','grant_probe','SELECT, UPDATE, INSERT')`)
-	// The comparison at the end must roll back both the REVOKE and the checksum write.
-	f.exec("GRANT SELECT ON grant_probe TO aster_identity_runtime; GRANT UPDATE(id) ON grant_probe TO PUBLIC")
-	f.exec("DELETE FROM runtime_grant_checksums WHERE role_name=$1", identityRole)
-	if err := f.provision(identityRole, nil); err == nil || !strings.Contains(err.Error(), "privileges do not match") {
-		t.Fatalf("PUBLIC column: %v", err)
-	}
-	f.assert(`SELECT NOT EXISTS (SELECT FROM runtime_grant_checksums WHERE role_name=$1)
- AND has_table_privilege($1::name,'grant_probe','SELECT')`, identityRole)
-	f.exec("REVOKE UPDATE(id) ON grant_probe FROM PUBLIC")
-	check := func(want error) {
-		t.Helper()
-		if err := CheckServiceRuntimeSchema(t.Context(), f.logins[identityRole], "identity"); !errors.Is(err, want) {
-			t.Fatalf("startup: %v, want %v", err, want)
-		}
-	}
-	if err := f.provision(identityRole, func() {
-		f.assert(`SELECT has_table_privilege($1::name,'grant_probe','SELECT')`, identityRole)
-		check(RuntimeGrantMismatch)
-		if err := CheckServiceRuntimeSchema(t.Context(), f.logins[projectRole], "project"); err != nil {
-			t.Fatal(err)
-		}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	check(nil)
-	f.assert(`SELECT NOT has_table_privilege($1::name,'grant_probe','SELECT')`, identityRole)
-	if err := f.provision(identityRole, func() { check(nil) }); err != nil {
-		t.Fatal(err)
-	}
-	check(nil)
+	f.activate("aster_runtime")
+	f.assert(`SELECT NOT has_table_privilege('aster_runtime','grant_probe','SELECT, INSERT, UPDATE, DELETE')
+		AND NOT has_any_column_privilege('aster_runtime','grant_probe','SELECT, INSERT, UPDATE')`)
+
+	t.Run("grant changes", func(t *testing.T) {
+		f := f
+		f.t = t
+		f.checkGrantChanges()
+	})
+	t.Run("manifest and catalog drift", func(t *testing.T) {
+		f := f
+		f.t = t
+		f.checkGrantDrift()
+	})
 }
 
-func TestManifestAndCatalogDrift(t *testing.T) {
-	f := openSchemaFixture(t, []string{identityRole, "aster_runtime"})
-	if err := Migrate(t.Context(), f.db); err != nil {
+func (f schemaFixture) checkMigrationTarget() {
+	t := f.t
+	target, missing := f.namespace+"_target", f.namespace+"_missing"
+	f.exec("CREATE SCHEMA " + target)
+	defer f.exec("DROP SCHEMA " + target + " CASCADE")
+	// A missing search-path entry normally resolves to the next installation.
+	path := missing + "," + f.namespace
+	dsn := os.Getenv("ONES_TEST_DATABASE_URL")
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		u, err := url.Parse(dsn)
+		if err != nil {
+			t.Fatal("invalid test database URL")
+		}
+		q := u.Query()
+		q.Set("search_path", path)
+		u.RawQuery = q.Encode()
+		dsn = u.String()
+	} else {
+		dsn += " search_path=" + path
+	}
+	open := func(name string) *sql.DB {
+		t.Helper()
+		db, err := platformdb.Open(dsn, name, platformdb.PoolConfig{MaxIdleConns: 1})
+		if err != nil {
+			t.Fatal("cannot configure migration pool")
+		}
+		t.Cleanup(func() { db.Close() })
+		return db
+	}
+	other := schemaFixture{t: t, db: open(target), namespace: target}
+	for range 2 {
+		if err := Migrate(t.Context(), other.db); err != nil {
+			t.Fatal(err)
+		}
+		other.assert("SELECT current_schema()::text=$1 AND count(*)=1 FROM schema_migrations", target)
+	}
+	other.activate(identityRole)
+	other.assert("SELECT count(*)=1 FROM runtime_grant_checksums WHERE role_name=$1", identityRole)
+	f.assert("SELECT NOT EXISTS (SELECT FROM runtime_grant_checksums)")
+	for _, db := range []*sql.DB{open(missing), f.logins[probeRole]} {
+		if err := Migrate(t.Context(), db); err == nil || !strings.Contains(err.Error(), "migration schema is missing or inaccessible") {
+			t.Fatalf("unavailable schema: %v", err)
+		}
+	}
+}
+
+func (f schemaFixture) checkGrantChanges() {
+	t := f.t
+	ctx := t.Context()
+	var applied time.Time
+	if err := f.db.QueryRowContext(ctx, "SELECT applied_at FROM schema_migrations").Scan(&applied); err != nil {
 		t.Fatal(err)
 	}
-	f.activate(identityRole, "aster_runtime")
-	// Keep the advertised and stored digests unchanged. An ACL matching a
-	// corrupted manifest must still fail the binary's independent comparison.
-	for _, tc := range []struct{ role, object, field, value string }{
-		{identityRole, "account_contacts", "object_name", "replacement"},
-		{identityRole, "account_contacts", "permissions", "s"},
-		{identityRole, "projects", "lock_column", "wrong_lock"},
-		{"aster_runtime", "records", "permissions", "s"},
+	// Change one permission in the generated view, keeping the baseline fixed.
+	const row = "('aster_identity_runtime', 'record_comments', 'workitem', 's',"
+	expanded := strings.Replace(serviceGrantsSQL, row, strings.Replace(row, "'s'", "'si'", 1), 1)
+	initial := grantChecksum(embeddedGrants(identityRole))
+	added := grantChecksum(manifestGrants(expanded, identityRole))
+	if initial == added {
+		t.Fatal("missing identity SELECT fixture")
+	}
+	expanded = strings.Replace(expanded, initial, added, 1)
+	assertState := func(digest string, insert bool) {
+		t.Helper()
+		f.assert(`SELECT checksum=$1 AND has_table_privilege(role_name::name,'record_comments','INSERT')=$2
+			AND has_table_privilege(role_name::name,'record_comments','SELECT')
+			FROM runtime_grant_checksums WHERE role_name='aster_identity_runtime'`, digest, insert)
+		f.assert(`SELECT count(*)=1 AND bool_and(name=$1 AND checksum=$2 AND applied_at=$3)
+			FROM schema_migrations`, migrate.Name, sharedPlan.Checksum(), applied)
+	}
+	// Force the final comparison to fail after both kinds of checksum write.
+	rejectPublic := func() {
+		t.Helper()
+		f.exec("GRANT UPDATE(id) ON grant_probe TO PUBLIC")
+		if err := f.provision(identityRole, nil); err == nil || !strings.Contains(err.Error(), "privileges do not match the manifest: grant_probe") {
+			t.Fatalf("PUBLIC column: %v", err)
+		}
+		f.exec("REVOKE UPDATE(id) ON grant_probe FROM PUBLIC")
+	}
+	f.exec("DELETE FROM runtime_grant_checksums WHERE role_name=$1", identityRole)
+	f.exec("GRANT SELECT ON grant_probe TO aster_identity_runtime")
+	rejectPublic()
+	f.assert(`SELECT NOT EXISTS (SELECT FROM runtime_grant_checksums WHERE role_name=$1)
+		AND has_table_privilege($1::name,'grant_probe','SELECT')`, identityRole)
+	f.activate(identityRole)
+	f.assert("SELECT NOT has_table_privilege('aster_identity_runtime','grant_probe','SELECT')")
+
+	f.exec(expanded)
+	rejectPublic()
+	assertState(initial, false)
+
+	for _, tc := range []struct {
+		before, after string
+		add           bool
+	}{
+		{initial, added, true},
+		{added, initial, false},
 	} {
-		var def string
-		if err := f.db.QueryRowContext(t.Context(), "SELECT pg_get_viewdef('runtime_service_grants'::regclass)").Scan(&def); err != nil {
+		if !tc.add {
+			f.exec(serviceGrantsSQL)
+		}
+		if err := f.provision(identityRole, func() {
+			assertState(tc.before, !tc.add)
+			if err := CheckServiceRuntimeSchema(ctx, f.logins[projectRole], "project"); err != nil {
+				t.Fatal(err)
+			}
+		}); err != nil {
 			t.Fatal(err)
 		}
-		cols := []string{"role_name", "object_name", "owner_service", "permissions", "task", "role_grants_checksum", "lock_column"}
-		for i, col := range cols {
-			if col == tc.field {
-				cols[i] = fmt.Sprintf("CASE WHEN role_name='%s' AND object_name='%s' THEN '%s' ELSE %s END AS %s", tc.role, tc.object, tc.value, col, col)
+		assertState(tc.after, tc.add)
+		if !f.readStatus(identityRole).PrivilegesReady {
+			t.Fatal("installed permissions do not match the view")
+		}
+		var want error
+		if tc.add {
+			want = RuntimeGrantMismatch
+		}
+		if err := CheckServiceRuntimeSchema(ctx, f.logins[identityRole], "identity"); !errors.Is(err, want) {
+			t.Fatalf("identity startup = %v, want %v", err, want)
+		}
+		for _, role := range []string{projectRole, "aster_runtime"} {
+			status := f.readStatus(role)
+			if err := status.checkGrants(role); err != nil || !status.PrivilegesReady {
+				t.Fatalf("grant change affected %s: %v", role, err)
 			}
 		}
-		f.exec("CREATE OR REPLACE VIEW runtime_service_grants AS SELECT " + strings.Join(cols, ",") + " FROM (" + strings.TrimSuffix(strings.TrimSpace(def), ";") + ") g")
-		if tc.role == identityRole && tc.field == "permissions" {
-			f.exec("REVOKE INSERT, UPDATE, DELETE ON account_contacts FROM aster_identity_runtime")
-			if !f.readStatus(tc.role).PrivilegesReady {
-				t.Fatal("the effective ACL must match the altered manifest")
-			}
-			if err := CheckServiceRuntimeSchema(t.Context(), f.logins[tc.role], "identity"); !errors.Is(err, RuntimeGrantMismatch) {
-				t.Fatalf("startup accepted a matching ACL and corrupt manifest: %v", err)
-			}
-		}
-		if err := f.readStatus(tc.role).checkGrants(tc.role); !errors.Is(err, RuntimeGrantMismatch) {
-			t.Fatalf("%s %s drift: %v", tc.role, tc.field, err)
-		}
-		if err := f.provision(tc.role, nil); err == nil {
-			t.Fatal("accepted stale manifest checksum")
-		}
-		if err := Migrate(t.Context(), f.db); err != nil {
+	}
+	check := func() {
+		t.Helper()
+		if err := CheckServiceRuntimeSchema(ctx, f.logins[identityRole], "identity"); err != nil {
 			t.Fatal(err)
 		}
-		if tc.role == identityRole && tc.field == "permissions" {
-			f.activate(identityRole)
-		}
+	}
+	if err := f.provision(identityRole, check); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}
+
+func (f schemaFixture) checkGrantDrift() {
+	t := f.t
+	var def string
+	if err := f.db.QueryRowContext(t.Context(), "SELECT pg_get_viewdef('runtime_service_grants'::regclass)").Scan(&def); err != nil {
+		t.Fatal(err)
+	}
+	def = strings.TrimSuffix(strings.TrimSpace(def), ";")
+	for _, tc := range []struct {
+		name, role, object, field, value, revoke string
+	}{
+		{"null digest", identityRole, "record_comments", "role_grants_checksum", "NULL", ""},
+		{"conflicting digest", identityRole, "record_comments", "role_grants_checksum", "'other'", ""},
+		{"object", identityRole, "account_contacts", "object_name", "'replacement'", ""},
+		{"permission", identityRole, "account_contacts", "permissions", "'s'", ""},
+		{"lock", identityRole, "projects", "lock_column", "'wrong_lock'", ""},
+		{"shared", "aster_runtime", "records", "permissions", "'s'", ""},
+		{"matching reduced ACL", identityRole, "account_contacts", "permissions", "'s'", "INSERT, UPDATE, DELETE"},
+		{"omit object and ACL", identityRole, "record_comments", "", "", "SELECT"},
+		{"omit lock and ACL", identityRole, "projects", "permissions", "'s'", "UPDATE(runtime_lock)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := f
+			f.t = t
+			ctx := t.Context()
+			tx, err := f.db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			exec := func(query string) {
+				t.Helper()
+				if _, err := tx.ExecContext(ctx, query); err != nil {
+					t.Fatal(err)
+				}
+			}
+			match := fmt.Sprintf("role_name='%s' AND object_name='%s'", tc.role, tc.object)
+			cols := []string{"role_name", "object_name", "owner_service", "permissions", "task", "role_grants_checksum", "lock_column"}
+			where := ""
+			if tc.field == "" {
+				where = " WHERE NOT (" + match + ")"
+			} else {
+				for i, col := range cols {
+					if col == tc.field {
+						cols[i] = fmt.Sprintf("CASE WHEN %s THEN %s ELSE %s END AS %s", match, tc.value, col, col)
+					} else if col == "lock_column" && tc.revoke == "UPDATE(runtime_lock)" {
+						cols[i] = "CASE WHEN " + match + " THEN NULL ELSE lock_column END AS lock_column"
+					}
+				}
+			}
+			exec("CREATE OR REPLACE VIEW runtime_service_grants AS SELECT " + strings.Join(cols, ",") + " FROM (" + def + ") g" + where)
+			if tc.revoke != "" {
+				exec("REVOKE " + tc.revoke + " ON " + tc.object + " FROM " + tc.role)
+			}
+			exec("SET LOCAL ROLE " + tc.role)
+			status := f.scanStatus(tx.QueryRowContext(ctx, statusSQL))
+			if status.PrivilegesReady != (tc.revoke != "") {
+				t.Errorf("SQL readiness = %v", status.PrivilegesReady)
+			}
+			if err := status.checkGrants(tc.role); !errors.Is(err, RuntimeGrantMismatch) {
+				t.Errorf("Go grant comparison: %v", err)
+			}
+			exec("RESET ROLE")
+			if err := f.provisionTx(tx, tc.role); err == nil || !strings.Contains(err.Error(), "invalid manifest") {
+				t.Errorf("provisioning: %v", err)
+			}
+		})
 	}
 	f.exec("ALTER TABLE account_contacts RENAME TO renamed_contacts")
 	for _, role := range []string{identityRole, "aster_runtime"} {

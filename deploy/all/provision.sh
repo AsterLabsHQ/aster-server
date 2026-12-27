@@ -12,7 +12,7 @@ provision_runtime() {
   if [[ $(sql -Atc "SELECT count(*) FROM pg_roles WHERE rolname='$role'") == 0 ]]; then
     printf "CREATE ROLE %s LOGIN NOINHERIT PASSWORD '%s';\n" "$role" "$password" | sql
   fi
-  sql -v app_schema=public -v runtime_role="$role" -f provision-runtime.sql
+  sql -v app_schema="$ONES_MIGRATION_SCHEMA" -v runtime_role="$role" -f provision-runtime.sql
 }
 provision_runtime aster_runtime "$ASTER_RUNTIME_PASSWORD"
 for service in identity project workitem planning insights relay; do

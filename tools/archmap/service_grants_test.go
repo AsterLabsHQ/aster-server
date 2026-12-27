@@ -147,8 +147,7 @@ func TestRuntimeGrantsExcludeInternalTables(t *testing.T) {
 	}
 }
 
-// A new table must be granted to the shared login or named here on purpose.
-func TestSharedGrantsCoverEveryTable(t *testing.T) {
+func TestSharedGrantObjects(t *testing.T) {
 	inventory, err := InspectSQLInventory("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -164,6 +163,58 @@ func TestSharedGrantsCoverEveryTable(t *testing.T) {
 	for _, table := range inventory.Tables {
 		if _, granted := shared[table.Name]; granted == excluded[table.Name] {
 			t.Errorf("table %s: granted %v, excluded %v", table.Name, granted, excluded[table.Name])
+		}
+	}
+	require := func(name, permission string) {
+		t.Helper()
+		if shared[name] != permission {
+			t.Errorf("shared grant on %s = %q, want %q", name, shared[name], permission)
+		}
+	}
+	for _, view := range inventory.Views {
+		require(view.Name, "s")
+	}
+	for _, view := range []string{"runtime_schema_status", "runtime_service_grants", "runtime_object_privileges"} {
+		require(view, "s")
+	}
+	// The PUBLIC revocations carry the PostgreSQL argument types of each
+	// overload. IDENTITY declarations with explicit sequence names need USAGE.
+	ddl, err := os.ReadFile("../../" + ActiveBaselineSQL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routines := 0
+	for line := range strings.Lines(string(ddl)) {
+		line = strings.TrimSpace(line)
+		if sig, ok := strings.CutPrefix(line, "REVOKE EXECUTE ON FUNCTION "); ok {
+			require(strings.TrimSuffix(sig, " FROM PUBLIC;"), "x")
+			routines++
+		}
+		if name, ok := strings.CutPrefix(line, "SEQUENCE NAME "); ok {
+			require(name, "USAGE")
+		}
+	}
+	if routines != len(inventory.Functions) {
+		t.Errorf("%d routine revocations for %d functions", routines, len(inventory.Functions))
+	}
+	require("account_credential_audit_events_id_seq", "USAGE")
+	manifest, err := os.ReadFile("../../" + ServiceGrantsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(manifest)) {
+		if !strings.HasPrefix(line, "    ('") {
+			continue
+		}
+		row := strings.Split(strings.TrimPrefix(line, "    ('"), "', '")
+		if len(row) < 5 {
+			t.Fatalf("invalid service grant row: %s", line)
+		}
+		if row[0] == "aster_relay_runtime" && row[1] == "message_quarantine" {
+			continue
+		}
+		if shared[row[1]] == "" {
+			t.Errorf("%s uses %s outside the shared inventory", row[0], row[1])
 		}
 	}
 }

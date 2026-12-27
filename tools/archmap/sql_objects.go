@@ -274,10 +274,11 @@ func inspectSQLForeignKeyReference(definition sqlDefinition, constraint string, 
 		case sqlIs(tokens, index, "on", "update"):
 			key.OnUpdate, _ = sqlReferentialAction(tokens, index+2)
 		case sqlIs(tokens, index, "deferrable") && !sqlIs(tokens, index-1, "not"):
-			key.Deferrability = "initially immediate"
-			if sqlIs(tokens, index+1, "initially", "deferred") {
-				key.Deferrability = "initially deferred"
+			if key.Deferrability == "" {
+				key.Deferrability = "initially immediate"
 			}
+		case sqlIs(tokens, index, "initially", "deferred"):
+			key.Deferrability = "initially deferred"
 		}
 	}
 	return key, nil

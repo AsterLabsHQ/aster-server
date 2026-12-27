@@ -36,3 +36,19 @@ func TestAddedColumnForeignKey(t *testing.T) {
 		t.Fatalf("foreign key on added column = %+v, %v", keys, err)
 	}
 }
+
+func TestForeignKeyTiming(t *testing.T) {
+	for clause, want := range map[string]string{
+		"NOT DEFERRABLE": "", "DEFERRABLE": "initially immediate",
+		"DEFERRABLE INITIALLY DEFERRED": "initially deferred", "INITIALLY DEFERRED": "initially deferred",
+	} {
+		tokens, err := tokenizeSQL("CREATE TABLE jobs (owner_id bigint REFERENCES users(id) "+clause+")", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys, err := inspectSQLForeignKeys(sqlDefinition{name: "jobs", tokens: tokens, start: 3}, map[string]string{"jobs": "platform", "users": "identity"})
+		if err != nil || len(keys) != 1 || keys[0].Deferrability != want {
+			t.Errorf("%s: keys = %+v, %v", clause, keys, err)
+		}
+	}
+}

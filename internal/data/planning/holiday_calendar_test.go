@@ -317,7 +317,7 @@ func TestHolidayCalendarMigrationContractCRUDRBACAndSnapshotOnPostgres(t *testin
 		t.Fatalf("ReplaceHolidayCalendar update = (%+v, %v)", replaced, err)
 	}
 
-	// M3: Re-running migration skips existing CN 2026 without bumping revision or overwriting edits.
+	// Re-running migration preserves the revision and edits of the existing CN 2026 calendar.
 	if err := platformschema.Migrate(ctx, conn, planning.SeedBuiltinHolidayCalendars); err != nil {
 		t.Fatalf("repeat migration failed: %v", err)
 	}
@@ -334,7 +334,7 @@ func TestHolidayCalendarMigrationContractCRUDRBACAndSnapshotOnPostgres(t *testin
 		t.Fatalf("OperatorImportHolidayCalendar = (%+v, %v)", imported, err)
 	}
 
-	// M3: LoadRegionalHolidayLookupTx reuses caller's repeatable-read transaction snapshot.
+	// LoadRegionalHolidayLookupTx reuses the caller's repeatable-read snapshot.
 	if err := txMgr.ReadOnly(ctx, func(tx *sql.Tx) error {
 		before, err := planning.LoadRegionalHolidayLookupTx(ctx, tx, "US")
 		if err != nil {

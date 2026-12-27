@@ -107,7 +107,7 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 - 两个网关按[路由声明](../internal/server/authorization_http_routes.go)中的方法、路径模板、凭据和服务归属匹配。缺少声明的路径、越界操作和受限路径与动态参数冲突时返回 404。跨网关使用凭据访问共享操作返回 401。各服务保留原有资源授权、应用 scope、项目授权、会话 CSRF、Agent 令牌只读限制和幂等性检查。
 - 业务网关保留账号、登录、应用与安装管理等成员操作。匿名 `GET /open/v1/openapi.yaml` 下载的是完整接口说明。开放网关仅转发 `POST /oauth/token` 和[权限目录](../api/permissions.md)中声明安装令牌及应用 scope 选项的操作，包括允许空 scope 的 `GET /open/v1/me` 和 `GET /open/v1/event-types`。交换使用 HTTP Basic 和表单，后续调用使用 `Bearer ones_app_…`。开放网关剥离 Cookie。相同路径可因方法或凭据而分流，例如应用可读 `GET /open/v1/projects`，创建项目仍由成员执行。
-- Agent Runtime 和 Agent Run 专用凭据操作仅在身份服务的独立受控入口或原 `ones serve` 可用。运行中的智能体改工作项用的 `POST /open/v1/agent-runtime/v1/mcp` 属于工作项服务，受控入口须把这个路径转到工作项服务。按原约定提供组织 Host、HTTPS、专用令牌和可信 TLS 终止。两侧网关均不转发这些控制操作。不要把后端监听端口直接发布到公网。
+- Agent Runtime 和 Agent Run 专用凭据操作仅在身份服务的独立受控入口或 `ones serve` 可用。运行中的智能体改工作项用的 `POST /open/v1/agent-runtime/v1/mcp` 属于工作项服务，受控入口须把这个路径转到工作项服务。请求须使用组织 Host、HTTPS、专用令牌和可信 TLS 终止。两侧网关均不转发这些控制操作。不要把后端监听端口直接发布到公网。
 - 成员的 AI 助手通过业务网关的 `POST /open/v1/mcp` 使用[工作项工具](../internal/service/agenttools/tools.go)，凭据是成员令牌，权限与本人相同。两个工具入口都用 Model Context Protocol，每个请求独立，不建会话。
 - 每个后端的 `GET /healthz` 检查自身数据库连接。两个网关的同名探针检查到身份服务的链路，其他后端需各自探测。上游连接失败返回 502，超时返回 504。已发送响应头的流中断时关闭连接。业务接口自行返回的状态、错误体、响应头和流式内容直接转发。
 
@@ -273,7 +273,7 @@ env -u ONES_DATABASE_URL bin/openapi-gateway
 
 五个领域直接导入锁定的 aster-proto Go 模块。[契约导入与检查](arch/proto-contracts.md)说明如何运行 `make check-proto` 并用 `make check-openapi` 复验同版投影。`ones serve` 和独立服务共用生成的 HTTP 处理函数及同一套授权策略。身份服务仅在 `dynamic` 和 `k8s` 模式下提供内部 gRPC 接口。
 
-`make wire` 重新生成 `cmd/...` 内全部注入器，覆盖上述五个领域入口、原 [server](../cmd/server/wire.go)、[archmap](../cmd/archmap/wire.go)、[permission-docs](../cmd/permission-docs/wire.go) 和 CLI 共用库。运行 `make check-wire` 验证生成结果。修改路由归属或权限后运行 `go generate ./internal/server` 同步生成[权限目录](../api/permissions.md)，另按下文更新网关路由。`make check-contracts` 会逐项核对路由归属、凭据边界及生成文件。提交时保留生成文件。
+`make wire` 重新生成 `cmd/...` 内全部注入器，覆盖上述五个领域入口、[server](../cmd/server/wire.go)、[archmap](../cmd/archmap/wire.go)、[permission-docs](../cmd/permission-docs/wire.go) 和 CLI 共用库。运行 `make check-wire` 验证生成结果。修改路由归属或权限后运行 `go generate ./internal/server` 同步生成[权限目录](../api/permissions.md)，另按下文更新网关路由。`make check-contracts` 会逐项核对路由归属、凭据边界及生成文件。提交时保留生成文件。
 
 ## 验证
 

@@ -11,7 +11,7 @@ import (
 )
 
 // These rules are independent of the generated inventory. Rebuilding a report
-// cannot authorize a new cascade, trigger effect or bootstrap write.
+// cannot authorize a new referential write, trigger effect or bootstrap write.
 func checkOwnership(inventory archmap.SQLInventory, registry writeRegistry) error {
 	return errors.Join(
 		checkForeignKeys(inventory.ForeignKeys),
@@ -21,8 +21,7 @@ func checkOwnership(inventory archmap.SQLInventory, registry writeRegistry) erro
 }
 
 func checkForeignKeys(keys []archmap.SQLForeignKey) error {
-	// Match both sets of columns, including their order. Constraint names and
-	// source locations do not identify which rows a parent change affects.
+	// Match both sets of columns in order. All approved keys are nondeferrable.
 	const (
 		noAction      = "no action / no action"
 		deleteCascade = "cascade / no action"
@@ -36,10 +35,15 @@ func checkForeignKeys(keys []archmap.SQLForeignKey) error {
 		}
 	}
 	// Removing a member must leave assignment cleanup to the owning commands.
-	require(noAction, "definition.project_members(tenant_id,project_id,member_id)",
-		"workitem.record_assignees(tenant_id,project_id,member_id)",
-		"workitem.record_node_assignees(tenant_id,project_id,member_id)",
-		"workitem.record_role_assignments(tenant_id,project_id,member_id)")
+	assignments := map[string]string{
+		"record_assignees":        "task_assignees_tenant_id_project_id_member_id_fkey",
+		"record_node_assignees":   "record_node_assignees_tenant_id_project_id_member_id_fkey",
+		"record_role_assignments": "record_role_assignments_tenant_id_project_id_member_id_fkey",
+	}
+	for table := range assignments {
+		require(noAction, "definition.project_members(tenant_id,project_id,member_id)",
+			"workitem."+table+"(tenant_id,project_id,member_id)")
+	}
 
 	// Cross-owner cascades grouped by parent key.
 	require(deleteCascade, "workitem.records(tenant_id,project_id,id)",
@@ -129,6 +133,12 @@ func checkForeignKeys(keys []archmap.SQLForeignKey) error {
 	nullable("workitem.record_comments", "author_member_id")
 	nullable("workitem.record_comments", "deleted_by_member_id")
 	nullable("workitem.records", "deleted_by_member_id")
+	require("set null / no action", "identity.users(id)",
+		"planning.platform_holiday_calendars(updated_by_user_id)")
+	require("set null / no action (element_record_id)", "planning.record_plan_generated_deliverables(tenant_id,project_id,deliverable_id)",
+		"review.record_review_issues(tenant_id,project_id,element_record_id)")
+	require("set null / no action (created_record_id)", "workitem.records(tenant_id,project_id,id)",
+		"importexport.record_import_rows(tenant_id,project_id,created_record_id)")
 
 	for _, key := range keys {
 		ref := fmt.Sprintf("%s.%s(%s) -> %s.%s(%s)", key.Owner, key.Table, strings.Join(key.Columns, ","),
@@ -138,14 +148,20 @@ func checkForeignKeys(keys []archmap.SQLForeignKey) error {
 			action += " (" + strings.Join(key.DeleteSets, ",") + ")"
 		}
 		if want, ok := approved[ref]; ok {
+			if key.Deferrability != "" {
+				return fmt.Errorf("%s: %s must be NOT DEFERRABLE", key.Source, ref)
+			}
+			if name := assignments[key.Table]; name != "" && key.Constraint != name {
+				return fmt.Errorf("%s: %s requires constraint %s", key.Source, ref, name)
+			}
 			if action != want {
 				return fmt.Errorf("%s: %s: DELETE / UPDATE = %s, want %s", key.Source, ref, action, want)
 			}
 			delete(approved, ref)
 			continue
 		}
-		if key.Owner != key.ReferencedOwner && (key.OnDelete == "cascade" || key.OnUpdate == "cascade") {
-			return fmt.Errorf("%s: unapproved cross-owner CASCADE on %s", key.Source, ref)
+		if key.Owner != key.ReferencedOwner && key.MutatesRows() {
+			return fmt.Errorf("%s: unapproved cross-owner action %s on %s", key.Source, action, ref)
 		}
 		switch key.Referenced {
 		case "project_members", "tenant_members", "space_members":

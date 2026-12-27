@@ -130,8 +130,7 @@ SELECT EXISTS (
            JOIN pg_roles r ON r.rolname = current_user
            WHERE l.oid = ledger.relation_oid AND n.nspname = current_schema
              AND CASE WHEN l.relowner = r.oid THEN
-                 r.rolname <> 'aster_runtime' AND NOT starts_with(r.rolname, 'ones_rt_')
-                 AND manifest.checksum IS NULL AND installed.role_name IS NULL
+                 manifest.grants IS NULL AND installed.role_name IS NULL
              ELSE
                  manifest.checksum = installed.checksum
                  AND has_schema_privilege(r.oid, n.oid, 'USAGE')

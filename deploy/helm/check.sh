@@ -23,7 +23,7 @@ for values in minimal full; do
   for action in install upgrade; do
     flags=()
     if [[ $action == upgrade ]]; then flags+=(--is-upgrade); fi
-    render "$values" "${flags[@]}" | jq -e '
+    render "$values" "${flags[@]}" --set migration.schema=install_target | jq -e '
       [.[] | select(.kind == "Deployment")] as $deployments |
       [.[] | select(.kind == "Job")] as $jobs |
       [.[] | select(.kind == "ConfigMap" and .metadata.name == "aster-migration")] as $sql |
@@ -36,9 +36,11 @@ for values in minimal full; do
       ($jobs[0].spec.template.spec |
         (.initContainers | length == 1) and .initContainers[0].name == "migrate" and .initContainers[0].args == ["migrate"] and
         (.containers | length == 1) and .containers[0].name == "provision" and
+        any(.initContainers[0].env[]; .name == "ONES_MIGRATION_SCHEMA" and .value == "install_target") and
+        any(.containers[0].env[]; .name == "APP_SCHEMA" and .value == "install_target") and
         .containers[0].command[0:2] == ["/bin/sh","-ec"] and
         (.containers[0].command[2] | contains("for role in aster_runtime aster_identity_runtime aster_project_runtime aster_workitem_runtime aster_planning_runtime aster_insights_runtime aster_relay_runtime; do") and
-          contains("ON_ERROR_STOP=1") and contains("runtime_role=\"$role\" -f /sql/provision-runtime.sql")))' >/dev/null ||
+          contains("ON_ERROR_STOP=1") and contains("app_schema=\"$APP_SCHEMA\"") and contains("runtime_role=\"$role\" -f /sql/provision-runtime.sql")))' >/dev/null ||
       { echo "Migration and provisioning order is wrong: $values $action" >&2; exit 1; }
   done
 
@@ -99,6 +101,8 @@ render full | jq -e '
 
 fails "primaryDomain is required" --set tls.issuerRef.name=ca
 fails "tls.issuerRef.name is required" --set primaryDomain=aster.example.invalid
+fails "migration.schema is required" -f "$chart/ci/minimal.yaml" --set migration.schema=
+fails "database.workerSecret must differ from database.migrationSecret" -f "$chart/ci/minimal.yaml" --set database.workerSecret=aster-db-migration
 fails "workers.file-jobs needs fileStore.enabled" -f "$chart/ci/minimal.yaml" --set workers.file-jobs.enabled=true
 fails "kafka.brokers is required" -f "$chart/ci/minimal.yaml" --set workers.relay-messages.enabled=true
 fails "database.relaySecret is required" -f "$chart/ci/full.yaml" --set database.relaySecret=

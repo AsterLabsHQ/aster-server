@@ -229,7 +229,7 @@ func testBacklogHandoverLifecycle(t *testing.T) {
 
 func TestBacklogHandover(t *testing.T) {
 	ctx := t.Context()
-	ones, oldReader := backlogReader(t)
+	ones, onesReader := backlogReader(t)
 	next, nextReader := backlogReader(t)
 	cfg := conf.Config{Role: conf.RoleWorkflowJobs}
 	cfg.Worker.MetricTenants = conf.NewSecretString("first,second")
@@ -251,7 +251,7 @@ func TestBacklogHandover(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	collect(oldReader)
+	collect(onesReader)
 	if len(calls) != 1 || slices.Contains(calls[0], "workflow_upgrade") || !slices.Contains(calls[0], "record_import") {
 		t.Fatalf("ones probe after disable: %v", calls)
 	}

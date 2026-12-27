@@ -182,6 +182,24 @@ func TestRoleDefaultsAndOverridesAcrossAllProcessRoles(t *testing.T) {
 	}
 }
 
+func TestMigrationSchema(t *testing.T) {
+	for _, tc := range []struct {
+		role         Role
+		schema, want string
+	}{
+		{RoleMigrate, "", "public"},
+		{RoleMigrate, "app", "app"},
+		{RoleOperator, "app", ""},
+	} {
+		cfg, err := Load(tc.role, envFromMap(map[string]string{
+			"ONES_DATABASE_URL": "dbname=test", "ONES_MIGRATION_SCHEMA": tc.schema,
+		}))
+		if err != nil || cfg.Database.MigrationSchema != tc.want {
+			t.Errorf("role %s: schema=%q, want %q: %v", tc.role, cfg.Database.MigrationSchema, tc.want, err)
+		}
+	}
+}
+
 func TestServeOverridesAndPoolClamping(t *testing.T) {
 	cfg, err := Load(RoleServe, envFromMap(map[string]string{
 		"ONES_DATABASE_URL":          "postgres://ones:unit-fixture-pass@127.0.0.1:5432/ones_test?sslmode=disable",

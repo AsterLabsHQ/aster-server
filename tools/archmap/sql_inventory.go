@@ -222,32 +222,79 @@ func checkSchemaSQL(file string, tokens []sqlToken) error {
 		if err := checkMigrationLedger(file, statement, false); err != nil {
 			return err
 		}
-		switch statement[0].value {
-		case "begin", "end", "start", "abort", "commit", "rollback", "savepoint", "release":
-			return fmt.Errorf("line %d: migration cannot control its transaction", statement[0].line)
-		case "prepare":
-			if sqlIs(statement, 1, "transaction") {
-				return fmt.Errorf("line %d: prepared transaction in migration", statement[0].line)
-			}
-		case "create", "drop":
-			if sqlIs(statement, 1, "index", "concurrently") || sqlIs(statement, 1, "unique", "index", "concurrently") {
-				return fmt.Errorf("line %d: index creation and removal must be transactional", statement[0].line)
-			}
-			if sqlIs(statement, 0, "drop", "table") {
-				return fmt.Errorf("line %d: define final tables in the baseline", statement[0].line)
-			}
-		case "alter":
-			if sqlIs(statement, 1, "table") && topLevelSQLKeyword(statement[2:], "rename") {
-				return fmt.Errorf("line %d: use final names in the baseline", statement[0].line)
-			}
-		case "execute":
-			return fmt.Errorf("line %d: EXECUTE in migration", statement[0].line)
+		if !baselineStatement(file, statement) {
+			return fmt.Errorf("line %d: unsupported baseline statement starting with %s", statement[0].line,
+				sqlDisplay(statement[:min(3, len(statement))]))
 		}
 	}
 	if empty {
 		return fmt.Errorf("empty baseline")
 	}
 	return nil
+}
+
+// The inventory describes declarations, not a sequence of schema changes.
+// No top-level data writes are registered in either baseline.
+func baselineStatement(file string, s []sqlToken) bool {
+	switch {
+	case sqlIs(s, 0, "create", "table"):
+		return len(s) > 4 && s[2].name() && s[2].value != "if" && sqlIs(s, 3, "(") && sqlGroupEnd(s, 3) == len(s)-1
+	case sqlIs(s, 0, "create", "function"):
+		return len(s) > 4 && s[2].name() && sqlIs(s, 3, "(")
+	case sqlIs(s, 0, "create", "trigger"):
+		return len(s) > 8 && s[2].name() && (s[3].is("before") || s[3].is("after")) &&
+			sqlIs(s, len(s)-5, "execute", "function") && s[len(s)-3].name() && sqlIs(s, len(s)-2, "(", ")")
+	case sqlIs(s, 0, "create", "view"):
+		i := 3
+		if sqlIs(s, i, "with") {
+			i++
+		}
+		if sqlIs(s, i, "(") {
+			i = sqlGroupEnd(s, i) + 1
+		}
+		return len(s) > i && s[2].name() && (sqlIs(s, i, "as", "select") || sqlIs(s, i, "as", "values"))
+	case sqlIs(s, 0, "create", "index"), sqlIs(s, 0, "create", "unique", "index"):
+		i := 2
+		if s[1].is("unique") {
+			i++
+		}
+		return sqlIs(s, i+1, "on") && s[i].name() && !s[i].is("concurrently") && i+2 < len(s) && s[i+2].name()
+	case sqlIs(s, 0, "alter", "table"):
+		// Only a single named foreign key may be added after table creation.
+		if !sqlIs(s, 3, "add", "constraint") || !sqlIs(s, 6, "foreign", "key", "(") || !s[2].name() || !s[5].name() {
+			return false
+		}
+		ref := sqlGroupEnd(s, 8) + 1
+		if !sqlIs(s, ref, "references") || !sqlIs(s, ref+2, "(") || !s[ref+1].name() {
+			return false
+		}
+		end := sqlGroupEnd(s, ref+2) + 1
+		return end == len(s) || end+3 == len(s) && sqlIs(s, end, "deferrable", "initially", "deferred")
+	case sqlIs(s, 0, "revoke", "execute", "on", "function"):
+		return sqlIs(s, 5, "(") && s[4].name() && sqlGroupEnd(s, 5) == len(s)-3 && sqlIs(s, len(s)-2, "from", "public")
+	case sqlIs(s, 0, "revoke", "all", "on", "runtime_grant_checksums", "from", "public"):
+		return len(s) == 6
+	case sqlIs(s, 0, "comment", "on", "column"):
+		return len(s) == 8 && s[3].name() && s[4].is(".") && s[5].name() && s[6].is("is") && s[7].kind == sqlLiteral
+	case sqlIs(s, 0, "set", "local", "check_function_bodies", "=", "false"):
+		return len(s) == 5
+	case file == ActiveBaselineSQL && s[0].is("do") && len(s) == 2 && s[1].kind == sqlBody:
+		// The extension check is the only executable block outside a routine.
+		const setup = `DECLARE extension_schema name;
+		BEGIN
+			SELECT namespace.nspname INTO extension_schema FROM pg_catalog.pg_extension extension
+			JOIN pg_catalog.pg_namespace namespace ON namespace.oid = extension.extnamespace
+			WHERE extension.extname = 'pg_trgm';
+			IF extension_schema IS NULL THEN
+				CREATE SCHEMA IF NOT EXISTS extensions;
+				CREATE EXTENSION pg_trgm WITH SCHEMA extensions;
+			ELSIF extension_schema <> 'extensions' THEN
+				RAISE EXCEPTION 'pg_trgm must be installed in the extensions schema, found %', extension_schema;
+			END IF;
+		END;`
+		return strings.Join(strings.Fields(s[1].value), " ") == strings.Join(strings.Fields(setup), " ")
+	}
+	return false
 }
 
 func checkMigrationLedger(file string, statement []sqlToken, procedure bool) error {
@@ -315,37 +362,18 @@ func InspectSQLInventory(sourceRoot string) (SQLInventory, error) {
 		switch {
 		case sqlIs(statement, 0, "create", "table"):
 			destinations = &tables
-			if sqlIs(statement, 2, "if", "not", "exists") {
-				nameIndex = 5
-			}
 		case sqlIs(statement, 0, "create", "view"):
 			destinations = &views
-		case sqlIs(statement, 0, "create", "or", "replace", "view"):
-			destinations, nameIndex = &views, 4
 		case sqlIs(statement, 0, "create", "function"):
 			destinations = &functions
-		case sqlIs(statement, 0, "create", "or", "replace", "function"):
-			destinations, nameIndex = &functions, 4
 		case sqlIs(statement, 0, "create", "trigger"):
 			destinations = &triggers
-		case sqlIs(statement, 0, "create", "or", "replace", "trigger"):
-			destinations, nameIndex = &triggers, 4
-		case sqlIs(statement, 0, "create", "constraint", "trigger"):
-			destinations, nameIndex = &triggers, 3
 		case sqlIs(statement, 0, "alter", "table"):
 			destinations = &alterTables
-			if sqlIs(statement, 2, "only") {
-				nameIndex = 3
-			}
-		case sqlIs(statement, 0, "create", "index"), sqlIs(statement, 0, "create", "unique", "index"):
-			destinations = &indexes
-			for nameIndex < len(statement) && !sqlIs(statement, nameIndex, "on") {
-				nameIndex++
-			}
-			nameIndex++
-			if sqlIs(statement, nameIndex, "only") {
-				nameIndex++
-			}
+		case sqlIs(statement, 0, "create", "index"):
+			destinations, nameIndex = &indexes, 4
+		case sqlIs(statement, 0, "create", "unique", "index"):
+			destinations, nameIndex = &indexes, 5
 		}
 		if destinations != nil {
 			name, next := sqlNameAt(statement, nameIndex)

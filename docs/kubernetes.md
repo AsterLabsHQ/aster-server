@@ -24,6 +24,8 @@ Chart 不创建也不接收密钥，只引用同一命名空间里已有的 Secr
 | `aster-keys` | `webhook-signing-key`，可选的 `identity-key`，均为 Base64 编码的 32 字节密钥 | identity、project、deliver-events |
 | `aster-file-store` | `access-key-id`、`secret-access-key` | 启用 `fileStore` 时，处理附件的服务和进程 |
 
+`database.workerSecret` 和 `database.migrationSecret` 必须使用不同的 Secret。迁移和授权都使用 `migration.schema`（默认 `public`）。安装前由迁移属主准备好该 schema，并将各运行账号连接串的搜索路径指向它。目标不存在或迁移属主无权使用时，任务在执行 DDL 前失败。
+
 邮件和 Kafka 的 Secret 见 [values.yaml](../deploy/helm/aster-server/values.yaml) 中的 `mail` 和 `kafka`。使用 Strimzi 时，直接填集群 CA 和 KafkaUser 的 Secret 名。
 
 启用消息中继时，设置 `workers.relay-messages.enabled=true` 和 `kafka.brokers`。按[消息契约](../api/events.md#内部-kafka-传输)预建实际使用的主题，授予中继发布权限。`database.relaySecret` 必须独立于迁移、领域服务和其他后台进程的数据库 Secret。中继默认关闭，参见[启用示例](../deploy/helm/aster-server/ci/full.yaml)。
@@ -70,7 +72,12 @@ Chart 不创建也不接收密钥，只引用同一命名空间里已有的 Secr
    helm upgrade aster deploy/helm/aster-server -n aster -f values.yaml --set stopped=false --wait --timeout 20m
    ```
 
-3. 安装和发布均先由 Job 的 `migrate` 初始化容器执行迁移，再由 `provision` 容器逐个授权，包括消息中继在内共七个账号。只有 Job 成功后，Helm 才按 `Recreate` 策略启动服务和 Worker。失败时保持停机，修正原因后重跑发布命令。基线不匹配须重建数据库。服务就绪后恢复网关流量。
+3. 安装和发布均先由 Job 的 `migrate` 初始化容器执行迁移，再由 `provision` 容器逐个授权，包括消息中继在内共七个账号。只有 Job 成功后，Helm 才按 `Recreate` 策略启动服务和 Worker。服务就绪后恢复网关流量。
+
+发布失败时保持网关关闭，按失败阶段处理。
+
+- 迁移或授权钩子失败时，保持停机并检查 Job 日志。基线不匹配须重建数据库。修正原因后重跑第 2 步。
+- 钩子成功后应用发布失败时，部分 API 或 Worker 可能已启动。重新执行第 1 步设置 `stopped=true`，等到所有相关 Pod 消失，修正原因后再执行第 2 步。
 
 ## 进程排空与换根
 

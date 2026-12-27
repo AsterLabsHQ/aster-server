@@ -142,7 +142,9 @@ func runtimeStatusError(err error) error {
 
 func runtimeRoleAllowed(service, role string, owner bool) bool {
 	if owner {
-		return service == "" && role != "aster_runtime" && !(strings.HasPrefix(role, "aster_") && strings.HasSuffix(role, "_runtime")) && !strings.HasPrefix(role, "ones_rt_")
+		logins, err := serviceDigests(serviceGrantsSQL)
+		_, registered := logins[role]
+		return err == nil && service == "" && !registered
 	}
 	expected := "aster_runtime"
 	if service != "" {

@@ -33,16 +33,29 @@ func (p Plan) Apply(ctx context.Context, db *sql.DB) error {
 	if major != 17 {
 		return fmt.Errorf("migrations require PostgreSQL 17, got %d", major)
 	}
-	if _, err := tx.ExecContext(ctx, `SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $2, true)`,
-		fmt.Sprintf("%dms", lock.Milliseconds()), fmt.Sprintf("%dms", statement.Milliseconds())); err != nil {
+	// The advisory lock serializes whole installations. Only the statement
+	// timeout and caller's context bound this wait, even on a tuned session.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_catalog.set_config('lock_timeout', '0', true),
+		pg_catalog.set_config('statement_timeout', $1, true)`, fmt.Sprintf("%dms", statement.Milliseconds())); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `SELECT pg_catalog.pg_advisory_xact_lock(49464612282)`); err != nil {
 		return err
 	}
-	// Do not resolve installation objects in a later schema or a temp table.
-	if _, err := tx.ExecContext(ctx, `SELECT pg_catalog.set_config('search_path',
-     pg_catalog.quote_ident(pg_catalog.current_schema()) || ', pg_temp', true)`); err != nil {
+	// Pin installation objects before any DDL. An absent or inaccessible
+	// search_path entry must never send the installer to a temporary schema.
+	var target string
+	err = tx.QueryRowContext(ctx, `SELECT pg_catalog.set_config('search_path',
+		pg_catalog.quote_ident(nspname) || ', pg_temp', true)
+		FROM pg_catalog.pg_namespace WHERE nspname = pg_catalog.current_schema()
+		  AND pg_catalog.has_schema_privilege(oid, 'CREATE')`).Scan(&target)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("migration schema is missing or inaccessible")
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_catalog.set_config('lock_timeout', $1, true)`, fmt.Sprintf("%dms", lock.Milliseconds())); err != nil {
 		return err
 	}
 	empty, err := inspect(ctx, tx, p.checksum)

@@ -857,19 +857,36 @@ func checkRuntimeAccess(t *testing.T, db, shared, identity, insights, relay *sql
 	tracer.assertAttempts(t, 1)
 	check(nil)
 	assertRuntimeMutationDenied(t, identity, "SELECT * FROM grant_probe")
-	exec("GRANT SELECT ON grant_probe TO aster_identity_runtime")
-	tracer.times = nil
-	if err := platformschema.CheckServiceRuntimeSchema(ctx, pool, "identity"); !errors.Is(err, platformschema.RuntimeSchemaInsufficientPrivileges) {
-		t.Fatalf("persistent ACL drift: %v", err)
+	// Commit after the first status row is read, while the reader still
+	// holds its snapshot. The same startup call must open a new transaction.
+	provision := func() { grantRuntimeFixtureAccess(t, db, "aster_identity_runtime") }
+	for _, tc := range []struct {
+		change    string
+		afterRead func()
+		attempts  int
+		want      error
+	}{
+		{"REVOKE SELECT ON record_comments FROM aster_identity_runtime", provision, 2, nil},
+		{"REVOKE SELECT ON record_comments FROM aster_identity_runtime", nil, 4, platformschema.RuntimeSchemaInsufficientPrivileges},
+		{"GRANT SELECT ON grant_probe TO aster_identity_runtime", nil, 4, platformschema.RuntimeSchemaInsufficientPrivileges},
+	} {
+		exec(tc.change)
+		tracer.times, tracer.afterRead = nil, tc.afterRead
+		if err := platformschema.CheckServiceRuntimeSchema(ctx, pool, "identity"); !errors.Is(err, tc.want) {
+			t.Fatalf("%s: startup = %v, want %v", tc.change, err, tc.want)
+		}
+		tracer.assertAttempts(t, tc.attempts)
+		if tc.want != nil {
+			provision()
+		}
+		check(nil)
 	}
-	tracer.assertAttempts(t, 4)
-	grantRuntimeFixtureAccess(t, db, "aster_identity_runtime")
-	check(nil)
 }
 
 type grantCommitTracer struct {
-	commit func()
-	times  []time.Time
+	commit    func()
+	afterRead func()
+	times     []time.Time
 }
 
 func (tr *grantCommitTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
@@ -883,7 +900,12 @@ func (tr *grantCommitTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d
 	return ctx
 }
 
-func (*grantCommitTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+func (tr *grantCommitTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {
+	if len(tr.times) == 1 && tr.afterRead != nil {
+		tr.afterRead()
+		tr.afterRead = nil
+	}
+}
 
 func (tr *grantCommitTracer) assertAttempts(t *testing.T, want int) {
 	t.Helper()

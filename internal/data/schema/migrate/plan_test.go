@@ -2,6 +2,8 @@ package migrate
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -48,7 +50,7 @@ func TestMigrationLimitsCapPostgresTimeouts(t *testing.T) {
 
 func TestSingleBaseline(t *testing.T) {
 	const file = "migrations/" + Name
-	const body = "CREATE TABLE item(id text);\n"
+	const body = "CREATE TABLE item(id text DEFAULT 'a\rb');\n"
 	for _, files := range []fstest.MapFS{
 		{}, {file: {}}, {"migrations/unexpected.sql": {Data: []byte(body)}},
 		{file: {Data: []byte(body)}, "migrations/extra.sql": {Data: []byte(body)}},
@@ -57,15 +59,14 @@ func TestSingleBaseline(t *testing.T) {
 			t.Error("accepted an invalid baseline directory")
 		}
 	}
-	var checksum string
+	want := fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
 	for _, source := range []string{body, strings.ReplaceAll(body, "\n", "\r\n")} {
 		plan, err := Embedded(fstest.MapFS{file: {Data: []byte(source)}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if plan.sql != body || plan.Checksum() == "" || checksum != "" && plan.Checksum() != checksum {
+		if plan.sql != body || plan.Checksum() != want {
 			t.Fatal("baseline must use LF for execution and hashing")
 		}
-		checksum = plan.Checksum()
 	}
 }

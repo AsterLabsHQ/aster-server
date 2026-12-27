@@ -8,12 +8,14 @@ createdb -T template0 "$db"
 test_sql() {
     psql -X -q -d "$db" -v ON_ERROR_STOP=1 "$@"
 }
-baseline=internal/data/schema/migrations/0001_baseline.sql
-checksum=$(tr -d '\r' < "$baseline" | sha256sum | cut -d ' ' -f 1)
+out=$(mktemp)
+trap 'rm -f "$out"' EXIT
+perl -pe 's/\r\n/\n/g' internal/data/schema/migrations/0001_baseline.sql >"$out"
+checksum=$(sha256sum "$out" | cut -d ' ' -f 1)
 test_sql -1 \
     -c 'SELECT pg_advisory_xact_lock(49464612282)' \
     -c 'CREATE TABLE schema_migrations(name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())' \
-    -f "$baseline" \
+    -f "$out" \
     -c "INSERT INTO schema_migrations(name,checksum) VALUES ('0001_baseline.sql','$checksum')"
 test_sql -f scripts/retention/test/fixture.sql
 
@@ -21,8 +23,6 @@ inventory() {
     test_sql -c 'SET ROLE pg_read_all_data' -c 'SET default_transaction_read_only = on' \
         -c "SET timezone = 'Asia/Singapore'" -v as_of="$1" -f scripts/retention-inventory.sql
 }
-out=$(mktemp)
-trap 'rm -f "$out"' EXIT
 if inventory infinity >"$out" 2>/dev/null; then
     echo 'Non-finite inventory clock accepted' >&2
     exit 1

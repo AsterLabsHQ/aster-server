@@ -15,7 +15,8 @@ func TestRuntimeRoleAllowed(t *testing.T) {
 	}{
 		{"", "migrator", true, true},
 		{"", "migrator", false, false},
-		{"", "ones_rt_fixture", false, false},
+		{"", "unregistered", false, false},
+		{"", "aster_unregistered_runtime", true, true},
 		{"", "aster_identity_runtime", true, false},
 		{"", "aster_runtime", true, false},
 		{"identity", "aster_identity_runtime", true, false},

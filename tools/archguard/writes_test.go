@@ -186,6 +186,27 @@ func repositoryWrites(t *testing.T) writeRegistry {
 	return indexSQLRegistry(inventory)
 }
 
+func TestRegisteredTableWriters(t *testing.T) {
+	registry := repositoryWrites(t)
+	for _, tc := range []struct{ table, owner, wrong string }{
+		{"project_access_requests", "definition", "notification"},
+		{"member_project_access_notifications", "notification", "definition"},
+		{"agent_configs", "agent", "notification"},
+		{"member_agent_notifications", "notification", "agent"},
+		{"record_exports", "importexport", "workitem"},
+		{"file_objects", "platform", "agent"},
+	} {
+		writer := ManagedPackage{SQLMode: SQLOwned, Owner: tc.owner}
+		if err := registry.verifyWrite(writer, "insert", tc.table); err != nil {
+			t.Fatal(err)
+		}
+		registry.owners[tc.table] = tc.wrong
+		if err := registry.verifyWrite(writer, "insert", tc.table); err == nil {
+			t.Errorf("accepted %s owned by %s", tc.table, tc.wrong)
+		}
+	}
+}
+
 func TestSchemaSQLGuardAcceptsOnlyRegisteredExecutionSites(t *testing.T) {
 	repo := filepath.Join("..", "..")
 	registry := repositoryWrites(t)

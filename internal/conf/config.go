@@ -92,6 +92,7 @@ func (e *ValidationError) Error() string {
 // DatabaseConfig holds PostgreSQL connection and pool settings for a process role.
 type DatabaseConfig struct {
 	URL             SecretString
+	MigrationSchema string
 	MaxOpenConns    int
 	MaxIdleConns    int
 	ConnMaxLifetime time.Duration
@@ -634,6 +635,10 @@ func loadCIDRs(name string, getenv func(string) string, addIssue func(string, st
 }
 
 func loadMigrateConfig(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
+	cfg.Database.MigrationSchema = getenv("ONES_MIGRATION_SCHEMA")
+	if cfg.Database.MigrationSchema == "" {
+		cfg.Database.MigrationSchema = "public"
+	}
 	timeout, err := ParseMigrationTimeout(getenv("ONES_MIGRATION_TIMEOUT"))
 	if err != nil {
 		addIssue("ONES_MIGRATION_TIMEOUT", "ONES_MIGRATION_TIMEOUT must be a positive Go duration")

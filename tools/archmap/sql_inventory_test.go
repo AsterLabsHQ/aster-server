@@ -1,6 +1,7 @@
 package archmap
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,15 +42,63 @@ func infraTemplateFixture(t *testing.T) string {
 	return strings.ReplaceAll(string(raw), "\r\n", "\n")
 }
 
+func TestInfrastructureTemplate(t *testing.T) {
+	// A service and its template can agree even if both lost infrastructure.
+	source := infraTemplateFixture(t)
+	objects := map[string][]string{}
+	for line := range strings.Lines(source) {
+		if strings.HasPrefix(line, "CREATE ") {
+			fields := strings.Fields(line)
+			objects[fields[1]] = append(objects[fields[1]], fields[2])
+		}
+	}
+	for kind, names := range map[string]string{
+		"TABLE": `audit_events message_outbox message_relay_streams message_relay_queue
+			message_offsets message_inbox_streams message_inbox message_quarantine
+			background_job_leases job_delivery_scopes idempotency_keys runtime_grant_checksums`,
+		"INDEX": `audit_events_by_resource audit_events_automation_causation_run message_relay_queue_due
+			message_relay_queue_head message_quarantine_paused background_job_leases_tenant
+			background_job_leases_expiry job_delivery_scopes_tenant idempotency_keys_expiry`,
+		"FUNCTION": "set_core_entity_updated_at()",
+		"VIEW":     "runtime_table_write_policy",
+	} {
+		want := strings.Fields(names)
+		slices.Sort(want)
+		slices.Sort(objects[kind])
+		if !slices.Equal(objects[kind], want) {
+			t.Errorf("template %s = %v, want %v", kind, objects[kind], want)
+		}
+		delete(objects, kind)
+	}
+	if len(objects) != 0 {
+		t.Errorf("unexpected template objects: %v", objects)
+	}
+	for _, required := range []string{
+		"REVOKE EXECUTE ON FUNCTION set_core_entity_updated_at() FROM PUBLIC;",
+		"UNIQUE (tenant_id, scope_kind, scope_id, id)",
+		"CONSTRAINT message_relay_queue_stream_fkey FOREIGN KEY",
+		"CONSTRAINT message_relay_queue_outbox_fkey FOREIGN KEY",
+		"CONSTRAINT message_quarantine_partition_fkey FOREIGN KEY",
+		"VALUES ('audit_events'::name, NULL::name), ('message_outbox'::name, NULL::name);",
+		"role_name text PRIMARY KEY", "checksum text NOT NULL CHECK (checksum ~ '^[0-9a-f]{64}$')",
+		"REVOKE ALL ON runtime_grant_checksums FROM PUBLIC;",
+	} {
+		if !strings.Contains(source, required) {
+			t.Errorf("template missing %s", required)
+		}
+	}
+}
+
 func TestOneBaselinePerDatabase(t *testing.T) {
 	template := infraTemplateFixture(t)
+	const domain = "CREATE TABLE item(id int);"
 	const local = ActiveSchemaPath + "/sample/migrations/0001_baseline.sql"
 	for _, tc := range []struct{ name, file, body, want string }{
 		{"template and domain", local, template + "CREATE TABLE sample_items(id text);", ""},
-		{"service CRLF", local, strings.ReplaceAll(template, "\n", "\r\n") + "SELECT 1;", ""},
-		{"service misplaced template", local, "SELECT 1;\n" + template, "expected " + InfraTemplateSQL},
-		{"service changed template", local, strings.Replace(template, "CREATE TABLE", "CREATE TEMP TABLE", 1), "expected " + InfraTemplateSQL},
-		{"service missing template", local, "SELECT 1;", "expected " + InfraTemplateSQL},
+		{"service CRLF", local, strings.ReplaceAll(template, "\n", "\r\n") + domain, ""},
+		{"service misplaced template", local, domain + "\n" + template, "expected " + InfraTemplateSQL},
+		{"service changed template", local, strings.Replace(template, "TABLE audit_events", "TABLE local_audit", 1), "expected " + InfraTemplateSQL},
+		{"service missing template", local, domain, "expected " + InfraTemplateSQL},
 		{"service repeated template", local, template + template, "expected " + InfraTemplateSQL},
 		{"template in shared", ActiveBaselineSQL, template, "cannot install"},
 		{"extra shared file", ActiveSchemaPath + "/migrations/extra.sql", "SELECT 1;", "expected only"},
@@ -65,7 +114,7 @@ func TestOneBaselinePerDatabase(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			writeMigrationFixture(t, root, InfraTemplateSQL, strings.ReplaceAll(template, "\n", "\r\n"))
-			writeMigrationFixture(t, root, ActiveBaselineSQL, "SELECT 1;")
+			writeMigrationFixture(t, root, ActiveBaselineSQL, domain)
 			writeMigrationFixture(t, root, local, template)
 			writeMigrationFixture(t, root, tc.file, tc.body)
 			_, err := sharedSchema(root)
@@ -116,8 +165,8 @@ func TestSharedBaselineDefinitions(t *testing.T) {
 	for _, tc := range []struct{ sql, want string }{
 		{"CREATE TABLE unregistered(id int);", "missing or duplicate ownership for table unregistered"},
 		{"CREATE TABLE tenants(id int);", "missing or duplicate ownership for table tenants"},
-		{"CREATE OR REPLACE VIEW active_spaces AS SELECT 1;", "duplicate view active_spaces"},
-		{"CREATE OR REPLACE FUNCTION set_user_profile_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;", "duplicate function set_user_profile_updated_at()"},
+		{"CREATE VIEW active_spaces AS SELECT 1;", "duplicate view active_spaces"},
+		{"CREATE FUNCTION set_user_profile_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;", "duplicate function set_user_profile_updated_at()"},
 		{"CREATE TRIGGER users_audit_lifecycle AFTER INSERT ON users FOR EACH ROW EXECUTE FUNCTION audit_user_account_lifecycle();", "ambiguous trigger name users_audit_lifecycle"},
 	} {
 		writeMigrationFixture(t, root, ActiveBaselineSQL, string(ddl)+"\n"+tc.sql)
@@ -135,6 +184,23 @@ func TestSQLInventory(t *testing.T) {
 	if inventory.SQLFile != ActiveBaselineSQL || inventory.Ledger.Name != "schema_migrations" ||
 		!strings.HasPrefix(inventory.Ledger.Source, ActiveSchemaPath+"/migrate/ledger.go:") {
 		t.Fatalf("unexpected schema source %s and ledger %s", inventory.SQLFile, inventory.Ledger.Name)
+	}
+	c := inventory.Counts
+	if c.Triggers != 44 || len(inventory.Triggers) != 44 || c.ForeignKeys != 450 || len(inventory.ForeignKeys) != 450 ||
+		!maps.Equal(c.TriggerTier, map[string]int{"A": 20, "B": 24}) {
+		t.Fatalf("unexpected baseline effects: %+v", c)
+	}
+	var seeds []string
+	for _, path := range inventory.WritePaths {
+		if path.Table == "" || path.Operation == "" {
+			t.Errorf("unresolved maintenance write: %+v", path)
+		}
+		if path.Entry == "migrate" && path.Function == "SeedBuiltinHolidayCalendars" && path.Operation == "insert" {
+			seeds = append(seeds, path.Table)
+		}
+	}
+	if !slices.Equal(seeds, []string{"platform_holiday_calendars", "platform_holiday_calendar_days"}) {
+		t.Errorf("calendar writes: %v", seeds)
 	}
 	if !slices.ContainsFunc(inventory.Tables, func(table SQLTable) bool {
 		return table.Name == "runtime_grant_checksums" && table.Owner == "platform"
@@ -159,7 +225,7 @@ func TestSQLInventory(t *testing.T) {
 }
 
 func TestMigrationControlsTransaction(t *testing.T) {
-	for _, sql := range []string{"BEGIN; SELECT 1;", "SELECT 1; COMMIT", "ROLLBACK", "END", "START TRANSACTION", "PREPARE TRANSACTION 'x'",
+	for _, sql := range []string{"BEGIN; SELECT 1;", "CREATE TABLE t(id int); COMMIT", "ROLLBACK", "END", "START TRANSACTION", "PREPARE TRANSACTION 'x'",
 		"SAVEPOINT partial", "RELEASE SAVEPOINT partial",
 		"CREATE INDEX CONCURRENTLY idx ON items(id)", "CREATE UNIQUE INDEX CONCURRENTLY idx ON items(id)",
 		"DROP INDEX CONCURRENTLY idx; SELECT 1;", "DROP TABLE items", "ALTER TABLE items RENAME COLUMN id TO n",
@@ -168,8 +234,30 @@ func TestMigrationControlsTransaction(t *testing.T) {
 			t.Errorf("accepted %q", sql)
 		}
 	}
-	if err := checkMigrationSQL("DO $$ BEGIN PERFORM 1; END $$; SELECT 'COMMIT'; CREATE VIEW projection AS SELECT 1 AS value;"); err != nil {
+	if err := checkMigrationSQL("CREATE VIEW projection AS SELECT 'COMMIT' AS value;"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBaselineStatementForms(t *testing.T) {
+	for _, stmt := range []string{
+		"DROP TRIGGER users_revoke_credentials_on_disable ON users",
+		"DROP VIEW active_spaces", "DROP INDEX idx", "DROP FUNCTION f()",
+		"ALTER TABLE record_role_assignments DROP CONSTRAINT record_role_assignments_tenant_id_project_id_member_id_fkey",
+		"ALTER TABLE users DISABLE TRIGGER users_revoke_credentials_on_disable",
+		"ALTER TABLE users ENABLE TRIGGER ALL", "ALTER TABLE users ADD COLUMN extra text",
+		"ALTER TABLE users ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES t(id), DISABLE TRIGGER ALL",
+		"ALTER FUNCTION f() SECURITY DEFINER", "CREATE OR REPLACE TRIGGER stamp AFTER INSERT ON t EXECUTE FUNCTION f()",
+		"CREATE TABLE copied AS SELECT * FROM users", "SET LOCAL search_path = other",
+		"INSERT INTO users DEFAULT VALUES", "UPDATE users SET name = 'x'", "DELETE FROM users",
+		"WITH removed AS (DELETE FROM users RETURNING *) SELECT * FROM removed",
+		"MERGE INTO users USING t ON true WHEN MATCHED THEN DELETE", "COPY users FROM STDIN",
+		"TRUNCATE users", "SELECT 1", "DO $$ BEGIN DELETE FROM users; END $$",
+		"CREATE RULE ignore_update AS ON UPDATE TO t DO INSTEAD NOTHING",
+	} {
+		if err := checkMigrationFile(ActiveBaselineSQL, stmt+";"); err == nil {
+			t.Errorf("accepted %s", stmt)
+		}
 	}
 }
 
@@ -207,16 +295,10 @@ func TestMigrationLedgerWritesAndProcedures(t *testing.T) {
 		}
 	}
 	for _, sql := range []string{
-		"SELECT 'DELETE FROM schema_migrations'; -- TRUNCATE schema_migrations",
-		"DO $$ BEGIN RAISE NOTICE 'EXECUTE schema_migrations'; END $$;",
-		"DO $$ BEGIN REVOKE EXECUTE ON FUNCTION f() FROM PUBLIC; GRANT EXECUTE ON FUNCTION f() TO app; END $$;",
-		"DO LANGUAGE plpgsql $body$ BEGIN CREATE TRIGGER stamp AFTER UPDATE ON t EXECUTE FUNCTION touch(); END $body$;",
-		"INSERT INTO t VALUES (1) ON CONFLICT DO NOTHING;",
-		"SELECT 1 AS do;",
-		"CREATE RULE ignore_update AS ON UPDATE TO t DO INSTEAD NOTHING;",
-		"DO $$ BEGIN INSERT INTO t VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 1; END $$;",
-		"CREATE PROCEDURE p() LANGUAGE plpgsql AS $$ BEGIN CREATE OR REPLACE TRIGGER t AFTER UPDATE ON a EXECUTE PROCEDURE f(); END $$;",
-		"DO $$ BEGIN RAISE NOTICE 'ordinary '\n'literal'; END $$;",
+		"CREATE VIEW v AS SELECT 'DELETE FROM schema_migrations' AS note; -- TRUNCATE schema_migrations",
+		"CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN RAISE NOTICE 'EXECUTE schema_migrations'; END $$;",
+		"CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN INSERT INTO t VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 1; END $$;",
+		"REVOKE EXECUTE ON FUNCTION f() FROM PUBLIC;",
 		"CREATE TRIGGER stamp AFTER UPDATE ON t FOR EACH ROW EXECUTE FUNCTION touch();",
 	} {
 		if err := checkMigrationSQL(sql); err != nil {

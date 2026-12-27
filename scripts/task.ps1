@@ -426,10 +426,12 @@ function Run-CheckSchema([string]$Entry, [string]$Directory) {
     $runId = [Guid]::NewGuid().ToString('N').Substring(0, 8)
     $dbA = "ones_schema_a_$runId"
     $dbB = "ones_schema_b_$runId"
+    $createdDatabases = [Collections.Generic.List[string]]::new()
     $runtimeRole = 'aster_runtime'
     $roleCreated = $false
     $runtimePass = [Guid]::NewGuid().ToString('N')
     $prevDbUrl = $env:ONES_DATABASE_URL
+    $prevMigrationSchema = $env:ONES_MIGRATION_SCHEMA
     $mainError = $null
     $cleanupErrors = [Collections.Generic.List[string]]::new()
 
@@ -443,8 +445,16 @@ function Run-CheckSchema([string]$Entry, [string]$Directory) {
         $baseDb = $baseUri.AbsolutePath.TrimStart('/')
         if ([string]::IsNullOrWhiteSpace($baseDb)) { $baseDb = 'postgres' }
 
-        # Build isolated schema verification databases from template0.
-        Invoke-Psql $pg $adminDsn $baseDb "CREATE DATABASE $dbA WITH TEMPLATE template0; CREATE DATABASE $dbB WITH TEMPLATE template0;" | Out-Null
+        $shared = $Entry -ceq './cmd/server'
+        if ($shared -and (Invoke-Psql $pg $adminDsn $baseDb "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = '$runtimeRole';" @('-Atq'))) {
+            throw "check-schema cannot start because the role $runtimeRole already exists. Use a disposable PostgreSQL cluster."
+        }
+
+        $env:ONES_MIGRATION_SCHEMA = 'public'
+        foreach ($db in $dbA, $dbB) {
+            Invoke-Psql $pg $adminDsn $baseDb "CREATE DATABASE $db WITH TEMPLATE template0;" | Out-Null
+            $createdDatabases.Add($db)
+        }
 
         $dsnA = ([UriBuilder]::new($baseUri))
         $dsnA.Path = "/$dbA"
@@ -499,7 +509,7 @@ function Run-CheckSchema([string]$Entry, [string]$Directory) {
 
         # Steps 3-5 use the shared catalog and CLI. The template fixture in
         # internal/data/schema exercises standalone database provisioning.
-        if ($Entry -ceq './cmd/server') {
+        if ($shared) {
             Invoke-SharedSchemaChecks $pg $adminDsn $dbA $auditJson $runtimeRole $runtimePass ([ref]$roleCreated)
         } else {
             Write-Output 'Independent database baseline and structural fingerprints passed.'
@@ -508,15 +518,17 @@ function Run-CheckSchema([string]$Entry, [string]$Directory) {
         $mainError = $_
     } finally {
         $env:ONES_DATABASE_URL = $prevDbUrl
+        $env:ONES_MIGRATION_SCHEMA = $prevMigrationSchema
         if ($null -ne $pg) {
             Stop-EphemeralPostgres $pg
         } elseif (-not [string]::IsNullOrWhiteSpace($adminDsn)) {
             $cleanup = @(
-                @{ Label = "drop $dbA"; Sql = "DROP DATABASE IF EXISTS $dbA WITH (FORCE);" },
-                @{ Label = "drop $dbB"; Sql = "DROP DATABASE IF EXISTS $dbB WITH (FORCE);" }
+                foreach ($db in $createdDatabases) {
+                    @{ Label = "drop $db"; Sql = "DROP DATABASE $db WITH (FORCE);" }
+                }
             )
             if ($roleCreated) {
-                $cleanup += @{ Label = "drop $runtimeRole"; Sql = "DROP ROLE IF EXISTS $runtimeRole;" }
+                $cleanup += @{ Label = "drop $runtimeRole"; Sql = "DROP ROLE $runtimeRole;" }
             }
             foreach ($stmt in $cleanup) {
                 try {

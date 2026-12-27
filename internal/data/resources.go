@@ -5,7 +5,6 @@ import (
 	"database/sql"
 
 	"github.com/google/wire"
-	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -26,7 +25,7 @@ var ResourceSet = wire.NewSet(
 )
 
 func NewDatabase(cfg conf.DatabaseConfig) (*sql.DB, func(), error) {
-	db, err := platformdb.Open("pgx", cfg.URL.Value(), platformdb.PoolConfig{
+	db, err := platformdb.Open(cfg.URL.Value(), cfg.MigrationSchema, platformdb.PoolConfig{
 		MaxOpenConns: cfg.MaxOpenConns, MaxIdleConns: cfg.MaxIdleConns,
 		ConnMaxLifetime: cfg.ConnMaxLifetime, ConnMaxIdleTime: cfg.ConnMaxIdleTime,
 	})

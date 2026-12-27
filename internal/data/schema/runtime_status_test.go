@@ -55,13 +55,22 @@ func TestExactRuntimeGrants(t *testing.T) {
 				bad.Checksum = grantChecksum(bad.Grants)
 				reject(bad)
 			}
-			for i, g := range rows {
-				if g.LockColumn != "" {
+			if role == identityRole {
+				i := slices.IndexFunc(rows, func(g runtimeGrant) bool {
+					return g.LockColumn == "runtime_lock" && strings.Contains(g.Permissions, "l") && !strings.Contains(g.Permissions, "u")
+				})
+				if i < 0 {
+					t.Fatal("identity needs a lock-only grant")
+				}
+				for _, change := range []func(*runtimeGrant){
+					func(g *runtimeGrant) { g.LockColumn = "" },
+					func(g *runtimeGrant) { g.LockColumn = "other" },
+					func(g *runtimeGrant) { g.Permissions, g.LockColumn = "su", "" },
+				} {
 					bad := s
 					bad.Grants = slices.Clone(rows)
-					bad.Grants[i] = runtimeGrant{Object: g.Object, Permissions: "su"}
+					change(&bad.Grants[i])
 					reject(bad)
-					break
 				}
 			}
 		})

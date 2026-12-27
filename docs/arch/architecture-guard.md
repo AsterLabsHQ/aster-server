@@ -87,7 +87,7 @@ Wire 使用 [Go 模块](../../go.mod)锁定的工具版本。[分层说明](#分
 
 [归属检查](../../tools/archguard/ownership.go)直接从工作树核对下列约束，重新生成清单不会改变约束。
 
-- `record_assignees`、`record_node_assignees` 和 `record_role_assignments` 到 `project_members` 的外键必须存在，删除和更新动作都是 `NO ACTION`。其他成员外键默认使用相同动作。允许清空的成员署名列和跨域 `CASCADE` 按两端领域、表、列顺序和具体动作逐项核对。
+- `record_assignees`、`record_node_assignees` 和 `record_role_assignments` 到 `project_members` 的外键按名称登记，删除和更新动作都是 `NO ACTION`。其他成员外键默认使用相同动作。跨域 `CASCADE`、`SET NULL` 和 `SET DEFAULT` 必须逐项登记。门禁核对两端领域、表、列顺序、删除和更新动作、重置列及约束是否可延迟。
 - 触发器的写表必须与挂载表同属一个领域。检查范围包括函数的传递写入和 `WHEN` 调用。跨领域共用的时间戳和授权标记函数只能挂载在登记的表上，并且只允许修改本行 `NEW`。
 - [维护写入](../../tools/archmap/sql_paths.go)按数据包的写入领域检查。演示数据、租户管理员、迁移账本和内置日历的初始化分别核对入口、源文件、函数、操作和目标表。
 - [就绪检查](../../tools/archmap/readiness.go)逐条解析[手写 SQL](../../internal/data/schema/runtime_status.sql)，只接受只读的就绪视图定义。每个视图须读取登记的全部关系，不得引用其他表、锁行、调用应用函数或操作序列。状态视图须启用安全屏障，以视图属主权限读取账本、授权清单、账号摘要和当前用户的权限检查结果。运行时的查询入口和嵌入资源由[执行点检查](../../tools/archguard/schema_sql.go)约束。
@@ -197,21 +197,21 @@ identity 的 `record_field_clocks` 是 C1 的静态扫描上界。停用只更�
 
 ### 迁移账本与运行授权
 
-[发布操作](../../README.md#database-initialization)使用 PostgreSQL 17。共享库和独立库的[迁移执行器](../../internal/data/schema/migrate/executor.go)在事务中取得 `pg_advisory_xact_lock(49464612282)` 后检查目标 schema。外部结构变更也须在同一事务中先取这把锁。
+[发布操作](../../README.md#database-initialization)使用 PostgreSQL 17。共享库和独立库的[迁移执行器](../../internal/data/schema/migrate/executor.go)在事务中取得 `pg_advisory_xact_lock(49464612282)` 后检查目标 schema。等待该锁受迁移期限和语句超时限制，取得锁后才设置 DDL 锁超时（默认 5 秒）。外部结构变更也须在同一事务中先取这把锁。
 
 - 空 schema 安装本库基线。只有[执行器](../../internal/data/schema/migrate/ledger.go)维护 `schema_migrations(name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`。账本必须恰有一行，记录基线文件名和统一换行至 LF 后的 SHA-256。账本完全匹配时刷新视图并执行种子钩子。其他情况须[重建数据库](../compose.md#停机保留卷和迁移)。
-- 基线 DDL、账本行、授权和状态视图、种子钩子及内部表 ACL 检查在一个事务内完成。即使尚未创建账号，也要检查 PUBLIC 对账本和 `runtime_grant_checksums` 的表级及列级权限。任何检查或钩子失败都会回滚整个事务。
+- 基线 DDL、账本行、授权和状态视图、种子钩子及内部表 ACL 检查在一个事务内完成。账本和 `runtime_grant_checksums` 的表级、列级权限只允许直接授给属主，包括 PUBLIC 在内的其他受权者均会导致检查失败。另行核对授权清单和已授权账号的有效权限。任何检查或钩子失败都会回滚整个事务。
 - [生成器](../../tools/archmap/service_grants.go)将共享账号的显式清单和各服务清单写入 `service_grants.sql`。每个账号按对象名的字节顺序排列，摘要覆盖对象名、权限代码与锁列。新增对象不会自动授给共享账号。
 - [授权脚本](../../deploy/postgres/provision-runtime.sql)按账号执行。每次在同一事务锁下验证账号、对象、锁列和清单摘要，撤权、按清单授权、将该账号的摘要写入 `runtime_grant_checksums` 并复核有效权限。任何一步失败时该账号的变更全部回滚。保持停机，修正原因后重跑授权。
 - [启动检查](../../internal/data/schema/runtime_schema.go)按当前 schema 限定[状态视图](../../internal/data/schema/runtime_status.sql)，在一致快照中核对账本、凭据和本账号摘要。程序还独立核对内嵌清单与已安装清单的每一项。未知账号、错误的服务账号、缺失对象、额外权限或缺失权限均会阻止启动。目录检查包括账号属性、成员关系、属主、PUBLIC、列权限、转授权、序列、例程、锁列和只追加策略。运行账号不得直接访问两张内部表。实际权限暂时不符时先结束事务，间隔一秒重新检查，最多重试三次。
 
 [共享库](../../internal/data/schema/migrations)和各服务库的 `migrations` 目录只含 `0001_baseline.sql`。每个目录的父包独占嵌入本库基线，服务入口及其装配只引入本服务的迁移资产。[构建上下文检查](../../tools/archguard/service_boundaries_test.go)核对各后端入口的嵌入文件与 `.dockerignore`。在 `internal/data/schema` 下，仅根包与 `migrate` 子包可执行 SQL。
 
-[独立库模板](../../internal/data/schema/template/0001_infra.sql)包含审计、消息收发、任务和收据。独立库基线以该模板的完整内容开头，紧接本服务的领域表定义。[门禁](../../tools/archguard/service_boundaries.go)禁止直接嵌入模板目录，共享库不安装模板。[SQL 清单](../../tools/archmap/sql_inventory.go)检查基线和过程体，禁止脚本操作账本、控制事务、并发建删索引或使用动态 SQL。过程体使用美元引用，只有共享基线中 `automation_extract_node_plan_dates` 的指定定义可用 `BEGIN ATOMIC`。
+[独立库模板](../../internal/data/schema/template/0001_infra.sql)包含审计、消息收发、任务和收据。独立库基线以该模板的完整内容开头，紧接本服务的领域表定义。[门禁](../../tools/archguard/service_boundaries.go)禁止直接嵌入模板目录，共享库不安装模板。[SQL 清单](../../tools/archmap/sql_inventory.go)只接受基线使用的对象定义、命名外键追加、注释、撤权、函数检查设置和共享库的 `pg_trgm` 初始化块。基线没有登记顶层数据写入。禁止脚本操作账本、控制事务、并发建删索引或使用动态 SQL。过程体使用美元引用，只有共享基线中 `automation_extract_node_plan_dates` 的指定定义可用 `BEGIN ATOMIC`。
 
 独立库的[审计与发件](../../internal/data/outbox/standalone.go)使用通用范围列。`AppendAuditMessageTx` 按消息和作用域匹配审计行，从中读取发生时间，再调用 [`AppendMessageTx`](../../internal/data/outbox/message.go) 在本库事务提交前发件。`message_outbox` 必须是迁移账号拥有的普通表。共享库另有业务事件日志，`event_outbox` 也须满足相同的属主和表类型要求。
 
-共享库运行 `make check-schema`。独立库运行 `scripts/task.ps1 -Task check-schema` 并指定 `-MigrationEntry` 和 `-MigrationDirectory`。两种检查都核对两次空库安装和同库重跑的结构指纹、账本及文件摘要。[集成测试](../../internal/data/schema/migrate_test.go)覆盖模板、样例业务表、消息提交顺序、原子授权和内部表隔离。
+共享库运行 `make check-schema`。检查使用 `public`，在创建测试数据库前确认集群中没有 `aster_runtime`，结束时只清理本次创建的数据库和账号。独立库运行 `scripts/task.ps1 -Task check-schema` 并指定 `-MigrationEntry` 和 `-MigrationDirectory`。两种检查都核对两次空库安装和同库重跑的结构指纹、账本及文件摘要。[集成测试](../../internal/data/schema/migrate_test.go)覆盖模板、样例业务表、消息提交顺序、原子授权和内部表隔离。
 
 [包检查器](../../tools/archguard/packages.go)把 `cmd/sample` 及其夹具限定为 `sample_test`，生产包禁止导入。样例入口与 `sample_noop` 队列须在 `test/svctemplate/manifest.yaml` 单独登记。
 

@@ -1,4 +1,5 @@
 {{- if not .Values.stopped }}
+{{- $schema := required "migration.schema is required" .Values.migration.schema }}
 {{- $labels := dict "root" . "name" "migration" "component" "migration" }}
 {{- /* Pre-upgrade hooks run before Deployment changes. Include terminating pods. */}}
 {{- range $kind, $version := dict "Deployment" "apps/v1" "Pod" "v1" }}
@@ -55,6 +56,8 @@ spec:
           env:
             - name: ONES_MIGRATION_TIMEOUT
               value: {{ .Values.migration.timeoutSeconds }}s
+            - name: ONES_MIGRATION_SCHEMA
+              value: {{ $schema | quote }}
             {{- include "aster.secretEnv" (dict "env" "ONES_DATABASE_URL" "secret" .Values.database.migrationSecret "key" "url") | nindent 12 }}
           resources: {{- toYaml .Values.workers.resources | nindent 12 }}
       containers:
@@ -70,7 +73,7 @@ spec:
           {{- include "aster.containerSecurity" . | nindent 10 }}
           env:
             - name: APP_SCHEMA
-              value: {{ .Values.migration.schema }}
+              value: {{ $schema | quote }}
             {{- include "aster.secretEnv" (dict "env" "DATABASE_URL" "secret" .Values.database.migrationSecret "key" "url") | nindent 12 }}
           resources: {{- toYaml .Values.workers.resources | nindent 12 }}
           volumeMounts:

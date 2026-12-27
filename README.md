@@ -144,6 +144,27 @@ make test-all         # Full isolated PostgreSQL 17 regression + skip guard + al
 make docker-build     # Build pinned-digest multi-stage runtime image (uid=10001)
 ```
 
+### Search benchmarks
+
+Use a disposable PostgreSQL 17 cluster. Set `PGHOST`, `PGPORT` and `PGUSER` for
+the same cluster, with local authentication configured for both `createdb`
+and the Go driver. From the repository root, run this in Bash. Create the
+database once, then reuse it for runs with isolated schemas.
+
+```bash
+set -eo pipefail
+createdb -T template0 ones_search_bench
+export ONES_SEARCH_BENCH_DATABASE_URL='dbname=ones_search_bench'
+go test -mod=readonly -count=1 -timeout=2h -v ./internal/server \
+  -run '^Test(GlobalSearchRoughPerformance|GlobalSearchUnauthorizedIsolationAndPinyin|SearchWriteCost|SearchUpdateWriteCost)OnPostgres$' |
+  awk '{ print } /^--- PASS:/ { passed++ } /^--- SKIP:/ { skipped++ }
+       END { if (skipped || passed != 4) exit 1 }'
+```
+
+The verbose output includes `search_benchmark_read`, `search_benchmark_isolation`,
+`search_write_cost` and `search_update_write_cost`. The command fails if any
+requested test skips or the four tests do not all pass.
+
 ## Architecture Single Source of Truth
 
 [Ownership rules](tools/archmap/sql_ownership.go) assign every application table to one domain.
@@ -159,7 +180,9 @@ See [SQL ownership](docs/arch/architecture-guard.md#sql-所有权) for the indep
 Use the same release for all four steps. See the [Compose procedure](docs/compose.md#停机保留卷和迁移)
 or [Helm procedure](docs/kubernetes.md#停机与发布) for managed deployments.
 
-Run `ones migrate` as the schema owner on PostgreSQL 17. See the
+Run `ones migrate` as the schema owner on PostgreSQL 17. Set
+`ONES_MIGRATION_SCHEMA` to the existing target schema (default `public`) and
+use the same name for `app_schema` below and the runtime search path. See the
 [installer and ledger contract](docs/arch/architecture-guard.md#迁移账本与运行授权)
 for the baseline, rerun checks and database rebuild conditions.
 

@@ -63,4 +63,6 @@ psql -X -v ON_ERROR_STOP=1 -v inventory_schema=public -v as_of=2026-12-12T00:00:
 
 ## 回归验证
 
+测试环境需要 Perl 和 `sha256sum`。脚本仅将 CRLF 转为 LF，使用同一份 SQL 文件计算摘要并执行基线。
+
 仅在一次性 PostgreSQL 17 测试集群，从仓库根运行 `sh scripts/retention/test/run.sh`。测试初始化需要创建测试库的权限并能切换测试角色。它创建独立数据库、在同一事务中安装基线并写入账本、插入双租户合成数据，以 `pg_read_all_data` 身份执行两轮只读统计，随后在测试库启用行级策略验证部分可见时会失败。测试库跟随测试集群销毁。日常盘点只运行上方的 SQL 入口。

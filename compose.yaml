@@ -214,6 +214,8 @@ services:
   migrate:
     build: *backend-build
     networks: [services]
+    environment: &migration-schema
+      ONES_MIGRATION_SCHEMA: public
     depends_on:
       postgres: {condition: service_healthy}
     volumes: [seed:/seed]
@@ -228,6 +230,7 @@ services:
   provision:
     build: *tools
     networks: [services]
+    environment: *migration-schema
     tmpfs: [/tmp]
     depends_on:
       migrate: {condition: service_completed_successfully}

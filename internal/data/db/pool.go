@@ -9,7 +9,11 @@ package db
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // PoolConfig configures *sql.DB connection pooling parameters.
@@ -40,12 +44,21 @@ func ApplyPoolConfig(conn *sql.DB, cfg PoolConfig) error {
 	return nil
 }
 
-// Open opens a database handle using driverName and dsn and applies pool limits.
-func Open(driverName, dsn string, cfg PoolConfig) (*sql.DB, error) {
-	conn, err := sql.Open(driverName, dsn)
+// Open pins the migration connection to one schema even when the DSN lists several.
+func Open(dsn, migrationSchema string, cfg PoolConfig) (*sql.DB, error) {
+	config, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
 	}
+	if migrationSchema != "" {
+		// Never let search_path expand a placeholder or truncate an identifier.
+		if len(migrationSchema) > 63 || strings.ContainsRune(migrationSchema, 0) || migrationSchema == "$user" ||
+			strings.HasPrefix(migrationSchema, "pg_") || migrationSchema == "information_schema" {
+			return nil, errors.New("invalid migration schema")
+		}
+		config.RuntimeParams["search_path"] = pgx.Identifier{migrationSchema}.Sanitize()
+	}
+	conn := stdlib.OpenDB(*config)
 	if err := ApplyPoolConfig(conn, cfg); err != nil {
 		_ = conn.Close()
 		return nil, err
